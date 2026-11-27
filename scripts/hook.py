@@ -526,18 +526,28 @@ def session_start(inp):
     if source == "clear":
         records.append(("session.cleared", {"session": sid}))
     import watchers
-    if caller == roles.FOREMAN and source in ("startup", "resume"):  # the agent definition is (re)loaded now
+    import launcher
+    # an old foreman conversation opened again while the recorded foreman runs is not a restart: it neither becomes
+    # the current foreman (so the running one is never told stale) nor records the definition it loaded
+    side = False
+    if caller == roles.FOREMAN and source == "resume":
+        try:
+            side = launcher.keeps_current(snap, sid, launcher.list_agents(all_=True))
+        except Exception as e:  # cannot tell: it becomes current, as every foreman start did before
+            log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
+    if side:
+        log_decision(event="SessionStart", note=f"resumed foreman {sid} kept off: the recorded foreman is live")
+    if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
-    if caller == roles.FOREMAN:  # every start, /clear included: this session is the foreman stale ones are told from
+    if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
         records.append(("foreman.current", {"session": sid, "source": source}))
     if unit:
         lead_type = "foundry:line-lead" if caller == roles.LEAD else "foundry:shop-boss"
         records.append(("session.bind", {"name": roles.session_name(lead_type, unit), "session_id": sid,
                                           "unit": unit, "role": role}))
     snap = cl.append_many(records)
-    if caller == roles.FOREMAN:
+    if caller == roles.FOREMAN and not side:
         try:
-            import launcher
             launcher.prune_foremen(by="session-start")
             snap = cl.load()
         except Exception as e:  # the session records above are kept whatever the prune does

@@ -975,6 +975,10 @@ def cycle_sessions(now, p):
         if not scan_due(time.monotonic(), changes):
             return [], lines
         _LAST_SCAN[0] = time.monotonic()
+        try:  # the current foreman and the stale count stay true between foreman starts; nothing is stopped here
+            launcher.prune_foremen(by="sessions", stop=False)
+        except Exception as ex:
+            cl.append_log("watch.log", {"stream": "sessions", "error": f"foremen: {ex}"})
         ev = sweep.announce(housekeep.scan())
         if ev:
             lines.append(f"event _foreman housekeeping: {ev['summary']}")

@@ -906,8 +906,7 @@ def stale_foremen(snap, entries, alive=pid_alive):
     cur = (snap.get("foreman_current") or {}).get("session")
     if entries is None or not cur or not any(e.get("sessionId") == cur for e in entries):
         return None
-    ours = set(snap.get("foreman_sessions") or {}) | {
-        sid for sid, x in (snap.get("foundry_sessions") or {}).items() if x.get("role") == "foreman" and not x.get("unit")}
+    ours = _ours(snap)
     out = []
     for e in entries:
         sid = e.get("sessionId")
@@ -922,19 +921,64 @@ def stale_foremen(snap, entries, alive=pid_alive):
     return out
 
 
+def live_foreman(e, alive=pid_alive):
+    """A `claude agents` entry that is running or idle, or whose state is unknown and whose pid is alive."""
+    state = classify(e)[0]
+    if state in ("running", "idle"):
+        return True
+    return state is None and e.get("pid") not in (None, "") and alive(e["pid"])
+
+
+def _ours(snap):
+    return set(snap.get("foreman_sessions") or {}) | {
+        sid for sid, x in (snap.get("foundry_sessions") or {}).items() if x.get("role") == "foreman" and not x.get("unit")}
+
+
+def keeps_current(snap, sid, entries, alive=pid_alive):
+    """True when sid, a foreman session that was resumed, must not become the current foreman: the recorded current
+    one is another session `claude agents` lists as live (opening an old foreman conversation is not a restart)."""
+    cur = (snap.get("foreman_current") or {}).get("session")
+    if not cur or cur == sid or not entries:
+        return False
+    return any(e.get("sessionId") == cur and live_foreman(e, alive) for e in entries)
+
+
+def reclaim_current(snap, entries, alive=pid_alive):
+    """The session to record as the current foreman when the recorded one is not listed as live: the one foreman
+    session foundry started that is listed as live. None when the recorded one is live, the listing cannot be read,
+    or zero or several are live (never chosen among several)."""
+    cur = (snap.get("foreman_current") or {}).get("session")
+    if entries is None or (cur and any(e.get("sessionId") == cur and live_foreman(e, alive) for e in entries)):
+        return None
+    ours, gone = _ours(snap), set(snap.get("foreman_gone") or {}) | set(snap.get("foreman_stopped") or {})
+    live = [e["sessionId"] for e in entries
+            if e.get("name") == FOREMAN_NAME and e.get("sessionId") in ours and e["sessionId"] not in gone
+            and e["sessionId"] != cur and live_foreman(e, alive)]
+    return live[0] if len(live) == 1 else None
+
+
 STOP_RETRY = 24 * 3600  # seconds between `claude stop` tries for a stale foreman whose stop failed
 
 
-def prune_foremen(dry_run=False, by="foundry"):
+def prune_foremen(dry_run=False, by="foundry", stop=True):
     """Stop the idle stale foremen (stale_foremen) and journal each stop and what is left; with dry_run, list them
-    and write nothing. A failed `claude stop` is journaled once (stop_failed: session -> when) and not tried again
-    for STOP_RETRY; a check that changes nothing journals nothing."""
+    and write nothing; with stop=False (the sessions stream) journal what is stale and stop nothing. A failed
+    `claude stop` is journaled once (stop_failed: session -> when) and not tried again for STOP_RETRY; a check that
+    changes nothing journals nothing. When the recorded current foreman is not listed as live and exactly one
+    foreman foundry started is, that one is recorded as current first (foreman.current, source "reclaimed")."""
     entries = list_agents(all_=True)
     snap = cl.load()
+    back = None if dry_run else reclaim_current(snap, entries)
+    if back:
+        snap = cl.append("foreman.current", session=back, source="reclaimed")
     cands = stale_foremen(snap, entries)
     if cands is None:
         why = ("`claude agents --json` could not be read" if entries is None
                else "the current foreman is not recorded or not listed")
+        prev = snap.get("foreman_prune") or {}
+        if not dry_run and entries is not None and prev.get("stale"):  # stale foremen it can no longer tell: off the board
+            cl.append("foreman.prune", stopped=[], stale=[], by=by, stop_failed=prev.get("stop_failed") or {},
+                      current=(snap.get("foreman_current") or {}).get("session"), skipped=why)
         return {"skipped": f"nothing stopped: {why}"}
     rows = [{"session": e["sessionId"], "id": e.get("id") or e["sessionId"], "state": classify(e)[1], "action": act}
             for e, act in cands]
@@ -949,6 +993,8 @@ def prune_foremen(dry_run=False, by="foundry"):
         if x["action"] == "stop" and t and (now - t).total_seconds() < STOP_RETRY:
             failed[sid] = at  # backing off: not tried again yet
             left.append(dict(x, action="stop-failed"))
+        elif x["action"] == "stop" and not stop:
+            left.append(x)
         elif x["action"] == "stop":
             rc, out, err = run([*claude_bin(), "stop", x["id"]])
             if rc == 0 or already_gone(out, err):
