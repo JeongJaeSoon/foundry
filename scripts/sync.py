@@ -786,7 +786,30 @@ def cmd_owner(a):
     if td.get("closed"):
         return _emit({"tid": a.tid, "closed": td["closed"], "existing": True}) or 0
     cl.append("owner.todo.done", tid=a.tid, by=by, quote=(a.quote or "").strip() or None)
-    return _emit({"tid": a.tid, "closed": True}) or 0
+    return _emit({"tid": a.tid, "closed": True, **release_owner_wait(td)}) or 0
+
+
+def release_owner_wait(td):
+    """The owner finished the last thing a waiting_owner unit waited on (no other open card, ask, tier-3 request or
+    to-do for it): the unit goes back to in_progress and its lead gets the to-do in its inbox, so it leaves the
+    board's owner column at once instead of waiting for the lead to notice. {} when anything else is still open."""
+    import decide
+    uid = td.get("unit")
+
+    def step(snap):
+        u = (snap.get("units") or {}).get(uid)
+        if not u or u.get("status") != "waiting_owner":
+            return {}, []
+        if any(r["unit"] == uid and r["kind"] != "waiting_owner" for r in decide.owner_items(snap)):
+            return {}, []
+        what = td.get("title") or td.get("text") or td.get("kind")
+        return {"unit": uid, "status": "in_progress"}, [
+            ("unit.status", {"id": uid, "status": "in_progress", "note": f"owner finished {td['tid']}: {what}"[:300]}),
+            ("inbox.add", {"id": uid, "iid": cl.new_id("in", td["tid"]), "from": "owner",
+                           "text": f"Owner finished to-do {td['tid']}: {what}. Nothing else waits on the owner: "
+                                   "go on with the next step."})]
+
+    return cl.transact(step)[0] if uid else {}
 
 
 def add_cli(sp):

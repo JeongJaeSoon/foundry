@@ -64,8 +64,58 @@ def _op_posted(s, r, ts):
         o.update({"sent_ts": r.get("sent_ts"), "posted": ts})
 
 
+def _op_unsent(s, r, ts):
+    o = s["outbox"].get(r.get("oid"))
+    if o and o["state"] == "sent":
+        o.update({"state": "unsent", "unsent": ts, "unsent_by": r.get("by"), "unsent_quote": r.get("quote")})
+
+
 OPS = {"outbox.add": _op_add, "outbox.done": _op_close("sent"), "outbox.failed": _op_close("failed"),
-       "outbox.dropped": _op_close("dropped"), "outbox.posted": _op_posted}
+       "outbox.dropped": _op_close("dropped"), "outbox.posted": _op_posted, "outbox.unsent": _op_unsent}
+
+# A send ledger key belongs to an outbox item when it was recorded in the item's channel within this many minutes
+# of the item closing, and names the item's PR (the review-ask rule key) or its channel and thread (the message key).
+UNSENT_MATCH_MIN = 10
+
+
+def ledger_keys(snap, o):
+    """The Slack send ledger keys an outbox item's send claimed (still blocking a resend)."""
+    import slackguard as sg
+    closed = cl.parse_ts(o.get("closed"))
+    if not closed:
+        return []
+    prs, who = set(o.get("prs") or []), set(o.get("to") or [])
+    head = f"{o.get('channel') or ''}|{o.get('thread') or ''}|"
+    out = []
+    for k, v in (snap.get("sends") or {}).items():
+        t = cl.parse_ts(v.get("ts"))
+        if v.get("state") != "sent" or v.get("channel") != o.get("channel") or not t \
+                or abs((t - closed).total_seconds()) > UNSENT_MATCH_MIN * 60:
+            continue
+        if k.startswith(sg.REVIEW_ASK_RULE + "|"):
+            _, pr, rcpt, _ = k.split("|", 3)
+            if pr in prs and (not who or rcpt in who or not rcpt):
+                out.append(k)
+        elif k.startswith(head) and (not prs or any(pr in k.split("|")[2].split(",") for pr in prs)):
+            out.append(k)
+    return sorted(out)
+
+
+def unsent(oid, by, quote):
+    """The owner deleted a send in Slack (a scheduled message before it posted, or a posted one): the item stops
+    counting as asked (review reminders, the review-ask history) and its ledger keys are released, so the same ask
+    may go again. The owner's act only: by the owner, or the foreman with the owner's exact words."""
+    def step(snap):
+        o = (snap.get("outbox") or {}).get(oid)
+        if not o or o["state"] != "sent":
+            return (1, {"error": f"no sent outbox item {oid}"}), []
+        keys = ledger_keys(snap, o)
+        recs = [("outbox.unsent", {"oid": oid, "by": by, "quote": quote})]
+        recs += [("send.record", {**{f: (snap["sends"].get(k) or {}).get(f) for f in ("channel", "thread", "kind", "tool")},
+                                  "key": k, "state": "released"}) for k in keys]
+        return (0, {"unsent": oid, "released_keys": len(keys)}), recs
+
+    return cl.transact(step)[0]
 
 
 def posted_at(o):
@@ -199,6 +249,17 @@ def cmd_outbox(a):
         items = [o | ({"due": due(o)} if o.get("send_at") else {}) for o in snap["outbox"].values()
                  if a.all or o["state"] == "pending"]
         return emit(sorted(items, key=lambda o: o["ts"])) or 0
+    if a.sub == "unsent":
+        import graph
+        by, err = graph.check_by(a.by, "marking a Slack send as deleted")
+        quote = (a.quote or "").strip()
+        if err:
+            return fail(err)
+        if not quote or not (by == "owner" or cl.relay_quote(by, quote)):
+            return fail("refused: only the owner marks a send as deleted (it lets the same ask go again): --by owner, "
+                        "or the foreman with --quote \"<the owner's exact words>\"; --quote is required")
+        rc, out = unsent(a.oid, by, quote)
+        return (emit(out) or 0) if rc == 0 else fail(out["error"])
     o = snap["outbox"].get(a.oid)
     if a.sub == "posted":
         if not o or not scheduled_pending(o):
@@ -253,6 +314,10 @@ def add_cli(sp):
     fl = s.add_parser("failed")
     fl.add_argument("oid")
     fl.add_argument("--error", required=True)
+    un = s.add_parser("unsent", help="the owner deleted this send in Slack: stop counting it and allow it again")
+    un.add_argument("oid")
+    un.add_argument("--by", choices=("owner", "foreman"))
+    un.add_argument("--quote", help="the owner's words (required)")
     dr = s.add_parser("drop")
     dr.add_argument("oid")
     dr.add_argument("--reason", required=True)
