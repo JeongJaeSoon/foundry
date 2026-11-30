@@ -452,14 +452,7 @@ def push_reason(snap, ctx, u, argv, cwd):
                     f"open PRs' heads), not {dst}: {_q(good[:4] + ['--force-with-lease'] + good[4:])}")
     if u and u.get("mode") == "plan":
         return PLAN_MSG
-    import prefs
-    pf = prefs.load()
-    if prefs.is_night(p=pf):
-        names = {(repo or {}).get("name"), (repo or {}).get("slug")} - {None}
-        if not names & set(pf.get("push_exceptions_at_night") or []):
-            end = prefs.window_end(cl.now(), pf["night_window"], prefs.tz(pf)).strftime("%H:%M")
-            return f"night window {pf['night_window']}: pushes wait until {end}; commit locally and push then: {_q(argv)}"
-    return None
+    return None  # no time-of-day rule: leads and hands push at night too (the owner, 2026-12-01)
 
 
 def commit_reason(u, argv, cwd):

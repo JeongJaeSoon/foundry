@@ -134,7 +134,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
 - **Permission tiers**: a PermissionRequest hook answers what policy allows, asks the foreman (with an advisor) for
   tier 2, and leaves tier 3 to the owner.
 - **Denial triage and near misses**, **intake** (auto-start, plan-mode proposals, listing), **night window** (no
-  pushes, no Slack; cards wait for the morning handover).
+  Slack sends; cards wait for the morning handover; pushes are never held for the time of day).
 - **Factory**: inventory with stale PRs and reviewer load, preflight, handover, weekly kaizen, cost, and
   `foundry trace <unit>`.
 - **Board**: `/foundry-board` opens the pane; the same command folds and expands it; `/foundry-board close` closes

@@ -184,12 +184,8 @@ class GitPolicy(Base):
         self.record("snapshot", state=snap)
         self.assertIsNone(self.pre(base + " --match-head-commit abc"))
 
-    def test_night_pushes_wait_unless_excepted(self):
+    def test_night_pushes_go_through(self):  # 0.1.144: no time-of-day push rule
         self.env["FOUNDRY_NOW"] = "2026-11-18T23:00:00+09:00"
-        why = self.reason(self.pre(f"git -C {self.wt} push origin foundry/alpha"))
-        self.assertIn("08:00", why)
-        with open(os.path.join(self.dir, "prefs.json"), "w") as f:
-            json.dump({"push_exceptions_at_night": ["webapp"]}, f)
         self.assertIsNone(self.pre(f"git -C {self.wt} push origin foundry/alpha"))
 
     def test_plan_mode_blocks_outward_acts(self):

@@ -21,6 +21,13 @@ KINDS = ("review-ask", "review-remind", "message", "report")
 CHANNEL_RE = re.compile(r"^[CDG][A-Z0-9]{8,}$")
 THREAD_RE = re.compile(r"^\d{10}\.\d{6}$")
 KEEP = 300
+# The owner's review-ask layout, line breaks included (never fold them into one line). One PR: the mention, a blank
+# line, the ask, one parenthetical line of what changed, the PR link. Several PRs: the mention, a blank line, the ask,
+# a blank line, one `<what it does> : <PR link>` line per PR (no bullets, no parentheses). The Slack hook appends the
+# footer after a blank line, so the text never carries it.
+REVIEW_ASK_LAYOUT = ("<@reviewer>\n\n<ask in one line>\n(<what changed, one line>)\n<PR link>; several PRs: "
+                     "<@reviewer>\n\n<ask in one line>\n\n<what it does> : <PR link>\n<what it does> : <PR link>, "
+                     "no bullets or parentheses; keep every line break")
 
 
 def _op_add(s, r, ts):
@@ -169,8 +176,8 @@ def batches(snap, now=None, p=None):
                     "prs": sorted({x for o in items for x in o.get("prs") or []}), "count": len(items),
                     "oldest_min": age, "due": due, "send": (("schedule " + when) if quiet else "now") if due else "hold",
                     "thread": threads[0] if len(threads) == 1 and len(items) == 1 else None,
-                    "how": ("one message for every PR in the batch (slack-post bullets); in an existing request thread "
-                            "reply with reply_broadcast false; close every oid with the one ts")})
+                    "how": ("one message for every PR in the batch, laid out as " + REVIEW_ASK_LAYOUT + "; in an "
+                            "existing request thread reply with reply_broadcast false; close every oid with the one ts")})
     return out
 
 
@@ -179,6 +186,9 @@ def cmd_outbox(a):
         return emit(batches(cl.load())) or 0
     if a.sub == "add":
         try:
+            if a.text_file:
+                import decide
+                a.text = decide.read_text(a.text_file, "--text-file")
             status, item = add(a.unit, a.channel, a.thread, a.kind, a.text, a.pr, a.to)
         except ValueError as e:
             return fail(f"refused: {e}")
@@ -225,7 +235,9 @@ def add_cli(sp):
     ad.add_argument("--channel", required=True, help="Slack channel ID (C…), never a name")
     ad.add_argument("--thread", help="the parent message ts, for a thread reply")
     ad.add_argument("--kind", choices=KINDS, default="message")
-    ad.add_argument("--text", required=True)
+    tx = ad.add_mutually_exclusive_group(required=True)
+    tx.add_argument("--text", help="one-line text; a multi-line message goes through --text-file")
+    tx.add_argument("--text-file", help="the message from a file, line breaks kept (a review ask: REVIEW_ASK_LAYOUT)")
     ad.add_argument("--pr", action="append", default=[], help="owner/repo#n the message is about")
     ad.add_argument("--to", action="append", default=[], help="Slack user ID of a recipient")
     ls = s.add_parser("list")
