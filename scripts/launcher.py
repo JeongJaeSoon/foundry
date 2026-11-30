@@ -94,7 +94,8 @@ def git(*args, timeout=120):
 # ---------- repo registry ----------
 
 # Keys a repo's policy lives in: folding a duplicate never changes one (an owner decision, not a dedupe's).
-POLICY_KEYS = ("merge", "owner_only", "argo_app", "release", "release_tag", "tracker", "default_branch")
+POLICY_KEYS = ("merge", "owner_only", "argo_app", "release", "release_tag", "release_paths", "tracker",
+               "default_branch")
 
 
 def _same_clone(a, b):
@@ -133,6 +134,31 @@ def repo_name(ref, repos=None):
     if not ref or ref in repos:
         return ref
     return next((k for k, v in repos.items() if isinstance(v, dict) and v.get("slug") == ref), ref)
+
+
+def cmd_release_paths(a):
+    """repos.json `release_paths` of one repo: which app's release tags a PR's files belong to."""
+    if os.environ.get("FOUNDRY_ROLE") not in (None, "", "foreman"):
+        return fail("refused: only the owner or the foreman sets a repo's release paths")
+    rules = []
+    for m in a.map or []:
+        glob, sep, tag = m.partition("=")
+        if not sep or not glob.strip() or not tag.strip():
+            return fail(f"refused: --map {m!r} is not <path glob>=<tag glob>")
+        rules.append([glob.strip(), tag.strip()])
+    if not rules and not a.clear:
+        return fail("give --map <path glob>=<tag glob> (first match per file wins) or --clear")
+    with cl.locked():
+        repos = load_repos()
+        name = repo_name(a.name, repos)
+        if name not in repos:
+            return fail(f"unknown repo {a.name}: `foundry repo list`")
+        if a.clear:
+            repos[name].pop("release_paths", None)
+        else:
+            repos[name]["release_paths"] = rules
+        cl.write_atomic(cl.path("repos.json"), json.dumps(repos, ensure_ascii=False, indent=1))
+    return emit({name: repos[name]}) or 0
 
 
 def cmd_repo(a):
@@ -1137,6 +1163,10 @@ def add_cli(sp):
     r.add_parser("list")
     for p in r.choices.values():
         p.set_defaults(func=cmd_repo)
+    rp = r.add_parser("release-paths", help="map a repo's paths to the release tags of the app they belong to")
+    rp.add_argument("name"); rp.add_argument("--map", action="append", help="<path glob>=<tag glob>, in order")
+    rp.add_argument("--clear", action="store_true")
+    rp.set_defaults(func=cmd_release_paths)
 
     unit = next(x for x in sp.choices["unit"]._actions if isinstance(x, argparse._SubParsersAction))
     la = unit.add_parser("launch"); la.add_argument("id")

@@ -59,15 +59,21 @@ def draft_outcome(resp):
     return {"sent": "drafted"}.get(state, state), link
 
 
-def outbox_kind(tool_input, outbox):
-    """The kind foundry filed this message under in its outbox (a daily report that mentions review asks is still a
-    report), matched by channel and normalized text; None for a message the outbox does not hold."""
+def outbox_item(tool_input, outbox):
+    """The outbox item this message is, matched by channel and normalized text; None for one the outbox does not
+    hold."""
     channel = tool_input.get("channel_id") or tool_input.get("channel") or ""
     body = " ".join(strip_footer(tool_input.get("message") or tool_input.get("text") or "").split())
     if not body:
         return None
-    return next((o.get("kind") for o in (outbox or {}).values() if o.get("channel") == channel and o.get("kind")
+    return next((o for o in (outbox or {}).values() if o.get("channel") == channel and o.get("kind")
                  and " ".join(strip_footer(o.get("text") or "").split()) == body), None)
+
+
+def outbox_kind(tool_input, outbox):
+    """The kind foundry filed this message under in its outbox (a daily report that mentions review asks is still a
+    report); None for a message the outbox does not hold."""
+    return (outbox_item(tool_input, outbox) or {}).get("kind")
 
 
 def kind_of(text):
@@ -88,7 +94,8 @@ def idempotency_keys(tool_input, outbox=None):
        The body hash is always in it, so two different messages about one PR (dev deploy, then prod)
        never collide.
     2. For a review ask, one key per (PR, reviewer, head sha) regardless of channel or wording:
-       the same reviewer is asked about the same head at most once per review_ask_ttl_hours.
+       the same reviewer is asked about the same head at most once per review_ask_ttl_hours. The PRs are the outbox
+       item's `prs` when the message is one, else every PR the text names.
 
     The kind is the outbox item's when the message is one (`outbox`: the snapshot's), else read from the text.
     """
@@ -98,13 +105,15 @@ def idempotency_keys(tool_input, outbox=None):
     prs = sorted(norm_pr(text))
     shas = shas_in(text)
     recipients = sorted(set(a or b for a, b in MENTION_RE.findall(text)))
-    kind = outbox_kind(tool_input, outbox) or kind_of(text)
+    item = outbox_item(tool_input, outbox) or {}
+    kind = item.get("kind") or kind_of(text)
     files = tool_input.get("files") or tool_input.get("file_id") or tool_input.get("file_ids") or ""
     files = json.dumps(files, sort_keys=True) if files else ""  # two uploads with no comment are not one message
     body = hashlib.sha1((" ".join(text.lower().split()) + files).encode()).hexdigest()[:12]
     keys = ["|".join([channel, thread, ",".join(prs), ",".join(shas), ",".join(recipients), kind, body])]
     if kind == "review-ask":
-        for pr in prs:
+        # an outbox item names the PRs it asks about; another PR its text mentions is background, not a second ask
+        for pr in sorted(item.get("prs") or []) or prs:
             for who in recipients or [""]:
                 keys.append("|".join([REVIEW_ASK_RULE, pr, who, ",".join(shas)]))
     return keys, kind

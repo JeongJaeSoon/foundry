@@ -324,6 +324,45 @@ def earliest_tag(repo, sha, names, skip=()):
     return (best[1] if best else None), misses, unknown and not best
 
 
+def path_families(repo, files, rs=None):
+    """The tag globs a PR's files map to through repos.json `release_paths` ([[path glob, tag glob], ...], the first
+    rule matching a file wins), or None when the repo has no map. In a repo that releases several apps from one
+    history every later tag of any app holds the commit, so only the tags of the apps the PR touches count."""
+    import gitpolicy
+    rules = (gitpolicy.repo_by_ref(repo, rs) or {}).get("release_paths")
+    if not rules:
+        return None
+    out = set()
+    for f in files:
+        for glob, tag in rules:
+            if fnmatch.fnmatchcase(f, glob):
+                out.add(tag)
+                break
+    return out
+
+
+def pr_files(repo, num):
+    """The PR's changed paths (read-only), or None when gh did not answer."""
+    import factory
+    r = factory.gh("pr", "view", str(num), "-R", repo, "--json", "files")
+    if not isinstance(r, dict) or not isinstance(r.get("files"), list):
+        return None
+    return [str(x.get("path") or "") for x in r["files"]]
+
+
+def app_tags(repo, num, names, files=None, rs=None):
+    """`names` narrowed to the tags of the apps the PR touches (path_families); `names` as they are when the repo has
+    no map; None when it has one and the PR's files are unknown (no tag is named on a guess)."""
+    import gitpolicy
+    if not (gitpolicy.repo_by_ref(repo, rs) or {}).get("release_paths"):
+        return names
+    files = files if files is not None else pr_files(repo, num)
+    if files is None:
+        return None
+    fams = path_families(repo, files, rs)
+    return [n for n in names if any(fnmatch.fnmatchcase(n, g) for g in fams)]
+
+
 def tag_containing(repo, num, pattern, sha=None):
     """The first release tag (matching `pattern`) that contains the PR's merge commit, or None. The local clone answers
     first (`git tag --contains`: each family's first tag, the one fewest commits past it across families); else
@@ -342,6 +381,9 @@ def tag_containing(repo, num, pattern, sha=None):
             r = subprocess.run(["git", "-C", path, "tag", "--contains", sha, "--list", pattern], capture_output=True,
                                text=True, timeout=30)
             names = sorted(r.stdout.split(), key=watchers._natural) if r.returncode == 0 else []
+            names = app_tags(repo, num, names)
+            if names is None:
+                return None
             firsts = {}
             for n in names:
                 firsts.setdefault(family(n), n)
@@ -357,7 +399,8 @@ def tag_containing(repo, num, pattern, sha=None):
     tags = factory.gh("api", f"repos/{repo}/tags?per_page=100")
     names = [str(t.get("name") or "") for t in tags if fnmatch.fnmatch(str(t.get("name") or ""), pattern)] \
         if isinstance(tags, list) else []
-    return earliest_tag(repo, sha, names)[0]
+    names = app_tags(repo, num, names)
+    return earliest_tag(repo, sha, names)[0] if names is not None else None
 
 
 def backfill(snap, uid, p=None):
@@ -492,6 +535,47 @@ def cmd_tag(a):
     return 0
 
 
+def correct_records(snap, ref, tag, by, reason):
+    """pr.released records that supersede what the journal says a PR was released in: one per unit holding the PR
+    and per release unit covering it (the reducer keeps the last record), each with by, reason and corrected."""
+    repo, num = ref.rsplit("#", 1)
+    out = []
+    for u in snap["units"].values():
+        holds = any(p.get("repo") == repo and str(p.get("number")) == num for p in u.get("prs") or [])
+        covers = ref in ((u.get("release") or {}).get("prs") or [])
+        if holds or covers:
+            out.append(("pr.released", {"unit": u["id"], "repo": repo, "number": int(num), "tag": tag, "by": by,
+                                        "reason": reason, "corrected": True}))
+    return out
+
+
+def cmd_correct(a):
+    import json
+    import factory
+    by, err = graph.check_by(a.by, "correcting a release record")
+    if err:
+        print(err, file=sys.stderr)
+        return 2
+    if by not in ("owner", "foreman"):
+        print("refused: only the owner or the foreman corrects a release record", file=sys.stderr)
+        return 2
+    if not re.fullmatch(r"[^#\s]+/[^#\s]+#\d+", a.ref):
+        print(f"refused: {a.ref!r} is not owner/repo#number", file=sys.stderr)
+        return 2
+    repo = a.ref.rsplit("#", 1)[0]
+    pattern = factory.release_tag(repo)
+    if pattern is None or not fnmatch.fnmatchcase(a.tag, pattern):
+        print(f"refused: {a.tag!r} is not a release tag of {repo} ({pattern or 'no release step'})", file=sys.stderr)
+        return 2
+    recs = correct_records(cl.load(), a.ref, a.tag, by, a.reason)
+    if not recs:
+        print(f"refused: no unit holds or covers {a.ref}", file=sys.stderr)
+        return 2
+    cl.append_many(recs)
+    print(json.dumps({"ref": a.ref, "tag": a.tag, "units": [r[1]["unit"] for r in recs]}, ensure_ascii=False))
+    return 0
+
+
 def cmd_release(a):
     import json
     import prefs
@@ -529,6 +613,12 @@ def add_cli(sp):
     t.add_argument("--tag", action="append", required=True)
     t.add_argument("--by", choices=["owner", "lead"])
     t.set_defaults(func=cmd_tag)
+    k = r.add_parser("correct", help="re-record the release tag of one PR, superseding a wrong pr.released")
+    k.add_argument("ref", help="owner/repo#n")
+    k.add_argument("--tag", required=True)
+    k.add_argument("--reason", required=True)
+    k.add_argument("--by", choices=["owner", "foreman"])
+    k.set_defaults(func=cmd_correct)
     c = r.add_parser("check", help="queue the release units that are due now (the github stream does this)")
     c.add_argument("--dry-run", action="store_true")
     c.set_defaults(func=cmd_release)

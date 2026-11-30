@@ -721,6 +721,9 @@ def release_check(now, p, snap):
         tags = listed[repo]
         names = [str(t.get("name") or "") for t in (tags if isinstance(tags, list) else [])
                  if fnmatch.fnmatch(str(t.get("name") or ""), pattern)]
+        if release.path_families(repo, []) is not None and ent.get("files") is None:
+            ent["files"] = release.pr_files(repo, num)
+        names = release.app_tags(repo, num, names, files=ent.get("files") or [])
         tried = set(ent.get("tags") or [])
         tag, misses, _ = release.earliest_tag(repo, ent["sha"], names, skip=tried)
         tried |= misses  # gh not answering marks nothing tried: the next pass asks again
