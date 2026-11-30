@@ -479,14 +479,42 @@ def remove_proven(path, by, reason):
     if not worktree_safe(f):
         return "refused: re-check failed"
     d = wtproof.archive(path, p)
-    for name in p["memo"]:
+    _drop(path, p["memo"])
+    res = remove_worktree(path, by, reason)
+    return f"{res} (backup {d})"
+
+
+def _drop(path, names):
+    for name in names:
         os.remove(os.path.join(path, name))
-    for top in sorted({n.split("/", 1)[0] for n in p["memo"] if "/" in n}):
-        for sub, _, _ in sorted(os.walk(os.path.join(path, top)), reverse=True):  # memo dirs left empty
+    for top in sorted({n.split("/", 1)[0] for n in names if "/" in n}):
+        for sub, _, _ in sorted(os.walk(os.path.join(path, top)), reverse=True):  # directories left empty
             try:
                 os.rmdir(sub)
             except OSError:
                 pass
+
+
+def discard_untracked(path, by, reason, quote):
+    """remove_worktree for a worktree whose only leftovers are untracked files, on the owner's quoted words: refused
+    while a process uses it, and on any tracked change or a git status failure; the untracked files are backed up
+    under archive/ and journaled (hk.discarded with the quote) before they are deleted. Gitignored files are left to
+    `git worktree remove` as before; nothing is forced."""
+    procs = users(path, fresh=True)
+    if procs is None or procs:
+        return remove_worktree(path, by, reason)  # refuses and journals hk.refused
+    ent = wtproof.entries(path)
+    if ent is None:
+        return "refused: git status failed"
+    tracked = [n for xy, n in ent if xy != "??"]
+    if tracked:
+        return "refused: tracked changes: " + ", ".join(tracked[:5]) + (" …" if len(tracked) > 5 else "")
+    names = [n for _, n in ent]
+    if not names:
+        return remove_worktree(path, by, reason)
+    d = wtproof.archive(path, {"memo": names, "commits": [], "quote": quote})
+    cl.append("hk.discarded", target=path, by=by, reason=reason, quote=quote, files=names, backup=d)
+    _drop(path, names)
     res = remove_worktree(path, by, reason)
     return f"{res} (backup {d})"
 

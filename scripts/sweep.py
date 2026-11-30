@@ -239,13 +239,21 @@ def cmd_sweep(a):
     elif a.sub == "agents":
         out = prune_agent_sessions(a.dry_run)
     elif a.sub == "remove-worktree":
-        res = housekeep.remove_worktree(os.path.abspath(os.path.expanduser(a.path)), a.by, a.reason)
-        if res == "removed":
+        path = os.path.abspath(os.path.expanduser(a.path))
+        if a.discard_untracked:
+            if not (a.quote or "").strip():
+                print("--discard-untracked needs --quote with the owner's own words", file=sys.stderr)
+                return 2
+            res = housekeep.discard_untracked(path, a.by, a.reason, a.quote.strip())
+        else:
+            res = housekeep.remove_worktree(path, a.by, a.reason)
+        ok = res == "removed" or res.startswith("removed (backup ")
+        if ok:
             cl.append("hk.done", hid=f"worktree:{a.path}", cls="worktree", target=a.path,
-                      result=f"removed ({a.by}: {a.reason})")
+                      result=f"{res} ({a.by}: {a.reason})")
         out = {"path": a.path, "result": res}
         print(json.dumps(out, ensure_ascii=False, indent=1))
-        return 0 if res == "removed" else 1
+        return 0 if ok else 1
     else:
         out = check_pressure(a.notify)
     print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -268,6 +276,9 @@ def add_cli(sp):
     w.add_argument("path")
     w.add_argument("--by", required=True, choices=["owner", "foreman"])
     w.add_argument("--reason", required=True)
+    w.add_argument("--discard-untracked", action="store_true",
+                   help="first back up and delete untracked files (refused on any tracked change); needs --quote")
+    w.add_argument("--quote", help="the owner's own words approving the discard, journaled with it")
     w.set_defaults(func=cmd_sweep)
     p = sub.add_parser("pressure")
     p.add_argument("--notify", action="store_true")
