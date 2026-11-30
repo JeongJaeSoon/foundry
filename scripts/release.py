@@ -18,6 +18,7 @@ Hard rules, enforced here and in graph.set_status rather than in a prompt:
 import datetime as dt
 import fnmatch
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -77,9 +78,11 @@ def batch_entry(ref, p, rs=None):
     return {} if (gitpolicy.repo_by_ref(ref, rs) or {}).get("release") == "batch" else None
 
 
-def _covered(snap):
-    """PR refs some release unit already covers (open or closed): never batched twice."""
-    return {ref for u in snap["units"].values() for ref in ((u.get("release") or {}).get("prs") or [])}
+def _covered(snap, open_only=False):
+    """PR refs some release unit already covers (open or closed): never batched twice. open_only: only release units
+    still open (an owner's new release may cover again what a done or cancelled one covered)."""
+    return {ref for u in snap["units"].values() for ref in ((u.get("release") or {}).get("prs") or [])
+            if not open_only or u.get("status") not in graph.CLOSED}
 
 
 def pending(snap, p, now=None, rs=None):
@@ -181,7 +184,7 @@ def new_release(snap, p, repo, prs, now, rs=None):
         return None, f"refused: no merged, unreleased PR of {repo} to release: name them with --pr owner/repo#n"
     import gitpolicy
     other = [r for r in prs if not gitpolicy.ORDER_RE.match(r) or r.split("#")[0].rsplit("/", 1)[-1] != short]
-    held = sorted(set(prs) & _covered(snap))
+    held = sorted(set(prs) & _covered(snap, open_only=True))
     if other or held:
         return None, (f"refused: {', '.join(other)} not in {repo}" if other else
                       f"refused: {', '.join(held)} already in a release unit: route the order to it (foundry inbox route)")
@@ -267,9 +270,64 @@ def _pr_of(snap, ref):
     return None, None
 
 
+def family(tag):
+    """A tag's family: what precedes its first digit (`v`, `core-rel-`, `web-rel-`)."""
+    return re.sub(r"\d.*", "", str(tag))
+
+
+def earliest_tag(repo, sha, names, skip=()):
+    """(tag, misses, unknown) for the first release tag among `names` that holds commit `sha`, through GitHub's compare
+    API (read-only). A newer tag holds every commit an older one does, so each family's newest tag is compared first
+    (`skip`: tags already known not to hold it), a family whose newest holds it is searched down to its first
+    tag that does, and across families the one fewest commits past `sha` (`ahead_by`) is the first. misses: newest
+    tags that do not hold it. unknown: gh did not answer for a family and no other family holds it, or it stopped
+    answering inside a family's search; then no tag is named and a later pass asks again (never a newer tag by
+    default)."""
+    import factory
+    import watchers
+    seen = {}
+
+    def holds(tag):
+        if tag in skip:  # compared on an earlier pass: it did not hold it
+            return False
+        if tag not in seen:
+            r = factory.gh("api", f"repos/{repo}/compare/{sha}...{tag}")
+            seen[tag] = r if isinstance(r, dict) and r.get("status") else None
+        r = seen[tag]
+        return None if r is None else r["status"] in ("ahead", "identical")
+
+    fams = {}
+    for n in names:
+        fams.setdefault(family(n), []).append(n)
+    best, misses, unknown = None, set(), False
+    for tags in fams.values():
+        tags.sort(key=watchers._natural)
+        if tags[-1] in skip:
+            continue
+        top = holds(tags[-1])
+        if top is None:  # gh did not answer for this family: the others still count (all fail when gh is down)
+            unknown = True
+            continue
+        if not top:
+            misses.add(tags[-1])
+            continue
+        lo, hi = 0, len(tags) - 1  # tags[hi] holds it; find the first that does
+        while lo < hi:
+            mid = (lo + hi) // 2
+            h = holds(tags[mid])
+            if h is None:
+                return None, misses, True
+            lo, hi = (lo, mid) if h else (mid + 1, hi)
+        dist = seen[tags[hi]].get("ahead_by") or 0
+        if best is None or (dist, watchers._natural(tags[hi])) < best[0]:
+            best = ((dist, watchers._natural(tags[hi])), tags[hi])
+    return (best[1] if best else None), misses, unknown and not best
+
+
 def tag_containing(repo, num, pattern, sha=None):
-    """A release tag (matching `pattern`) that contains the PR's merge commit, or None. The local clone answers
-    first (`git tag --contains`); else GitHub's compare API over the newest matching tags. Read-only."""
+    """The first release tag (matching `pattern`) that contains the PR's merge commit, or None. The local clone answers
+    first (`git tag --contains`: each family's first tag, the one fewest commits past it across families); else
+    GitHub's compare API (earliest_tag). Read-only."""
     import subprocess
     import factory
     import gitpolicy
@@ -284,17 +342,22 @@ def tag_containing(repo, num, pattern, sha=None):
             r = subprocess.run(["git", "-C", path, "tag", "--contains", sha, "--list", pattern], capture_output=True,
                                text=True, timeout=30)
             names = sorted(r.stdout.split(), key=watchers._natural) if r.returncode == 0 else []
+            firsts = {}
+            for n in names:
+                firsts.setdefault(family(n), n)
+
+            def dist(tag):
+                c = subprocess.run(["git", "-C", path, "rev-list", "--count", f"{sha}..{tag}"], capture_output=True,
+                                   text=True, timeout=30)
+                return int(c.stdout.strip()) if c.returncode == 0 and c.stdout.strip().isdigit() else 1 << 30
+            if firsts:
+                return min(firsts.values(), key=lambda n: (dist(n), watchers._natural(n)))
         except (OSError, subprocess.TimeoutExpired):
-            names = []
-        if names:
-            return names[0]
+            pass
     tags = factory.gh("api", f"repos/{repo}/tags?per_page=100")
-    names = sorted((str(t.get("name") or "") for t in tags if fnmatch.fnmatch(str(t.get("name") or ""), pattern)),
-                   key=watchers._natural, reverse=True) if isinstance(tags, list) else []
-    for tag in names[:20]:
-        if ((factory.gh("api", f"repos/{repo}/compare/{sha}...{tag}") or {}).get("status")) in ("ahead", "identical"):
-            return tag
-    return None
+    names = [str(t.get("name") or "") for t in tags if fnmatch.fnmatch(str(t.get("name") or ""), pattern)] \
+        if isinstance(tags, list) else []
+    return earliest_tag(repo, sha, names)[0]
 
 
 def backfill(snap, uid, p=None):

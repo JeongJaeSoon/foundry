@@ -75,7 +75,11 @@ RULES = [
 ]
 
 
+LAST = {}  # the decision this process wrote, for the caller (hook.permission_request)
+
+
 def out(behavior, message=None):
+    LAST["behavior"] = behavior
     d = {"behavior": behavior}
     if message:
         d["message"] = message

@@ -371,7 +371,7 @@ def pre_tool_use(inp):
     if sg.is_slack_send(tool):
         t = cl.now()
         cfg = cl.load_config()
-        keys, kind = sg.idempotency_keys(ti)
+        keys, kind = sg.idempotency_keys(ti, cl.load().get("outbox"))
         warnings = []
 
         def decide(fresh):
@@ -451,7 +451,7 @@ def post_tool_use(inp):
         if notes:
             out({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(notes)}})
     if sg.is_slack_send(tool):
-        keys, kind = sg.idempotency_keys(ti)
+        keys, kind = sg.idempotency_keys(ti, cl.load().get("outbox"))
         cl.append_many(send_records(keys, kind, sg.send_outcome(resp), ti, tool))
         return
     if sg.is_slack_draft(tool):
@@ -490,8 +490,25 @@ def post_tool_use_failure(inp):
     tool = inp.get("tool_name", "")
     if sg.is_slack_send(tool):
         ti = inp.get("tool_input") or {}
-        keys, kind = sg.idempotency_keys(ti)
+        keys, kind = sg.idempotency_keys(ti, cl.load().get("outbox"))
         cl.append_many(send_records(keys, kind, "failed", ti, tool))
+
+
+def release_send(inp):
+    """A Slack send refused after the send hook let it through (the permission prompt, the approver, auto mode) never
+    runs, so no PostToolUse settles its in-flight marker: settle it as `released` (it blocks nothing). Only keys still
+    pending: a send recorded as sent keeps blocking its duplicates."""
+    tool = str(inp.get("tool_name") or "")
+    if not sg.is_slack_send(tool):
+        return
+    ti = inp.get("tool_input") or {}
+
+    def decide(snap):
+        keys, kind = sg.idempotency_keys(ti, snap.get("outbox"))
+        mine = [k for k in keys if (snap["sends"].get(k) or {}).get("state") == "pending"]
+        return mine, send_records(mine, kind, "released", ti, tool)
+
+    cl.transact(decide)
 
 
 def session_start(inp):
@@ -783,11 +800,14 @@ def stop(inp):
 
 def permission_denied(inp):
     run_module_hook("permission_denied", inp)
+    release_send(inp)
 
 
 def permission_request(inp):
     import approve
     approve.handle(inp)
+    if approve.LAST.get("behavior") == "deny":
+        release_send(inp)
 
 
 HANDLERS = {

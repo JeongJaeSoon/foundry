@@ -59,6 +59,17 @@ def draft_outcome(resp):
     return {"sent": "drafted"}.get(state, state), link
 
 
+def outbox_kind(tool_input, outbox):
+    """The kind foundry filed this message under in its outbox (a daily report that mentions review asks is still a
+    report), matched by channel and normalized text; None for a message the outbox does not hold."""
+    channel = tool_input.get("channel_id") or tool_input.get("channel") or ""
+    body = " ".join(strip_footer(tool_input.get("message") or tool_input.get("text") or "").split())
+    if not body:
+        return None
+    return next((o.get("kind") for o in (outbox or {}).values() if o.get("channel") == channel and o.get("kind")
+                 and " ".join(strip_footer(o.get("text") or "").split()) == body), None)
+
+
 def kind_of(text):
     for name, rx in KINDS:
         if rx.search(text or ""):
@@ -70,7 +81,7 @@ def shas_in(text):
     return sorted(set(m.group(0)[:7] for m in SHA_RE.finditer(text or "")))
 
 
-def idempotency_keys(tool_input):
+def idempotency_keys(tool_input, outbox=None):
     """Every ledger key this send claims, and its kind.
 
     1. The message key: channel | thread | PRs | head shas | recipients | kind | normalized body hash.
@@ -78,6 +89,8 @@ def idempotency_keys(tool_input):
        never collide.
     2. For a review ask, one key per (PR, reviewer, head sha) regardless of channel or wording:
        the same reviewer is asked about the same head at most once per review_ask_ttl_hours.
+
+    The kind is the outbox item's when the message is one (`outbox`: the snapshot's), else read from the text.
     """
     text = strip_footer(tool_input.get("message") or tool_input.get("text") or tool_input.get("initial_comment") or "")
     channel = tool_input.get("channel_id") or tool_input.get("channel") or ""
@@ -85,7 +98,7 @@ def idempotency_keys(tool_input):
     prs = sorted(norm_pr(text))
     shas = shas_in(text)
     recipients = sorted(set(a or b for a, b in MENTION_RE.findall(text)))
-    kind = kind_of(text)
+    kind = outbox_kind(tool_input, outbox) or kind_of(text)
     files = tool_input.get("files") or tool_input.get("file_id") or tool_input.get("file_ids") or ""
     files = json.dumps(files, sort_keys=True) if files else ""  # two uploads with no comment are not one message
     body = hashlib.sha1((" ".join(text.lower().split()) + files).encode()).hexdigest()[:12]

@@ -694,11 +694,12 @@ def _natural(name):
 
 
 def release_check(now, p, snap):
-    """pr.released for a merged PR once a release tag contains its merge commit (GitHub compare API, read-only).
-    Per repo only the newest matching tag of each tag family (`v`, `<app>-rel-`) is compared, each tag once per
-    PR, and a PR is looked at every release.check_minutes at most. A repo with no release step is never checked:
-    the inventory drops its merged PRs by configuration alone."""
+    """pr.released for a merged PR once a release tag contains its merge commit (GitHub compare API, read-only), with
+    the first tag that holds it (release.earliest_tag), even when the check catches up after newer tags were cut.
+    Each family's newest tag is compared once per PR, and a PR is looked at every release.check_minutes at most. A
+    repo with no release step is never checked: the inventory drops its merged PRs by configuration alone."""
     import factory
+    import release
     rp = p.get("release") or {}
     side = _side("watch-release.json", {})
     recs, lines, listed = [], [], {}
@@ -718,20 +719,14 @@ def release_check(now, p, snap):
         if repo not in listed:
             listed[repo] = factory.gh("api", f"repos/{repo}/tags?per_page=100")
         tags = listed[repo]
-        heads = {}
-        for tag in tags if isinstance(tags, list) else []:
-            name = str(tag.get("name") or "")
-            fam = re.sub(r"\d.*", "", name)
-            if fnmatch.fnmatch(name, pattern) and (fam not in heads or _natural(name) > _natural(heads[fam])):
-                heads[fam] = name
+        names = [str(t.get("name") or "") for t in (tags if isinstance(tags, list) else [])
+                 if fnmatch.fnmatch(str(t.get("name") or ""), pattern)]
         tried = set(ent.get("tags") or [])
-        for tag in sorted(set(heads.values()) - tried):
-            tried.add(tag)
-            cmp = factory.gh("api", f"repos/{repo}/compare/{ent['sha']}...{tag}")
-            if (cmp or {}).get("status") in ("ahead", "identical"):
-                recs.append(("pr.released", {"unit": uid, "repo": repo, "number": int(num), "tag": tag}))
-                lines.append(f"pr {ref} ({uid}): released in {tag}")
-                break
+        tag, misses, _ = release.earliest_tag(repo, ent["sha"], names, skip=tried)
+        tried |= misses  # gh not answering marks nothing tried: the next pass asks again
+        if tag:
+            recs.append(("pr.released", {"unit": uid, "repo": repo, "number": int(num), "tag": tag}))
+            lines.append(f"pr {ref} ({uid}): released in {tag}")
         ent["tags"] = sorted(tried)
     AFTER_COMMIT.append(lambda: _side_write("watch-release.json", side))
     return recs, lines
