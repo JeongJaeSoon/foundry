@@ -156,6 +156,15 @@ def ci_bucket(rollup, human=None):
     return "success"
 
 
+def deployed_since(fact, since):
+    """A deploy fact clears a deploy-window wait only when it was recorded after the wait was added: an older deploy
+    (before the unit's merge) would clear it at once, and a lead re-adding the wait would loop."""
+    if not fact:
+        return False
+    t, s = cl.parse_ts(fact.get("ts") or ""), cl.parse_ts(since or "")
+    return t is None or s is None or t >= s  # journal times are whole seconds
+
+
 def observe(w, now, snap=None):
     """Return (fingerprint, summary_if_event_worthy) for one wait, or (None, None) when it can't be polled."""
     kind = w["kind"]
@@ -166,7 +175,7 @@ def observe(w, now, snap=None):
         return "open", None
     if kind == "deploy-window" and not w.get("until") and DEPLOY_REF_RE.match(w.get("ref") or ""):
         app, _, env = w["ref"][len("deploy:"):].rpartition("@")
-        if ((snap or {}).get("refs") or {}).get(f"deploy:{app}@{cl.norm_env(env)}"):
+        if deployed_since(((snap or {}).get("refs") or {}).get(f"deploy:{app}@{cl.norm_env(env)}"), w.get("since")):
             return "deployed", f"{w['ref']} is recorded as deployed"
         return "not-deployed", None
     if kind in PR_WAITS:
