@@ -60,14 +60,25 @@ def draft_outcome(resp):
 
 
 def outbox_item(tool_input, outbox):
-    """The outbox item this message is, matched by channel and normalized text; None for one the outbox does not
-    hold."""
+    """The outbox item this message is, or None for one the outbox does not hold: same channel and normalized text;
+    else, for a message laid out for Slack (a mention line, <url|label> links, the footer), the items in the channel
+    that name recipients and PRs, every one of them mentioned and named in the message, when they all agree on kind
+    and PRs."""
     channel = tool_input.get("channel_id") or tool_input.get("channel") or ""
-    body = " ".join(strip_footer(tool_input.get("message") or tool_input.get("text") or "").split())
+    raw = strip_footer(tool_input.get("message") or tool_input.get("text") or "")
+    body = " ".join(raw.split())
     if not body:
         return None
-    return next((o for o in (outbox or {}).values() if o.get("channel") == channel and o.get("kind")
-                 and " ".join(strip_footer(o.get("text") or "").split()) == body), None)
+    items = [o for o in (outbox or {}).values() if o.get("channel") == channel and o.get("kind")]
+    exact = next((o for o in items if " ".join(strip_footer(o.get("text") or "").split()) == body), None)
+    if exact:
+        return exact
+    mentioned = {a or b for a, b in MENTION_RE.findall(raw)}
+    named = set(norm_pr(raw))
+    cands = [o for o in items if o.get("to") and o.get("prs") and set(o["to"]) <= mentioned and set(o["prs"]) <= named]
+    if cands and len({(o["kind"], tuple(sorted(o["prs"]))) for o in cands}) == 1:
+        return cands[0]
+    return None
 
 
 def outbox_kind(tool_input, outbox):
