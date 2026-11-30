@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -103,7 +104,131 @@ def unwatched(snap, u, apps=None):
     return None
 
 
+# One github cycle reads every PR it needs in a few GraphQL queries instead of one `gh pr view` process per PR:
+# endpoint security agents inspect each process start, and each `gh pr view` also spends a rate-limit point.
+# PR_CACHE holds that cycle's answers (cycle_github clears it); RATE holds a pause after GitHub said to slow down.
+PR_CACHE = {}
+PR_CACHE_TTL = 90
+BATCH_SIZE = 25
+RATE_FLOOR = 300  # GraphQL points left below which the stream stops reading until the reset (leads share the token)
+RATE = {"until": None}
+ZERO_TIME = "0001-01-01T00:00:00Z"  # what gh prints for a check run not started or not finished
+PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus
+reviewRequests(first: 100) { nodes { requestedReviewer { __typename
+  ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
+latestReviews(first: 100) { nodes { author { login } state submittedAt } }
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
+  pageInfo { hasNextPage }
+  nodes { __typename
+    ... on CheckRun { name status conclusion startedAt completedAt detailsUrl
+                      checkSuite { workflowRun { workflow { name } } } }
+    ... on StatusContext { context state targetUrl createdAt } } } } } } }"""
+
+
+def rate_paused(now=None):
+    until = RATE["until"]
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if until and now < until:
+        return until
+    RATE["until"] = None
+    return None
+
+
+def _pause(until=None):
+    RATE["until"] = until or dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10)
+
+
+def _rollup(pr):
+    """The gh `--json statusCheckRollup` list from the GraphQL commit rollup; None when it has more than one page."""
+    nodes = (pr.get("commits") or {}).get("nodes") or []
+    ctx = (((nodes[0].get("commit") or {}).get("statusCheckRollup") or {}).get("contexts") or {}) if nodes else {}
+    if (ctx.get("pageInfo") or {}).get("hasNextPage"):
+        return None
+    out = []
+    for c in ctx.get("nodes") or []:
+        if c.get("__typename") == "StatusContext":
+            out.append({"__typename": "StatusContext", "context": c.get("context"), "state": c.get("state"),
+                        "targetUrl": c.get("targetUrl"), "startedAt": c.get("createdAt")})
+        else:
+            wf = (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name") or ""
+            out.append({"__typename": "CheckRun", "name": c.get("name"), "status": c.get("status"),
+                        "conclusion": c.get("conclusion") or "", "startedAt": c.get("startedAt") or ZERO_TIME,
+                        "completedAt": c.get("completedAt") or ZERO_TIME, "detailsUrl": c.get("detailsUrl"),
+                        "workflowName": wf})
+    return out
+
+
+def _view(pr):
+    """A GraphQL pullRequest in the shape `gh pr view --json` prints, or None to read it the slow way."""
+    rollup = _rollup(pr)
+    if rollup is None:
+        return None
+    reqs = [n["requestedReviewer"] for n in (pr.get("reviewRequests") or {}).get("nodes") or []
+            if n.get("requestedReviewer")]
+    return {"state": pr.get("state"), "reviewDecision": pr.get("reviewDecision") or "",
+            "headRefOid": pr.get("headRefOid"), "headRefName": pr.get("headRefName"), "title": pr.get("title"),
+            "createdAt": pr.get("createdAt"), "isDraft": pr.get("isDraft"),
+            "mergeStateStatus": pr.get("mergeStateStatus"), "reviewRequests": reqs,
+            "latestReviews": [{**r, "author": r.get("author") or {"login": ""}}  # a deleted account reviews as null
+                              for r in (pr.get("latestReviews") or {}).get("nodes") or []],
+            "statusCheckRollup": rollup}
+
+
+def gh_prs(refs):
+    """Fill PR_CACHE for refs with GraphQL queries of BATCH_SIZE PRs. A ref it could not read stays out of the cache
+    (gh_pr reads it alone). A rate-limit answer, or fewer than RATE_FLOOR points left, pauses reading until GitHub's
+    reset time; while paused nothing is asked."""
+    refs = [r for r in dict.fromkeys(refs) if r not in PR_CACHE and PR_REF_RE.match(r)]
+    gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
+    for i in range(0, len(refs), BATCH_SIZE):
+        if rate_paused():
+            return
+        chunk = refs[i:i + BATCH_SIZE]
+        parts = []
+        for k, ref in enumerate(chunk):
+            repo, num = ref.split("#", 1)
+            owner, name = repo.split("/", 1)
+            parts.append(f"p{k}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+                         f"{{ pullRequest(number: {int(num)}) {{ {PR_FIELDS} }} }}")
+        query = "query { rateLimit { remaining resetAt } " + " ".join(parts) + " }"
+        try:
+            r = subprocess.run([*gh, "api", "graphql", "-f", f"query={query}"], capture_output=True, text=True,
+                               timeout=90)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if "rate limit" in (r.stderr or "").lower():
+            _pause()
+            return
+        try:
+            body = json.loads(r.stdout or "null") or {}
+        except ValueError:
+            return
+        if not isinstance(body, dict):
+            return
+        if any((e or {}).get("type") == "RATE_LIMITED" for e in body.get("errors") or []):
+            _pause()
+            return
+        data = body.get("data") or {}
+        now = time.monotonic()
+        for k, ref in enumerate(chunk):
+            pr = ((data.get(f"p{k}") or {}).get("pullRequest")) or None
+            view = _view(pr) if pr else None
+            if view:
+                PR_CACHE[ref] = (now, view)
+                PR_STATE[ref] = view.get("state")
+        rl = data.get("rateLimit") or {}
+        if isinstance(rl.get("remaining"), int) and rl["remaining"] < RATE_FLOOR:
+            _pause(cl.parse_ts(rl.get("resetAt")))
+            return
+
+
 def gh_pr(ref):
+    hit = PR_CACHE.get(ref)
+    if hit and time.monotonic() - hit[0] < PR_CACHE_TTL:
+        return hit[1]
+    until = rate_paused()
+    if until:
+        raise RuntimeError(f"GitHub rate limit: reading paused until {cl.iso(until)}")
     repo, num = ref.split("#", 1)
     gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
     r = subprocess.run([*gh, "pr", "view", num, "-R", repo, "--json",
@@ -111,6 +236,8 @@ def gh_pr(ref):
                         "isDraft,reviewRequests,mergeStateStatus"],
                        capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
+        if "rate limit" in r.stderr.lower():
+            _pause()
         raise RuntimeError(r.stderr.strip()[:300])
     out = json.loads(r.stdout)
     PR_STATE[ref] = out.get("state")

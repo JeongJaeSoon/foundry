@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -333,18 +334,37 @@ def actions(snap, t=None, p=None, inv=None):
     return out
 
 
+# `gh search prs` counts against GitHub's search limit (30 a minute, shared with every session on the token): the
+# owner's open-PR list is refreshed at most this often by a long-running stream, not on every github cycle.
+OWNER_SEARCH_EVERY = 600
+_LAST_SEARCH = [float("-inf")]
+
+
 def pr_cycle(p=None, now=None):
     """One pass: file due reminders, open due owner cards, apply answered drop cards. Returns stream lines."""
     import decide
     import factory
     import outbox
+    import watch
     p = p or _p()
-    owned = factory.owner_open_prs()  # read-only, outside the lock; None (gh down) keeps the last list
+    paused = watch.rate_paused()
+    owned = None
+    if not paused and time.monotonic() - _LAST_SEARCH[0] >= OWNER_SEARCH_EVERY:
+        _LAST_SEARCH[0] = time.monotonic()
+        owned = factory.owner_open_prs()  # read-only, outside the lock; None (gh down) keeps the last list
     if owned is not None and owned != [{k: v for k, v in x.items() if k != "seen"}
                                        for x in (cl.load().get("owner_prs") or {}).values()]:
         cl.append("pr.owner_open", prs=owned)
     live = {}  # cards hinge on PRs no unit tracks: read their state (read-only) outside the journal lock
-    for ref in decide.untracked_pr_refs(cl.load()):
+    untracked = decide.untracked_pr_refs(cl.load())
+    if not paused:
+        watch.gh_prs(untracked)
+    for ref in untracked:
+        hit = watch.PR_CACHE.get(ref)
+        if hit or paused:
+            if hit and hit[1].get("state"):
+                live[ref] = str(hit[1]["state"]).upper()
+            continue
         repo, num = ref.rsplit("#", 1)
         v = factory.gh("pr", "view", num, "-R", repo, "--json", "state")
         if isinstance(v, dict) and v.get("state"):

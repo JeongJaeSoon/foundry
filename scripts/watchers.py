@@ -790,7 +790,18 @@ def cycle_github(now, p):
     seen = _side("watch-github.json", {})
     snap = cl.load()
     viewed = {}
-    for ref, uid in _pr_refs(snap).items():
+    refs = _pr_refs(snap)
+    watch.PR_CACHE.clear()
+    paused = watch.rate_paused()
+    if paused:
+        refs = {}
+        if watch.RATE.get("said") != paused:  # a stream line wakes the foreman: once per pause
+            watch.RATE["said"] = paused
+            lines.append(f"github: rate limit, PR reads paused until {cl.iso(paused)}")
+    else:  # the waits' PRs too: poll_waits below reads them from the same cache
+        watch.gh_prs(list(refs) + [w["ref"] for u in snap["units"].values() if u.get("status") not in watch.graph.CLOSED
+                                   for w in u.get("waits") or [] if w.get("kind") in watch.PR_WAITS and w.get("ref")])
+    for ref, uid in refs.items():
         try:
             pr = watch.gh_pr(ref)
         except Exception as ex:  # one bad PR must not stop the rest
