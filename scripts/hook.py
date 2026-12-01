@@ -376,10 +376,14 @@ def pre_tool_use(inp):
 
         def decide(fresh):
             # Check and pending-record in one lock: two concurrent sends cannot both pass.
-            why = sg.broadcast_decision(ti) or sg.quiet_decision(tool, ti, t, cfg, fresh["send_overrides"],
-                                                                 warnings.append)
+            ov = sg.broadcast_override(ti, fresh["send_overrides"], t)
+            why = (None if ov else sg.broadcast_decision(ti)) or sg.quiet_decision(
+                tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
             why = why or sg.dedup_decision(keys, fresh["sends"], t, cfg, sg.post_time(tool, ti, t))
-            return why, [] if why else send_records(keys, kind, "pending", ti, tool)
+            if why:
+                return why, []
+            used = [("send.override.use", {"id": ov})] if ov and sg.broadcast_decision(ti) else []
+            return why, send_records(keys, kind, "pending", ti, tool) + used
 
         why, _ = cl.transact(decide)
         for w in warnings:

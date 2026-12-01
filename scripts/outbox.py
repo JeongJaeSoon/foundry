@@ -202,6 +202,13 @@ def add(unit, channel, thread, kind, text, prs=(), to=(), rid=None, send_at=None
     return cl.transact(decide)[0]
 
 
+def broadcast_allowed(snap, o, now=None):
+    """The owner allowed this thread reply to broadcast once (`foundry send allow-broadcast`)."""
+    import slackguard
+    return bool(o.get("thread")) and bool(slackguard.broadcast_override(
+        {"channel_id": o.get("channel"), "thread_ts": o.get("thread")}, snap.get("send_overrides") or [], now or cl.now()))
+
+
 def batches(snap, now=None, p=None):
     """Pending review asks grouped per reviewer (`to`), each with whether it is due and how to send it:
     due at `review.batch_min` asks or when the oldest waited `review.batch_wait_min`; inside the Slack quiet
@@ -222,12 +229,15 @@ def batches(snap, now=None, p=None):
         quiet = prefs.in_window(now, p["slack_quiet"], prefs.tz(p))
         when = (prefs.window_end(now, p["slack_quiet"], prefs.tz(p)).isoformat(timespec="minutes") if quiet else "now")
         threads = sorted({o["thread"] for o in items if o.get("thread")})
+        bc = len(items) == 1 and broadcast_allowed(snap, items[0], now)
         out.append({"to": list(to), "channel": channel, "oids": [o["oid"] for o in items],
                     "prs": sorted({x for o in items for x in o.get("prs") or []}), "count": len(items),
                     "oldest_min": age, "due": due, "send": (("schedule " + when) if quiet else "now") if due else "hold",
                     "thread": threads[0] if len(threads) == 1 and len(items) == 1 else None,
                     "how": ("one message for every PR in the batch, laid out as " + REVIEW_ASK_LAYOUT + "; in an "
-                            "existing request thread reply with reply_broadcast false; close every oid with the one ts")})
+                            "existing request thread reply with reply_broadcast " + ("true (the owner allowed it once)"
+                                                                                    if bc else "false")
+                            + "; close every oid with the one ts")})
     return out
 
 
@@ -246,8 +256,9 @@ def cmd_outbox(a):
                      "note": "Filed for the dispatcher; do not send it yourself or repeat it in your report."}) or 0
     snap = cl.load()
     if a.sub == "list":
-        items = [o | ({"due": due(o)} if o.get("send_at") else {}) for o in snap["outbox"].values()
-                 if a.all or o["state"] == "pending"]
+        items = [o | ({"due": due(o)} if o.get("send_at") else {})
+                 | ({"broadcast": True} if o["state"] == "pending" and broadcast_allowed(snap, o) else {})
+                 for o in snap["outbox"].values() if a.all or o["state"] == "pending"]
         return emit(sorted(items, key=lambda o: o["ts"])) or 0
     if a.sub == "unsent":
         import graph

@@ -3,6 +3,7 @@
 One line per release, newest first, from the release commits. Versions before 0.1.10 and
 versions without a release commit of their own are folded into the next listed one.
 
+- **0.1.147** (2026-12-01): `foundry send allow-broadcast --channel --thread --reason` (owner only) lets one threaded review ask or reminder in that thread go with `reply_broadcast: true` within 30 minutes; the Slack hook consumes the override on that send, it never lifts quiet hours, and `outbox list` / `outbox batches` show the allowed item as `broadcast: true`.
 - **0.1.146** (2026-12-01): `foundry outbox unsent <oid> --quote` (the owner, or the foreman with the owner's words) marks a send the owner deleted in Slack as `unsent`: it stops counting as asked (reminders, ask threads) and its send-ledger keys in the same channel around its send (`outbox.ledger_keys`, `UNSENT_MATCH_MIN`) are released so the same ask may go again.
 - **0.1.145** (2026-12-01): closing a waiting_owner unit's last open owner to-do (`foundry owner todo done`, `sync.release_owner_wait`) puts the unit back in progress and adds the to-do to its lead's inbox when no other card, ask, tier-3 request or to-do for it is open, so it leaves the board's owner column at once.
 - **0.1.144** (2026-12-01): `gitpolicy` no longer holds a lead's or hand's push for the time of day (the night-window push refusal and its `push_exceptions_at_night` list are gone; `slack_quiet` is unchanged), and the dispatcher reads the quiet-hours end from prefs instead of a fixed 08:00.

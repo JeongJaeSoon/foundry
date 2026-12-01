@@ -488,7 +488,9 @@ def _apply(s, r):
     elif op == "send.record":
         s["sends"][r["key"]] = {k: r.get(k) for k in ("key", "state", "channel", "thread", "kind", "tool", "post_at")} | {"ts": ts}
     elif op == "send.override":
-        s["send_overrides"].append({"channel": r.get("channel"), "until": r["until"], "reason": r.get("reason")})
+        s["send_overrides"].append({k: r.get(k) for k in ("channel", "until", "reason", "kind", "thread", "id") if k in r})
+    elif op == "send.override.use":
+        s["send_overrides"] = [o for o in s["send_overrides"] if o.get("id") != r.get("id")]
     elif op == "agent.spawn":
         s["pending_spawns"].append({k: r.get(k) for k in ("session", "caller", "caller_type", "target_type", "unit", "tool_use_id",
                                                           "name", "asked")} | {"ts": ts})

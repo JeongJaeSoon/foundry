@@ -372,6 +372,20 @@ def cmd_send(a):
         until =(cl.now() + dt.timedelta(minutes=a.minutes)).isoformat(timespec="seconds")
         cl.append("send.override", channel=a.channel, until=until, reason=a.reason)
         return emit({"override_until": until}) or 0
+    if a.sub == "allow-broadcast":
+        import secrets
+        import outbox
+        err = cl.require_owner("letting a threaded review ask broadcast to the channel (send allow-broadcast)")
+        if not err and not (outbox.CHANNEL_RE.match(a.channel) and outbox.THREAD_RE.match(a.thread)):
+            err = "refused: --channel is a Slack channel ID (C…) and --thread the parent ts, like 1731900000.123456"
+        if err:
+            print(err, file=sys.stderr)
+            return 2
+        until = (cl.now() + dt.timedelta(minutes=a.minutes)).isoformat(timespec="seconds")
+        oid = "bc-" + secrets.token_hex(4)
+        cl.append("send.override", kind="broadcast", id=oid, channel=a.channel, thread=a.thread, until=until,
+                  reason=a.reason)
+        return emit({"broadcast_override": oid, "until": until, "uses": 1}) or 0
     if a.sub == "list":
         return emit(cl.load()["sends"]) or 0
 
@@ -487,6 +501,10 @@ def parser():
     # Owner-only: no autoMode rule covers it, so a model's call always reaches a human permission prompt.
     an = se.add_parser("allow-now"); an.add_argument("--channel", required=True); an.add_argument("--reason", required=True)
     an.add_argument("--minutes", type=int, default=10)
+    ab = se.add_parser("allow-broadcast", help="owner only: one review ask in this thread may go with reply_broadcast true")
+    ab.add_argument("--channel", required=True); ab.add_argument("--thread", required=True)
+    ab.add_argument("--reason", required=True, help="the owner's words")
+    ab.add_argument("--minutes", type=int, default=30)
     se.add_parser("list")
 
     h = sp.add_parser("handoff").add_subparsers(dest="sub", required=True)

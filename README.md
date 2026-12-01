@@ -156,5 +156,6 @@ Every integration is off until configured. With GitHub alone you get units, lead
 - `defaults/`: `prefs.json`, `i18n/`, `prices.json`, `repos.example.json`
 - `tests/`: `python3 -m unittest discover -s tests`; `claude plugin test .` for the pane
 
-Only the owner lifts Slack quiet hours (`foundry send allow-now --channel <id>`) and answers tier-3 permission
-requests; neither is in any autoMode allow rule.
+Only the owner lifts Slack quiet hours (`foundry send allow-now --channel <id>`), lets one threaded review ask
+broadcast to the channel (`foundry send allow-broadcast --channel <id> --thread <ts>`) and answers tier-3 permission
+requests; none is in any autoMode allow rule.

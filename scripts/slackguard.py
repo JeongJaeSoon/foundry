@@ -185,7 +185,20 @@ def broadcast_decision(tool_input):
     if tool_input.get("thread_ts") and (b is True or str(b).lower() == "true") and kind_of(text) in (
             "review-ask", "review-remind"):
         return ("A review ask or reminder in a thread is sent with reply_broadcast false: the mention already "
-                "notifies the reviewer, and the channel does not need it. Resend with reply_broadcast false.")
+                "notifies the reviewer, and the channel does not need it. Resend with reply_broadcast false. Only "
+                "the owner allows one broadcast for this thread (`foundry send allow-broadcast` from their own "
+                "terminal); do not try to allow it yourself.")
+    return None
+
+
+def broadcast_override(tool_input, overrides, t):
+    """The id of a live owner override that lets this thread reply broadcast once (owner 2026-12-01), else None."""
+    channel = tool_input.get("channel_id") or tool_input.get("channel") or ""
+    for o in overrides:
+        until = parse_ts(o.get("until"))
+        if (o.get("kind") == "broadcast" and o.get("id") and until and until > t and o.get("channel") == channel
+                and o.get("thread") == tool_input.get("thread_ts")):
+            return o["id"]
     return None
 
 
@@ -208,6 +221,8 @@ def quiet_decision(tool_name, tool_input, t, cfg, overrides, warn=lambda msg: No
     if not in_quiet(t, cfg):
         return None
     for o in overrides:
+        if o.get("kind") == "broadcast":  # lifts the broadcast rule only, never quiet hours
+            continue
         until = parse_ts(o.get("until"))
         if until is None:
             warn(f"malformed override ignored: {o!r}")
