@@ -44,7 +44,8 @@ class ReviewAskLayout(tf.Base):
         (batch,) = self.foundry("outbox", "batches")[1]
         self.assertIn(outbox.REVIEW_ASK_LAYOUT, batch["how"])
         self.assertTrue(outbox.REVIEW_ASK_LAYOUT.startswith("<@reviewer>\n\n<ask in one line>\n(<what changed"))
-        self.assertIn("<what it does> : <PR link>", outbox.REVIEW_ASK_LAYOUT)  # several PRs: no bullets
+        self.assertIn("<what it does> : " + outbox.PR_LINK, outbox.REVIEW_ASK_LAYOUT)
+        self.assertIn("|https://github.com/<owner>/<repo>/pull/<n>>", outbox.PR_LINK)  # a link showing the full URL  # several PRs: no bullets
         self.assertIn("keep every line break", outbox.REVIEW_ASK_LAYOUT)
         with open(os.path.join(tf.ROOT, "agents", "dispatcher.md"), encoding="utf-8") as f:
             self.assertIn("Never fold those lines into one", f.read())

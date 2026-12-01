@@ -23,11 +23,13 @@ THREAD_RE = re.compile(r"^\d{10}\.\d{6}$")
 KEEP = 300
 # The owner's review-ask layout, line breaks included (never fold them into one line). One PR: the mention, a blank
 # line, the ask, one parenthetical line of what changed, the PR link. Several PRs: the mention, a blank line, the ask,
-# a blank line, one `<what it does> : <PR link>` line per PR (no bullets, no parentheses). The Slack hook appends the
+# a blank line, one `<what it does> : <PR link>` line per PR (no bullets, no parentheses). Every PR link shows the full
+# https URL and is wrapped as <url|url> so it links and cannot swallow the next line (owner 2026-12-01). The Slack hook appends the
 # footer after a blank line, so the text never carries it.
-REVIEW_ASK_LAYOUT = ("<@reviewer>\n\n<ask in one line>\n(<what changed, one line>)\n<PR link>; several PRs: "
-                     "<@reviewer>\n\n<ask in one line>\n\n<what it does> : <PR link>\n<what it does> : <PR link>, "
-                     "no bullets or parentheses; keep every line break")
+PR_LINK = "<https://github.com/<owner>/<repo>/pull/<n>|https://github.com/<owner>/<repo>/pull/<n>>"
+REVIEW_ASK_LAYOUT = ("<@reviewer>\n\n<ask in one line>\n(<what changed, one line>)\n" + PR_LINK + "; several PRs: "
+                     "<@reviewer>\n\n<ask in one line>\n\n<what it does> : " + PR_LINK + "\n<what it does> : " + PR_LINK
+                     + ", no bullets or parentheses; keep every line break")
 
 
 def _op_add(s, r, ts):
