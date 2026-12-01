@@ -29,8 +29,15 @@ KEEP_DAYS = 14
 SECTION_KEYS = ("lines", "done", "ops", "release_gaps", "review_gaps", "tonight", "tomorrow", "owner")
 
 
+def report_language():
+    """prefs report.language (the daily report's labels), else None for ui.language."""
+    import prefs
+    v = (prefs.load().get("report") or {}).get("language")
+    return v if v in i18n.LANGS else None
+
+
 def T(key, **kw):
-    return i18n.t("report." + key, **kw)
+    return i18n.t("report." + key, report_language(), **kw)
 
 
 def section_label(k):

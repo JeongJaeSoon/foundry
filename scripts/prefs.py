@@ -136,6 +136,8 @@ def validate(p):
     if "footer" in sk and not (isinstance(sk["footer"], str) and sk["footer"].strip()):
         errs.append("slack.footer: a non-empty string (the signature every foundry Slack message ends with)")
     rp = p.get("report") if isinstance(p.get("report"), dict) else {}
+    if rp.get("language") and rp["language"] not in i18n.LANGS:
+        errs.append(f"report.language: one of {', '.join(i18n.LANGS)}, or empty for ui.language (the daily report's labels)")
     if "remind_time" in rp and not HHMM_RE.match(str(rp["remind_time"])):
         errs.append("report.remind_time: must look like 09:00")
     known = ("lines", "done", "ops", "release_gaps", "review_gaps", "tonight", "tomorrow", "owner")

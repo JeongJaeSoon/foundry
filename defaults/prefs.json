@@ -130,6 +130,7 @@
  },
  "report": {
   "user": "",
+  "language": "",
   "title": "[foundry] {user} daily report",
   "channel": "",
   "thread": "",

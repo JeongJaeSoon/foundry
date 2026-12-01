@@ -255,7 +255,10 @@ class LinearOptIn(tf.unittest.TestCase):
     def test_plugin_and_marketplace_versions_agree(self):
         with open(os.path.join(tf.ROOT, ".claude-plugin", "plugin.json")) as f:
             version = json.load(f)["version"]
-        with open(os.path.join(os.path.dirname(tf.ROOT), ".claude-plugin", "marketplace.json")) as f:
+        mp = os.path.join(os.path.dirname(tf.ROOT), ".claude-plugin", "marketplace.json")
+        if not os.path.exists(mp):
+            self.skipTest("an installed copy has no repository marketplace.json")
+        with open(mp) as f:
             entry = next(x for x in json.load(f)["plugins"] if x["name"] == "foundry")
         self.assertEqual(entry["version"], version)
 
