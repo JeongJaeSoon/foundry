@@ -182,8 +182,9 @@ def deploy_stage(snap, ref, pr):
                        if ((u.get("release") or {}).get("released") or {}).get(ref)), None)
     if not tag:
         return None
-    deployed = [(cl.norm_env(env), d.get("tag")) for u in units.values()
-                for env, d in (u.get("deployed") or {}).items() if isinstance(d, dict)]
+    deployed = [(cl.norm_env(env), t) for u in units.values()
+                for env, d in (u.get("deployed") or {}).items() if isinstance(d, dict)
+                for t in (list((d.get("apps") or {}).values()) or [d.get("tag")])]
     if report._tag_covered(tag, [t for e, t in deployed if e == "prod"]):
         return "deployed"
     if not report._tag_covered(tag, [t for e, t in deployed if e == "dev"]):

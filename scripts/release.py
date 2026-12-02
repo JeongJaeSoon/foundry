@@ -40,11 +40,16 @@ def _op_release_unit(s, r, ts):
 
 def _op_deploy_done(s, r, ts):
     """Observe graph's deploy.done: a release unit's dev stage is done once its own lead records it; every unit
-    keeps its newest deploy per environment (dev / prod, normalized) for the 릴리스 진행 section."""
+    keeps its newest deploy per environment (dev / prod, normalized) for the 릴리스 진행 section, and the newest tag
+    per app there (`apps`): a unit that deploys several apps to one environment loses none of them."""
     u = (s.get("units") or {}).get(r.get("unit"))
     if u is not None and r.get("env"):
+        env = cl.norm_env(r["env"])
+        prev = (u.get("deployed") or {}).get(env) or {}
+        apps = {**(prev.get("apps") or ({prev["app"]: prev.get("tag")} if prev.get("app") else {})),
+                r.get("app"): r.get("tag")}
         u["deployed"] = {**(u.get("deployed") or {}),
-                         cl.norm_env(r["env"]): {"app": r.get("app"), "tag": r.get("tag"), "ts": ts}}
+                         env: {"app": r.get("app"), "tag": r.get("tag"), "ts": ts, "apps": apps}}
     rel = (u or {}).get("release")
     if rel and rel.get("dev_app") and r.get("app") == rel["dev_app"] and str(r.get("env") or "").lower() in DEV_ENVS:
         rel["dev_deployed"] = r.get("tag") or ts
