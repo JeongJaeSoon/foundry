@@ -162,7 +162,7 @@ def stage_of(pr, ci=True):
     bucket = str(pr.get("ci") or "").lower() if ci else ""
     if bucket == "failure":
         return "ci-failing"
-    if bucket == "pending":
+    if bucket in ("pending", "workflow_approval"):  # held runs have not run yet
         return "ci-running"
     if st == "approved" or str(pr.get("reviewDecision") or pr.get("review") or "").upper() == "APPROVED":
         return "approved"

@@ -73,6 +73,8 @@
  "who_others": "他者",
  "who_owner": "オーナー",
  "why_ci": "CI {ci}",
+ "ci_review_gate": "レビュー承認待ち",
+ "ci_workflow_approval": "ワークフロー実行承認待ち",
  "why_head_moved": "head が変わった ({pinned} → {head})",
  "why_merge_state": "マージ状態 {state}",
  "why_review": "レビュー {review}",

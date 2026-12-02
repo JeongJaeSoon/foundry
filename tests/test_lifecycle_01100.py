@@ -19,7 +19,9 @@ class StageOf(tf.Base):
         self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "failure", "review": "APPROVED"}), "ci-failing")
         self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "pending"}), "ci-running")
         self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "success", "review": "APPROVED"}), "approved")
+        self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "review_gate"}), "review")
         self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "needs_approval"}), "review")
+        self.assertEqual(factory.stage_of({"state": "OPEN", "ci": "workflow_approval"}), "ci-running")
         self.assertEqual(factory.stage_of({"state": "OPEN", "isDraft": True, "ci": "failure"}), "draft")
 
     def snap_with(self, deploys, card=None):

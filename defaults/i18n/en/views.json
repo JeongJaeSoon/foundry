@@ -73,6 +73,8 @@
  "who_others": "Others",
  "who_owner": "Owner",
  "why_ci": "CI {ci}",
+ "ci_review_gate": "waiting for review approval",
+ "ci_workflow_approval": "waiting for workflow run approval",
  "why_head_moved": "head moved ({pinned} → {head})",
  "why_merge_state": "Merge state {state}",
  "why_review": "Review {review}",

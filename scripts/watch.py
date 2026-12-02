@@ -260,9 +260,16 @@ def latest_checks(rollup):
     return [c for _, c in newest.values()]
 
 
+# Finished buckets: a ci wait fires on these. `needs_approval` is the name review_gate had before 0.1.153.
+CI_DONE = ("success", "failure", "review_gate", "workflow_approval", "needs_approval")
+
+
 def ci_bucket(rollup, human=None):
-    """none | pending | failure | needs_approval | success. `needs_approval`: every red check is one of prefs
-    review.human_approval_checks (validate-review): a reviewer's approval clears it, not a fix."""
+    """none | pending | failure | review_gate | workflow_approval | success.
+
+    review_gate: every red check is one of prefs review.human_approval_checks (validate-review); a reviewer's
+    approval clears it, not a fix. workflow_approval: the other red checks are all ACTION_REQUIRED, i.e. GitHub
+    holds the workflow runs until someone with write access approves them ("Approve and run workflows")."""
     if human is None:
         import review
         human = review.human_checks()
@@ -273,13 +280,16 @@ def ci_bucket(rollup, human=None):
             s = "PENDING"  # the newest run of this check was cancelled and nothing reran it yet: not a failure
         states.append(s)
         if s in RED:
-            red.append(c.get("name") or c.get("context") or "")
+            red.append((c.get("name") or c.get("context") or "", s))
     if not states:
         return "none"
     if any(s in ("", "PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING") for s in states):
         return "pending"
     if red:
-        return "needs_approval" if all(n in human for n in red) else "failure"
+        rest = [s for n, s in red if n not in human]
+        if not rest:
+            return "review_gate"
+        return "workflow_approval" if all(s == "ACTION_REQUIRED" for s in rest) else "failure"
     return "success"
 
 
@@ -318,7 +328,7 @@ def observe(w, now, snap=None):
             b = ci_bucket(pr.get("statusCheckRollup"))
             fp = f"{b}@{pr['headRefOid'][:7]}"
             return fp, (f"CI on {w['ref']} ({pr['headRefOid'][:7]}): {b}"
-                        if b in ("success", "failure", "needs_approval") else None)
+                        if b in CI_DONE else None)
         reviews = sorted(f"{r['author']['login']}:{r['state']}" for r in pr.get("latestReviews") or [])
         fp = f"{pr['state']}|{pr.get('reviewDecision')}|{','.join(reviews)}"
         return fp, f"{w['ref']} review changed: {pr.get('reviewDecision') or 'no decision'} ({', '.join(reviews) or 'no reviews'}), PR {pr['state']}"

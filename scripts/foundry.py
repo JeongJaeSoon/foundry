@@ -196,7 +196,7 @@ def cmd_wait(a):
                 done = watch.ci_bucket(watch.gh_pr(a.ref).get("statusCheckRollup"))
             except Exception:  # unreadable now: the watcher looks again
                 done = None
-            if done in ("success", "failure", "needs_approval"):
+            if done in watch.CI_DONE:
                 hint = ("`foundry wait add {id} --kind mergeable --ref {ref}` when the merge state is UNKNOWN or "
                         "BLOCKED, or `--kind pr-review` for a review" if done == "success" else "fix or rerun the checks")
                 print(f"refused: CI on {a.ref} has already finished ({done}); a ci wait would never fire: "

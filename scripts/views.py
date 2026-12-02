@@ -44,6 +44,8 @@ PR_STATE_KO = Labels({"draft": "draft", "review": "review_wait", "changes": "cha
                       "approved": "approved_ci_wait", "merge-wait": "merge_wait", "release-wait": "release_wait"})
 WAIT_KO = Labels({"pr-review": "review", "pr-merge": "merge", "ci": "ci", "jira": "jira", "time": "time",
                   "team": "other_team", "deploy-window": "deploy_window"})
+CI_KO = Labels({"review_gate": "ci_review_gate", "needs_approval": "ci_review_gate",
+                "workflow_approval": "ci_workflow_approval"})
 STATUS_KO = Labels({s: k.split(".", 1)[1] for s, k in i18n.STATUS_KEYS.items()}, ns="board")
 OWNER_RE = re.compile(r"\b(?:owner (?:must|needs? to|should|has to)|needs? (?:the )?owner|for the owner to)\b|오너가", re.I)
 DISPATCH_RE = re.compile(r"\bdispatcher\b|디스패처", re.I)
@@ -477,7 +479,7 @@ def readiness(a, prs):
     if str(pr.get("review") or "").upper() != "APPROVED":
         why.append(_tr("why_review", review=pr.get("review") or _tr("incomplete")))
     if (pr.get("ci") or "").lower() not in ("success", "pass"):
-        why.append(_tr("why_ci", ci=pr.get("ci") or _tr("unknown")))
+        why.append(_tr("why_ci", ci=CI_KO.get(pr.get("ci"), pr.get("ci")) or _tr("unknown")))
     if pr.get("merge_state") and pr["merge_state"] not in ("CLEAN", "HAS_HOOKS"):
         why.append(_tr("why_merge_state", state=pr["merge_state"]))
     pin = re.search(r"--match-head-commit\s+([0-9a-f]{7,40})", cmd)
@@ -565,7 +567,7 @@ def pr_url(p):
 def _pr_brief(p):
     return {"ref": f"{p.get('repo')}#{p.get('number')}", "url": pr_url(p), "title": p.get("title"),
             "gh": gh_state(None, p.get("state"), p.get("isDraft")), "gh_review": gh_review(p.get("review")),
-            "ci": p.get("ci"), "merge_state": p.get("merge_state")}
+            "ci": p.get("ci"), "ci_label": CI_KO.get(p.get("ci"), p.get("ci")), "merge_state": p.get("merge_state")}
 
 
 def wait_unit(snap, uid, w):
@@ -708,6 +710,7 @@ def unit_view(snap, r, t):
         "worktree_note": _reclaim_note(r.get("reclaim")), "worktree_kept": bool((r.get("reclaim") or {}).get("kept")),
         "prs": [{"ref": f"{p.get('repo')}#{p.get('number')}", "url": pr_url(p), "title": p.get("title"),
                  "state": p.get("state"), "head": (p.get("head") or "")[:7] or None, "ci": p.get("ci"),
+                 "ci_label": CI_KO.get(p.get("ci"), p.get("ci")),
                  "review": p.get("review"), "merge_state": p.get("merge_state"),
                  "gh": gh_state(None, p.get("state"), p.get("isDraft")), "gh_review": gh_review(p.get("review")),
                  "reviewers": p.get("reviewers") or [],

@@ -165,14 +165,32 @@ class ReviewPolicy(tf.Base):
         _, out = self.foundry("watch", "stream", "--kind", "github", "--once")
         self.assertNotIn("review assign", out or "")
 
-    def test_validate_review_alone_is_needs_approval_not_failure(self):
+    def test_validate_review_alone_is_review_gate_not_failure(self):
         sys.path.insert(0, SCRIPTS)
         import watch
         human = {"validate-review"}
         red = {"name": "validate-review", "conclusion": "FAILURE"}
-        self.assertEqual(watch.ci_bucket([red, {"name": "test", "conclusion": "SUCCESS"}], human), "needs_approval")
+        self.assertEqual(watch.ci_bucket([red, {"name": "test", "conclusion": "SUCCESS"}], human), "review_gate")
         self.assertEqual(watch.ci_bucket([red, {"name": "test", "conclusion": "FAILURE"}], human), "failure")
-        self.assertEqual(watch.ci_bucket([{"context": "validate-review", "state": "ERROR"}], human), "needs_approval")
+        self.assertEqual(watch.ci_bucket([{"context": "validate-review", "state": "ERROR"}], human), "review_gate")
+
+    def test_held_workflow_runs_are_workflow_approval_not_review(self):
+        sys.path.insert(0, SCRIPTS)
+        import watch
+        human = {"validate-review"}
+        held = {"name": "build", "conclusion": "ACTION_REQUIRED"}
+        gate = {"name": "validate-review", "conclusion": "FAILURE"}
+        self.assertEqual(watch.ci_bucket([held], human), "workflow_approval")
+        self.assertEqual(watch.ci_bucket([held, gate], human), "workflow_approval")
+        self.assertEqual(watch.ci_bucket([held, {"name": "lint", "conclusion": "FAILURE"}], human), "failure")
+        self.assertIn("workflow_approval", watch.CI_DONE)
+
+    def test_board_labels_tell_the_two_approvals_apart(self):
+        sys.path.insert(0, SCRIPTS)
+        import views
+        self.assertNotEqual(views.CI_KO["review_gate"], views.CI_KO["workflow_approval"])
+        self.assertEqual(views.CI_KO["needs_approval"], views.CI_KO["review_gate"])  # recorded before 0.1.153
+        self.assertEqual(views.CI_KO.get("success", "success"), "success")
 
     def test_thread_review_ask_may_not_broadcast(self):
         sys.path.insert(0, SCRIPTS)

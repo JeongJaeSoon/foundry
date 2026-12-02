@@ -738,7 +738,7 @@ def _detail(r):
     if v.get("prs"):
         parts.append("<h4>PR</h4><ul>" + "".join(
             f"<li>{gh_html(p.get('gh'), p.get('gh_review'))} {e(p['ref'])} <span class=dim>head {e(p.get('head') or '-')}"
-            f" · CI {e(p.get('ci') or '-')} · {tr('label_merge')} {e(p.get('merge_state') or '-')}</span> {e(p.get('title') or '')}"
+            f" · CI {e(p.get('ci_label') or p.get('ci') or '-')} · {tr('label_merge')} {e(p.get('merge_state') or '-')}</span> {e(p.get('title') or '')}"
             + (f"<div class=dim>{e(p['pick'])}</div>" if p.get("pick") else "") + "</li>" for p in v["prs"]) + "</ul>")
     lst(tr("h_waits"), [f"{w['text']} ({w['age_h'] if w['age_h'] is not None else '-'}h) {w['note']}"
                         + (f" · stale: {w['stale_text']}" if w["stale"] else "") for w in v.get("waits") or []])

@@ -73,6 +73,8 @@
  "who_others": "타인",
  "who_owner": "오너",
  "why_ci": "CI {ci}",
+ "ci_review_gate": "리뷰 승인 대기",
+ "ci_workflow_approval": "실행 승인 대기",
  "why_head_moved": "head 가 바뀜 ({pinned} → {head})",
  "why_merge_state": "머지 상태 {state}",
  "why_review": "리뷰 {review}",
