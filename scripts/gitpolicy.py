@@ -1404,13 +1404,24 @@ def _op_pr_state(s, r, ts):
 
 
 def _op_pr_released(s, r, ts):
+    ref = f"{r.get('repo')}#{r.get('number')}"
     for u in _units(s, r):
         held = any(p.get("repo") == r.get("repo") and p.get("number") == r.get("number") for p in u["prs"])
         if not held and u.get("release") is not None:  # a release unit covers it without holding it as its own PR
-            u["release"].setdefault("released", {})[f"{r.get('repo')}#{r.get('number')}"] = r.get("tag") or ts
+            _release_unit_released(u, ref, r.get("tag") or ts)
             continue
         p = _pr(u, r.get("repo"), r.get("number"))
         p["released"] = r.get("tag") or ts
+    # The stream names the unit that holds the PR; a release unit covering it learns the tag too (never overwriting
+    # what it already has: `foundry release correct` writes it a record of its own).
+    for u in (s.get("units") or {}).values():
+        rel = u.get("release")
+        if u["id"] != r.get("unit") and rel and ref in (rel.get("prs") or []) and ref not in (rel.get("released") or {}):
+            _release_unit_released(u, ref, r.get("tag") or ts)
+
+
+def _release_unit_released(u, ref, tag):
+    u["release"].setdefault("released", {})[ref] = tag
 
 
 def _op_owner_order(s, r, ts):
