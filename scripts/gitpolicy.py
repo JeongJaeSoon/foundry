@@ -1421,7 +1421,12 @@ def _op_pr_released(s, r, ts):
 
 
 def _release_unit_released(u, ref, tag):
-    u["release"].setdefault("released", {})[ref] = tag
+    rel = u["release"]
+    rel.setdefault("released", {})[ref] = tag
+    # a dev deploy of the release's own tag recorded before the tag was: the dev stage is done (release.py)
+    dev = (u.get("deployed") or {}).get("dev") or {}
+    if rel.get("dev_app") and not rel.get("dev_deployed") and tag in ((dev.get("apps") or {}).values()):
+        rel["dev_deployed"] = tag
 
 
 def _op_owner_order(s, r, ts):

@@ -51,7 +51,11 @@ def _op_deploy_done(s, r, ts):
         u["deployed"] = {**(u.get("deployed") or {}),
                          env: {"app": r.get("app"), "tag": r.get("tag"), "ts": ts, "apps": apps}}
     rel = (u or {}).get("release")
-    if rel and rel.get("dev_app") and r.get("app") == rel["dev_app"] and str(r.get("env") or "").lower() in DEV_ENVS:
+    # The dev stage is the batch entry's dev_app, or any app deployed at a tag this release recorded: a repo that
+    # releases several apps (repos.json release_paths) ships the app its PRs touch, not always dev_app.
+    own = r.get("tag") and r["tag"] in ((rel or {}).get("released") or {}).values()
+    if rel and rel.get("dev_app") and (r.get("app") == rel["dev_app"] or own) \
+            and str(r.get("env") or "").lower() in DEV_ENVS:
         rel["dev_deployed"] = r.get("tag") or ts
 
 
@@ -443,7 +447,8 @@ def done_refusal(snap, u):
                 "records pr.released once a tag holds the merge commit)")
     if rel.get("dev_app") and not rel.get("dev_deployed"):
         return (f"record the dev stage first: foundry unit deployed {u['id']} --app {rel['dev_app']} --env dev "
-                "--tag <tag> --evidence '<sync rev, pod tag, D1-D3 readings>'")
+                "--tag <tag> --evidence '<sync rev, pod tag, D1-D3 readings>' (or --app <app> --tag <a tag this "
+                "release recorded>, for the app its PRs touch)")
     return None
 
 

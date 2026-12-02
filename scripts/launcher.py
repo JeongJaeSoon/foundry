@@ -161,6 +161,26 @@ def cmd_release_paths(a):
     return emit({name: repos[name]}) or 0
 
 
+def cmd_release_tag(a):
+    """repos.json `release_tag` of one repo: the tag glob that marks its merged PRs released, or `none` for a repo
+    with no release step (its merged PRs are no-release)."""
+    if os.environ.get("FOUNDRY_ROLE") not in (None, "", "foreman"):
+        return fail("refused: only the owner or the foreman sets a repo's release tag")
+    if not a.clear and not (a.tag or "").strip():
+        return fail("give a tag glob (`v*`), `none`, or --clear")
+    with cl.locked():
+        repos = load_repos()
+        name = repo_name(a.name, repos)
+        if name not in repos:
+            return fail(f"unknown repo {a.name}: `foundry repo list`")
+        if a.clear:
+            repos[name].pop("release_tag", None)
+        else:
+            repos[name]["release_tag"] = a.tag.strip()
+        cl.write_atomic(cl.path("repos.json"), json.dumps(repos, ensure_ascii=False, indent=1))
+    return emit({name: repos[name]}) or 0
+
+
 def cmd_repo(a):
     if a.sub == "list":
         return emit(load_repos()) or 0
@@ -1192,6 +1212,10 @@ def add_cli(sp):
     rp.add_argument("name"); rp.add_argument("--map", action="append", help="<path glob>=<tag glob>, in order")
     rp.add_argument("--clear", action="store_true")
     rp.set_defaults(func=cmd_release_paths)
+    rt = r.add_parser("release-tag", help="the tag glob that marks a repo's merged PRs released, or none")
+    rt.add_argument("name"); rt.add_argument("tag", nargs="?", help="a glob such as v*, or none")
+    rt.add_argument("--clear", action="store_true")
+    rt.set_defaults(func=cmd_release_tag)
 
     unit = next(x for x in sp.choices["unit"]._actions if isinstance(x, argparse._SubParsersAction))
     la = unit.add_parser("launch"); la.add_argument("id")
