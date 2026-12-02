@@ -268,6 +268,15 @@ class Launcher(Base):
         sess = self.snap()["sessions"]["lead-alpha"]
         self.assertEqual((sess["state"], sess["note"]), ("stopped", "owner asked"))
 
+    def test_launch_closes_the_units_mcp_todo(self):
+        self.record("owner.todo", tid="mcp:alpha", kind="mcp", target="alpha", text="alpha cannot launch: no MCP")
+        self.record("owner.todo", tid="mcp:beta", kind="mcp", target="beta", text="beta cannot launch: no MCP")
+        self.foundry("unit", "launch", "alpha")
+        todos = self.snap()["owner_todos"]
+        self.assertTrue(todos["mcp:alpha"]["closed"])
+        self.assertIsNone(todos["mcp:beta"]["closed"])  # only the unit that launched
+        self.assertEqual(todos["mcp:alpha"]["closed_by"], "foundry")
+
     def test_resume_trusts_the_worktree_again_under_a_fresh_config(self):
         # A foreman restarted under another CLAUDE_CONFIG_DIR reads a .claude.json without the launch's trust key.
         self.claude({"bg_id": "a1", "agents": [{"name": "lead-alpha", "kind": "bg", "sessionId": "S-alpha", "status": "busy"}]})

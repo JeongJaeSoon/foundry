@@ -3,6 +3,7 @@
 One line per release, newest first, from the release commits. Versions before 0.1.10 and
 versions without a release commit of their own are folded into the next listed one.
 
+- **0.1.154** (2026-12-02): a unit's `mcp:<unit>` owner to-do ("cannot launch: missing MCP") closes itself when that unit's session launches or resumes, since the launch plan refuses to start without the servers.
 - **0.1.153** (2026-12-02): the CI bucket `needs_approval` is split. A red review-gate check alone (`validate-review`) is now `review_gate`, shown as 「리뷰 승인 대기」. Workflow runs GitHub holds for approval (ACTION_REQUIRED, "Approve and run workflows") are `workflow_approval`, shown as 「실행 승인 대기」, with the PR at ci-running. PR records written before this still say `needs_approval`; the board shows them as review_gate until the next poll rewrites them.
 - **0.1.152** (2026-12-02): `foundry unit resume` applies `auto_trust_worktrees` before `claude --bg`, as launch does. Trust lives in the config dir's `.claude.json`, so a foreman restarted under another `CLAUDE_CONFIG_DIR` found existing worktrees untrusted and every resume failed. A resume the session still refuses for trust now records one owner to-do instead of a bare error.
 - **0.1.151** (2026-12-02): a unit's deploy record keeps the newest tag per app in each environment (`deployed.<env>.apps`), so a release unit that deploys a second app to prod no longer hides the first app's prod deploy and leaves its PRs at deployed-dev.

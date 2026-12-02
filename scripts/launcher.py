@@ -339,6 +339,16 @@ def escalate_no_mcp(uid, missing):
     return what
 
 
+def record_launch(**rec):
+    """session.launch, and the unit's open `mcp:<unit>` owner to-do closed with it: a session that started has
+    the MCP servers it needs (the plan refuses before starting otherwise)."""
+    tid = f"mcp:{rec['unit']}"
+    td = (cl.load().get("owner_todos") or {}).get(tid)
+    done = [("owner.todo.done", {"tid": tid, "by": "foundry", "quote": None,
+                                 "note": "the unit launched with its MCP servers"})] if td and not td.get("closed") else []
+    cl.append_many([("session.launch", rec), *done])
+
+
 def escalate_untrusted(uid, path, text):
     """The session refused to start: one owner to-do (deduped while open), never a retry loop."""
     cl.append_many([("trust.failed", {"unit": uid, "path": path, "detail": text[-300:]}),
@@ -662,7 +672,7 @@ def cmd_launch(a):
             escalate_untrusted(a.id, wt["path"], text)
             return EXIT_UNTRUSTED
         return 1
-    cl.append("session.launch", name=name, unit=a.id, role=ROLE_NAME[lead_type], bg_id=bg_id, cwd=wt["path"], model=model,
+    record_launch(name=name, unit=a.id, role=ROLE_NAME[lead_type], bg_id=bg_id, cwd=wt["path"], model=model,
               agents="--agents" in argv)
     sid = bind(name, bg_id)
     out = {"launched": name, "bg_id": bg_id, "session_id": sid, "cwd": wt["path"], "branch": wt["branch"],
@@ -706,7 +716,7 @@ def resume(uid):
     stale = bool(mapped_agent(lead_type)) and not sess.get("agents")
     bg_id, text = (None, "") if stale else resume_in_place(sess, uid, cwd, cfg)
     if bg_id:
-        cl.append("session.launch", name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
+        record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
                   model=sess.get("model"), resume=True, session_id=sess["session_id"], note="resumed in place",
                   agents=sess.get("agents"))
         sid = bind(sess["name"], bg_id) or sess["session_id"]
@@ -726,7 +736,7 @@ def resume(uid):
             escalate_untrusted(uid, cwd, text)
             return EXIT_UNTRUSTED, {"error": f"claude refused workspace trust for {cwd}; recorded as an owner to-do"}
         return 1, {"error": f"claude --bg --resume did not start: {(text or '').strip()[-200:]}"}
-    cl.append("session.launch", name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
+    record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
               model=sess.get("model"), resume=True, session_id=sess["session_id"], agents="--agents" in argv,
               **({"note": "resumed as a copy with the MCP-mapped agent (launched without it)"} if stale else {}))
     sid = bind(sess["name"], bg_id) or sess["session_id"]
