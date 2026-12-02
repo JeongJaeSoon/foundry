@@ -268,6 +268,34 @@ class Launcher(Base):
         sess = self.snap()["sessions"]["lead-alpha"]
         self.assertEqual((sess["state"], sess["note"]), ("stopped", "owner asked"))
 
+    def test_resume_trusts_the_worktree_again_under_a_fresh_config(self):
+        # A foreman restarted under another CLAUDE_CONFIG_DIR reads a .claude.json without the launch's trust key.
+        self.claude({"bg_id": "a1", "agents": [{"name": "lead-alpha", "kind": "bg", "sessionId": "S-alpha", "status": "busy"}]})
+        self.foundry("unit", "launch", "alpha")
+        self.foundry("unit", "stop", "alpha")
+        cfg_file = os.path.join(self.dir, ".claude.json")
+        with open(cfg_file, "w") as f:
+            json.dump({"projects": {}}, f)
+        self.claude({"bg_id": "a2", "agents": [{"name": "lead-alpha", "kind": "bg", "sessionId": "S-copy", "status": "busy"}]})
+        self.foundry("unit", "resume", "alpha")
+        path = os.path.realpath(os.path.join(self.wt_root, "app", "alpha"))
+        with open(cfg_file) as f:
+            self.assertTrue(json.load(f)["projects"][path]["hasTrustDialogAccepted"])
+        self.assertIn("trust.register", [r["op"] for r in self.journal()])
+
+    def test_resume_refused_for_trust_is_escalated_once(self):
+        self.claude({"bg_id": "a1", "agents": [{"name": "lead-alpha", "kind": "bg", "sessionId": "S-alpha", "status": "busy"}]})
+        self.foundry("unit", "launch", "alpha")
+        self.foundry("unit", "stop", "alpha")
+        with open(os.path.join(self.dir, ".claude.json"), "w") as f:
+            json.dump({"projects": {}}, f)
+        with open(os.path.join(self.dir, "prefs.json"), "w") as f:
+            json.dump({"auto_trust_worktrees": False}, f)
+        self.claude({"bg_fail": True, "bg_err": "Workspace not trusted. Run `claude` in /x once"})
+        self.foundry("unit", "resume", "alpha", ok=(7,))
+        self.assertIn("trust.failed", [r["op"] for r in self.journal()])
+        self.assertIn("trust:", " ".join(self.snap()["owner_todos"]))
+
     def test_status_refresh_maps_states_and_marks_lost(self):
         self.claude({"bg_id": "a1"})
         self.foundry("unit", "launch", "alpha")

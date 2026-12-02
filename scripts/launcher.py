@@ -375,6 +375,15 @@ def trust_status(path, git_root=None):
             return "none"
 
 
+def auto_trust(uid, wt, trust):
+    """Trust a worktree foundry made for a registered repo (it has a branch) when prefs auto_trust_worktrees
+    is on; the key is removed with the worktree. Returns the trust status ('registered' once written)."""
+    if trust == "none" and wt.get("branch") and prefs.load().get("auto_trust_worktrees", True):
+        if trust_mod.register(wt["path"], uid) in ("registered", "present"):
+            return "registered"
+    return trust
+
+
 def plan_worktree(snap, u, cfg, branch=None, cwd=None):
     """(worktree dict, error): where the unit's session runs, holding one unit = one worktree = one branch."""
     uid, cur = u["id"], u.get("worktree") or {}
@@ -638,10 +647,7 @@ def cmd_launch(a):
         return fail(err, 1)
     if wt != u.get("worktree"):
         cl.append("unit.worktree", id=a.id, **wt)
-    if trust == "none" and wt["branch"] and prefs.load().get("auto_trust_worktrees", True):
-        # Only worktrees foundry made for a registered repo; the key is removed with the worktree.
-        if trust_mod.register(wt["path"], a.id) in ("registered", "present"):
-            trust = "registered"
+    trust = auto_trust(a.id, wt, trust)
     if trust == "none":
         # A --bg session in an untrusted directory exits at the trust check; nobody answers a dialog there.
         release(name, "untrusted")
@@ -685,6 +691,12 @@ def resume(uid):
         what = escalate_no_mcp(uid, mcp_missing)
         return EXIT_NO_MCP, {"error": f"refused: unit {uid} needs MCP servers this machine does not provide ({what}); "
                                       "recorded as an owner to-do"}
+    # Trust lives in the config dir's .claude.json: a foreman restarted under another CLAUDE_CONFIG_DIR finds the
+    # worktree untrusted there, so the launch's auto trust is applied again before every resume.
+    wt = u.get("worktree") or {}
+    own = wt.get("path") == cwd
+    if own and wt.get("branch"):
+        auto_trust(uid, wt, trust_status(cwd))  # anything else is left to claude: a refusal is escalated below
     reason = hold(uid, cfg, sess["name"], ROLE_NAME[lead_type])
     if reason:
         return EXIT_HELD, {"held": {"id": uid, "reason": reason}}
@@ -710,6 +722,9 @@ def resume(uid):
     bg_id, text = start_bg(argv, cwd)
     if not bg_id:
         release(sess["name"], "claude --bg --resume did not start")
+        if UNTRUSTED_RE.search(text or ""):
+            escalate_untrusted(uid, cwd, text)
+            return EXIT_UNTRUSTED, {"error": f"claude refused workspace trust for {cwd}; recorded as an owner to-do"}
         return 1, {"error": f"claude --bg --resume did not start: {(text or '').strip()[-200:]}"}
     cl.append("session.launch", name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
               model=sess.get("model"), resume=True, session_id=sess["session_id"], agents="--agents" in argv,
