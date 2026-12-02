@@ -127,6 +127,23 @@ def gh(*args):
         return None
 
 
+TAG_PAGES = 20
+
+
+def repo_tags(repo):
+    """Every tag of `repo` (read-only, 100 a page). GitHub lists tags by name, not date, so the first page of a repo
+    that releases several apps holds only the last-named families; None when the first page could not be read."""
+    out = []
+    for page in range(1, TAG_PAGES + 1):
+        rows = gh("api", f"repos/{repo}/tags?per_page=100" + (f"&page={page}" if page > 1 else ""))
+        if not isinstance(rows, list):
+            return out if page > 1 else None
+        out += rows
+        if len(rows) < 100:
+            break
+    return out
+
+
 def _emit(obj):
     print(json.dumps(obj, ensure_ascii=False, indent=1))
 

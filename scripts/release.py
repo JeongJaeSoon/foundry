@@ -405,7 +405,7 @@ def tag_containing(repo, num, pattern, sha=None):
                 return min(firsts.values(), key=lambda n: (dist(n), watchers._natural(n)))
         except (OSError, subprocess.TimeoutExpired):
             pass
-    tags = factory.gh("api", f"repos/{repo}/tags?per_page=100")
+    tags = factory.repo_tags(repo)
     names = [str(t.get("name") or "") for t in tags if fnmatch.fnmatch(str(t.get("name") or ""), pattern)] \
         if isinstance(tags, list) else []
     names = app_tags(repo, num, names)

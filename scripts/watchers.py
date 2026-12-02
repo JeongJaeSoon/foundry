@@ -717,7 +717,7 @@ def release_check(now, p, snap):
             if not ent["sha"]:
                 continue
         if repo not in listed:
-            listed[repo] = factory.gh("api", f"repos/{repo}/tags?per_page=100")
+            listed[repo] = factory.repo_tags(repo)
         tags = listed[repo]
         names = [str(t.get("name") or "") for t in (tags if isinstance(tags, list) else [])
                  if fnmatch.fnmatch(str(t.get("name") or ""), pattern)]

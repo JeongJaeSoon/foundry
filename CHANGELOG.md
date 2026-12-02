@@ -3,6 +3,7 @@
 One line per release, newest first, from the release commits. Versions before 0.1.10 and
 versions without a release commit of their own are folded into the next listed one.
 
+- **0.1.157** (2026-12-02): release tags are read past GitHub's first page of 100. GitHub lists tags by name, so in a repo that releases several apps the first page held only the last-named families, and PRs released in an earlier-named family stayed release-wait. They showed as unreleased in the daily report's release gaps.
 - **0.1.156** (2026-12-02): a release unit's dev stage also completes when any app is deployed to dev at a tag the release recorded, in either order (owner approved). A repo that releases several apps (release_paths) ships the app its PRs touch, not always the batch entry's dev_app; an unrelated app's dev tag still does not count. New `foundry repo release-tag <repo> <glob|none>` (owner or foreman) sets repos.json release_tag without hand-editing state.
 - **0.1.155** (2026-12-02): a release unit learns the release tag of a PR another unit holds. The stream's pr.released names the holding unit, and the covering release unit used to never see it, so the prod approve check and `foundry release tag` said "no released tag recorded yet". A record from `release correct` is never overwritten.
 - **0.1.154** (2026-12-02): a unit's `mcp:<unit>` owner to-do ("cannot launch: missing MCP") closes itself when that unit's session launches or resumes, since the launch plan refuses to start without the servers.
