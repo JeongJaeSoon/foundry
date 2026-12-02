@@ -1026,7 +1026,7 @@ dt,dd{{padding:3px 0;border-bottom:1px solid #8b949e22}} dl.facts{{grid-template
 --wait-bg:#3A2A08;--wait-fg:#F2C661;--block-bg:#41140F;--block-fg:#FFA198;--mute-bg:#262C33;--mute-fg:#C1C9D2;--pro-fg:#C9A8FF}}}}
 .badge{{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}}
 .s-done,.s-p-merge-wait{{background:var(--done-bg);color:var(--done-fg)}} .s-in_progress,.s-p-approved{{background:var(--run-bg);color:var(--run-fg)}}
-.s-waiting_owner,.s-waiting_others,.s-p-review{{background:var(--wait-bg);color:var(--wait-fg)}} .s-blocked{{background:var(--block-bg);color:var(--block-fg)}}
+.s-waiting_owner,.s-waiting_others,.s-p-review{{background:var(--wait-bg);color:var(--wait-fg)}} .s-blocked,.s-p-changes{{background:var(--block-bg);color:var(--block-fg)}}
 .s-queue,.s-parked,.s-cancelled,.s-p-draft,.s-p-release-wait{{background:var(--mute-bg);color:var(--mute-fg)}}
 .dhead{{padding:6px 10px;border-radius:6px;margin-bottom:6px;font-size:15px}} .dhead .badge{{background:transparent;border:1px solid currentColor}}
 .tag-report{{color:var(--done-fg)}} .tag-lead{{color:var(--run-fg)}} .tag-intake{{color:var(--pro-fg)}} .tag-owner{{color:var(--wait-fg)}}

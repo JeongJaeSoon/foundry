@@ -63,7 +63,7 @@ export type BoardRow = {
   /** A waiting_* unit nothing will move: 대기 대상 없음, 감시 안 되는 대기, 결정 대상 없음. */
   unwatched?: string | null
   hands?: Hand[]
-  pr_items?: { repo?: string; number?: number | string; url?: string; state?: string; released?: string | null }[]
+  pr_items?: { repo?: string; number?: number | string; url?: string; state?: string; isDraft?: boolean; released?: string | null }[]
   /** The detail view's owner-facing summary (scripts/views.py); absent from an older board.py. */
   view?: UnitView
 }

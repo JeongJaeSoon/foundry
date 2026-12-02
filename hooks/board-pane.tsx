@@ -642,8 +642,8 @@ const wtState = (it: InventoryItem, t: Tr = KO_TR): Exclude<Cell, string> | null
 // The PR counts line and stage buckets: board.py's pr_summary, or the same buckets counted here for an older model
 // or a repo filter.
 const PR_BUCKETS: [string, PaneKey, string[]][] = [
-  ['review', 'prtab_review', ['review']], ['merge', 'prtab_merge_wait', ['approved', 'merge-wait']],
-  ['release', 'prtab_release_wait', ['release-wait']], ['draft', 'prtab_draft', ['draft']],
+  ['review', 'prtab_review', ['review']], ['changes', 'review_changes', ['changes']],
+  ['merge', 'prtab_merge_wait', ['approved', 'merge-wait']], ['release', 'prtab_release_wait', ['release-wait']], ['draft', 'prtab_draft', ['draft']],
 ]
 export function prSummaryOf(m: BoardModel, rows: PrTabRow[], t: Tr = KO_TR): PrSummary {
   if (m.pr_summary && rows.length === m.pr_summary.total) return m.pr_summary
@@ -878,7 +878,7 @@ function detailOf(r: BoardRow, t: Tr): { t: string; color?: string } | null {
   const w = r.waits.find(x => x.kind !== 'time') ?? r.waits[0]
   if (w) return { t: waitText(w, t) }
   const prs = (r.pr_items ?? []).filter(x => x && typeof x === 'object')
-  if (prs.some(x => x.state === 'OPEN')) return { t: t('prtab_review') }
+  if (prs.some(x => x.state === 'OPEN')) return { t: t(prs.some(x => x.state === 'OPEN' && !x.isDraft) ? 'prtab_review' : 'prtab_draft') }
   if (prs.length && prs.every(x => x.state === 'MERGED')) {
     const tag = prs.map(x => x.released).find(x => x && !/^\d{4}-/.test(x))
     return { t: prs.every(x => x.released) ? (tag ? t('released_tag', { tag }) : t('released')) : t('prstate_merged') }

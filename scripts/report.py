@@ -722,7 +722,7 @@ def gather(snap, journal, p, date, now=None, gh_rows=None):
         ref0, t = tracked.get(k, (None, {}))
         if ref0 and "/" in ref0 and "/" not in cur["ref"]:
             cur["ref"] = ref0
-        for f in ("unit", "released", "merged", "url", "title", "repo"):
+        for f in ("unit", "released", "merged", "url", "title", "repo", "isDraft"):  # isDraft: gh's word first
             if cur.get(f) in (None, "") and t.get(f) is not None:
                 cur[f] = t[f]
         if (units.get(cur.get("unit")) or {}).get("release") and k in maker:

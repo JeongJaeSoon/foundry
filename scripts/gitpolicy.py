@@ -1395,6 +1395,8 @@ def _op_pr_state(s, r, ts):
         for k in ("reviewers", "approvers", "auto_reviewers"):
             if r.get(k) is not None:
                 p[k] = list(r[k])
+        if r.get("draft") is not None:  # kept as gh's key: stage_of, views and the report read isDraft
+            p["isDraft"] = bool(r["draft"])
         if r.get("created") and not p.get("opened"):
             p["opened"] = r["created"]
         if r.get("state") == "MERGED" and not p["merged"]:

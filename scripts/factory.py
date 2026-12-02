@@ -412,7 +412,7 @@ def inventory(snap, t=None, p=None, live=None, rs=None):
                              "approvers": list(pr.get("approvers") or []),
                              "since": cl.iso(since) if since else None, "ci": pr.get("ci"),
                              "gh": views.gh_state(stage, pr.get("state"), pr.get("isDraft")),
-                             "gh_review": views.gh_review(pr.get("review"), stage),
+                             "gh_review": views.gh_review(pr.get("review") or pr.get("reviewDecision"), stage),
                              "known_open": str(pr.get("state") or "").upper() == "OPEN" and bool(pr.get("title"))})
     import housekeep
     reclaim = housekeep.reclaim_notes()

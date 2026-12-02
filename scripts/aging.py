@@ -317,7 +317,7 @@ def actions(snap, t=None, p=None, inv=None):
                 if r["stage"] in (*factory.REVIEW_STAGES, "approved", "draft"):  # a merged PR has nothing to adopt
                     out[r["ref"]] = "adopt-or-drop"
                 continue
-            if not factory.in_review(r["stage"]):
+            if not factory.in_review(r["stage"]) or r.get("gh_review") == "changes":  # changes requested: the author's turn
                 continue
             bd = factory.business_hours(cl.parse_ts(r.get("since")), t, zone) / 24
             if bd >= rv.get("escalate_business_days", 5):
@@ -506,6 +506,11 @@ def cmd_pr(a):
     snap = cl.load()
     if a.sub == "age":
         return _emit({"actions": actions(snap)} if a.dry_run else {"lines": pr_cycle()})
+    if a.sub == "refresh":
+        import watchers
+        rc, out = watchers.refresh_pr(a.ref)
+        _emit(out)
+        return rc
     if a.sub in ("drop", "undrop"):
         if bool(a.ref) == bool(a.repo):
             print("refused: give a PR ref or --repo, not both or neither", file=sys.stderr)
@@ -540,9 +545,11 @@ def add_cli(sp):
     rs.add_argument("--ref"); rs.add_argument("--note")
     for x in (tr, rs):
         x.set_defaults(func=cmd_nearmiss)
-    s = sp.add_parser("pr", help="waiting-PR lifecycle: age (remind / owner card), adopt, drop, undrop").add_subparsers(
-        dest="sub", required=True)
+    s = sp.add_parser("pr", help="waiting-PR lifecycle: age (remind / owner card), adopt, drop, undrop, refresh"
+                      ).add_subparsers(dest="sub", required=True)
     ag = s.add_parser("age"); ag.add_argument("--dry-run", action="store_true")
+    rf = s.add_parser("refresh", help="re-read one PR from GitHub now and record its state, changed or not")
+    rf.add_argument("ref", help="owner/repo#n")
     ad = s.add_parser("adopt"); ad.add_argument("ref"); ad.add_argument("--unit", required=True)
     dr = s.add_parser("drop", help="take a PR (or with --repo every PR of owner/repo or owner/*) off the board")
     dr.add_argument("ref", nargs="?"); dr.add_argument("--repo"); dr.add_argument("--reason", required=True)

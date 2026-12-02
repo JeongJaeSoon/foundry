@@ -784,6 +784,77 @@ def conflict_records(snap, viewed):
     return recs, lines
 
 
+FP_VERSION = "|v3"  # a bump re-records every PR once: v2 auto_reviewers, v3 draft
+
+
+def _fp_core(fp):
+    """A fingerprint without its version: a bump alone prints no change line."""
+    return re.sub(r"\|v\d+$", "", fp or "")
+
+
+def _pr_facts(pr):
+    """(fingerprint, ci bucket, requested reviewers, approvers) of a PR as watch.gh_pr read it."""
+    import watch
+    ci = watch.ci_bucket(pr.get("statusCheckRollup"))
+    revs = [x.get("login") for x in pr.get("reviewRequests") or [] if x.get("login")]
+    apps = sorted({(x.get("author") or {}).get("login") for x in pr.get("latestReviews") or []
+                   if x.get("state") == "APPROVED"} - {None})
+    fp = (f"{pr.get('state')}|{pr.get('reviewDecision')}|{ci}|{(pr.get('headRefOid') or '')[:7]}|"
+          f"{pr.get('headRefName')}|{','.join(revs)}|{','.join(apps)}" + ("|draft" if pr.get("isDraft") else "")
+          + FP_VERSION)
+    return fp, ci, revs, apps
+
+
+def pr_state_record(uid, ref, pr):
+    """The pr.state record: the github stream and `foundry pr refresh` both record through here."""
+    _, ci, revs, apps = _pr_facts(pr)
+    auto = None
+    if revs and pr.get("state") == "OPEN":  # who asked them: CODEOWNERS / team / bot requests never count as load
+        import review
+        try:
+            auto = review.read_auto(ref)
+        except Exception as ex:
+            cl.append_log("watch.log", {"stream": "github", "error": f"{ref} timeline: {ex}"})
+    repo, num = ref.split("#", 1)
+    return {"unit": uid, "ref": ref, "repo": repo, "number": int(num), "state": pr.get("state"),
+             "draft": pr.get("isDraft"), "review": pr.get("reviewDecision"), "ci": ci, "head": pr.get("headRefOid"),
+             "branch": pr.get("headRefName"), "title": pr.get("title"), "created": pr.get("createdAt"),
+             "merge_state": pr.get("mergeStateStatus"), "reviewers": revs, "approvers": apps,
+             "auto_reviewers": auto}
+
+
+def pr_unit(snap, ref):
+    """The unit a PR is recorded on (an open unit first), else None."""
+    repo, num = ref.split("#", 1)
+    units = sorted((u for u in snap["units"].values() if u.get("kind") != "foreman"),
+                   key=lambda u: u.get("status") in graph.CLOSED)
+    return next((u["id"] for u in units if ref in ((u.get("keys") or {}).get("pr") or [])
+                 or _pr_record(snap, u["id"], repo, int(num))), None)
+
+
+def refresh_pr(ref):
+    """`foundry pr refresh`: read one PR from GitHub now (the batched reader, under its rate-limit pause) and record
+    pr.state even when nothing changed. (exit code, result)."""
+    import watch
+    if not watch.PR_REF_RE.match(ref or ""):
+        return 2, {"error": f"{ref!r} is not owner/repo#n"}
+    snap = cl.load()
+    uid = pr_unit(snap, ref)
+    if not uid:
+        return 2, {"error": f"no unit records {ref}: `foundry pr adopt {ref} --unit <unit>` first"}
+    watch.PR_CACHE.pop(ref, None)
+    watch.gh_prs([ref])
+    try:
+        pr = watch.gh_pr(ref)
+    except Exception as ex:
+        return 1, {"error": f"{ref}: {ex}"}
+    rec = pr_state_record(uid, ref, pr)
+    cl.append("pr.state", **rec)
+    graph.apply_resolve()  # a merged PR satisfies pr: refs, as after a stream cycle
+    return 0, {"refreshed": ref, "unit": uid, "state": rec["state"], "draft": bool(rec["draft"]),
+               "review": rec["review"], "ci": rec["ci"], "head": (rec["head"] or "")[:7] or None}
+
+
 def cycle_github(now, p):
     import watch
     recs, lines = [], []
@@ -808,31 +879,17 @@ def cycle_github(now, p):
             cl.append_log("watch.log", {"stream": "github", "error": f"{ref}: {ex}"})
             continue
         viewed[ref] = (uid, pr)
-        ci = watch.ci_bucket(pr.get("statusCheckRollup"))
-        revs = [x.get("login") for x in pr.get("reviewRequests") or [] if x.get("login")]
-        apps = sorted({(x.get("author") or {}).get("login") for x in pr.get("latestReviews") or []
-                       if x.get("state") == "APPROVED"} - {None})
-        fp = (f"{pr.get('state')}|{pr.get('reviewDecision')}|{ci}|{(pr.get('headRefOid') or '')[:7]}|"
-              f"{pr.get('headRefName')}|{','.join(revs)}|{','.join(apps)}|v2")  # v2: re-read once for auto_reviewers
         repo, num = ref.split("#", 1)
         rec = _pr_record(snap, uid, repo, int(num))
         bare = bool(pr.get("title")) and not (rec or {}).get("title")
+        fp = _pr_facts(pr)[0]
         if seen.get(ref) == fp and not bare:
             continue
-        auto = None
-        if revs and pr.get("state") == "OPEN":  # who asked them: CODEOWNERS / team / bot requests never count as load
-            import review
-            try:
-                auto = review.read_auto(ref)
-            except Exception as ex:
-                cl.append_log("watch.log", {"stream": "github", "error": f"{ref} timeline: {ex}"})
-        recs.append(("pr.state", {"unit": uid, "ref": ref, "repo": repo, "number": int(num), "state": pr.get("state"),
-                                  "review": pr.get("reviewDecision"), "ci": ci, "head": pr.get("headRefOid"),
-                                  "branch": pr.get("headRefName"), "title": pr.get("title"),
-                                  "created": pr.get("createdAt"), "merge_state": pr.get("mergeStateStatus"),
-                                  "reviewers": revs, "approvers": apps, "auto_reviewers": auto}))
-        if ref in seen and seen[ref].removesuffix("|v2") != fp.removesuffix("|v2"):
-            lines.append(f"pr {ref} ({uid}): {pr.get('state')} review={pr.get('reviewDecision') or '-'} ci={ci}")
+        new = pr_state_record(uid, ref, pr)
+        recs.append(("pr.state", new))
+        if ref in seen and _fp_core(seen[ref]) != _fp_core(fp):
+            lines.append(f"pr {ref} ({uid}): {pr.get('state')}{' draft' if new['draft'] else ''} "
+                         f"review={pr.get('reviewDecision') or '-'} ci={new['ci']}")
         seen[ref] = fp
     try:  # waits that drifted from the PR: a missing review wait, a CI wait pinned to an old head
         import aging

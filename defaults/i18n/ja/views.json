@@ -1,4 +1,5 @@
 {
+ "act_address_changes": "修正依頼に対応する",
  "act_adopt_or_drop": "unit に編入するかボードから外すかを決める",
  "act_ask_pending": "予約済みのレビュー依頼の送信待ち",
  "act_ci_pass": "CI 通過待ち",

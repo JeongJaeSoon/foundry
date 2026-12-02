@@ -40,8 +40,8 @@ HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
 SENT = re.compile(r"(?<=[.!?。])\s+")
 GREEN = ("success", "pass", "none")
 WHO_KO = Labels({"foundry": "who_foundry", "reviewer": "reviewer", "owner": "who_owner", "others": "who_others"})
-PR_STATE_KO = Labels({"draft": "draft", "review": "review_wait", "approved": "approved_ci_wait",
-                      "merge-wait": "merge_wait", "release-wait": "release_wait"})
+PR_STATE_KO = Labels({"draft": "draft", "review": "review_wait", "changes": "changes_requested",
+                      "approved": "approved_ci_wait", "merge-wait": "merge_wait", "release-wait": "release_wait"})
 WAIT_KO = Labels({"pr-review": "review", "pr-merge": "merge", "ci": "ci", "jira": "jira", "time": "time",
                   "team": "other_team", "deploy-window": "deploy_window"})
 STATUS_KO = Labels({s: k.split(".", 1)[1] for s, k in i18n.STATUS_KEYS.items()}, ns="board")
@@ -204,7 +204,10 @@ def gh_review(review=None, stage=None):
     return "pending" if stage in ("review", "ci-running", "ci-failing") or rv == "REVIEW_REQUIRED" else None
 
 
-def pr_state(stage, ci):
+def pr_state(stage, ci, review=None):
+    """The PR tab's state: an open PR in review whose review requests changes is the author's (`changes`)."""
+    if stage == "review" and review == "changes":
+        return "changes"
     if stage == "approved":
         return "merge-wait" if (ci or "").lower() in GREEN else "approved"
     return {"merged": "release-wait"}.get(stage, stage)
@@ -222,7 +225,7 @@ def next_action(state, act):
         return _tr("act_ask_pending"), "foundry"
     if act == "no-ask-thread":
         return _tr("act_no_ask_thread"), "foundry"
-    k, who = {"review": ("review", "reviewer"),
+    k, who = {"review": ("review", "reviewer"), "changes": ("act_address_changes", "foundry"),
               "approved": ("act_ci_pass", "foundry"), "merge-wait": ("merge", "foundry"),
               "release-wait": ("release", "foundry"),
               "draft": ("act_finish_draft", "foundry")}.get(state, (None, "foundry"))
@@ -261,7 +264,7 @@ def pr_rows(snap, m):
             if str(r["ref"]).lower() in ignored:  # prefs review.ignore: hidden, counted
                 m["pr_ignored"] += 1
                 continue
-            state = pr_state(r.get("review_stage") or r.get("stage"), r.get("ci"))
+            state = pr_state(r.get("review_stage") or r.get("stage"), r.get("ci"), r.get("gh_review"))
             revs = reviewer_of(r)
             act, who = next_action(state, acts.get(r["ref"]))
             pick = (((snap.get("units") or {}).get(r.get("unit")) or {}).get("review_picks") or {}).get(r["ref"]) or {}
@@ -280,7 +283,8 @@ def pr_rows(snap, m):
 # The PR counts every surface shows (재고's line, the PR tab's stage chart, the board.html tab, the handover):
 # one function over the PR tab's rows, so no two of them can disagree.
 # Each bucket: (key, catalog key of its label, the PR states it counts).
-PR_BUCKETS = (("review", "review_wait", ("review",)), ("merge", "merge_wait", ("approved", "merge-wait")),
+PR_BUCKETS = (("review", "review_wait", ("review",)), ("changes", "changes_requested", ("changes",)),
+              ("merge", "merge_wait", ("approved", "merge-wait")),
               ("release", "release_wait", ("release-wait",)), ("draft", "draft", ("draft",)))
 
 
@@ -414,14 +418,16 @@ def inv_state(it):
         ahead = it.get("ahead")
         tail = f" · +{ahead}" if ahead else ""
         if it.get("gh"):
-            return f"{PR_STATE_KO.get(pr_state(it.get('stage'), None), it.get('stage') or '-')}{tail}", it.get("gh")
+            state = pr_state(it.get("stage"), None, it.get("gh_review"))
+            return f"{PR_STATE_KO.get(state, it.get('stage') or '-')}{tail}", it.get("gh")
         return f"{_tr('no_pr')}{tail}", None
     if it.get("kind") == "worktree":
         st = it.get("status")
         if it.get("reclaim"):
             return it["reclaim"], st
         return STATUS_KO.get(st, st or "-"), st
-    return PR_STATE_KO.get(pr_state(it.get("review_stage") or it.get("stage"), None), it.get("stage") or "-"), None
+    return PR_STATE_KO.get(pr_state(it.get("review_stage") or it.get("stage"), None, it.get("gh_review")),
+                           it.get("stage") or "-"), None
 
 
 def repo_blocks(inv, prs, repo=None, amap=None):
@@ -612,6 +618,10 @@ def unit_view(snap, r, t):
         line, nxt = _tr("mergeable", n=pr0.get('number')), _tr("merge")
         if any((a.get("tier") or 0) >= 3 for a in r.get("approvals") or []):
             nxt, who = _tr("merge_approve"), "owner"
+    elif pr0 and (rw or status == "waiting_others") and pr0.get("isDraft"):  # GitHub says draft: no reviewer owes it
+        line, nxt = _tr("draft"), _tr("act_finish_draft")
+    elif pr0 and (rw or status == "waiting_others") and str(pr0.get("review") or "").upper() == "CHANGES_REQUESTED":
+        line, nxt = _tr("changes_requested"), _tr("act_address_changes")  # the author's turn
     elif rw or (pr0 and str(pr0.get("review") or "").upper() != "APPROVED" and status == "waiting_others"):
         revs = ", ".join((pr0 or {}).get("reviewers") or []) or (
             re.sub(r"^review(?:er)?s?\s*(?:by)?\s*", "", (rw or {}).get("note") or "").strip() or _tr("reviewer"))

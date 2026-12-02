@@ -12,6 +12,8 @@ description: Show the foundry status board — in progress, owner wait, team wai
 The board is derived from state; nobody edits it. A row's group and its state cell both come from one function
 (board.py `unit_state`): a finished unit with a PR still open is 팀 대기, one with a merged PR no release tag holds yet
 (in a repo with a release step) is 머지됨·릴리스 대기, a done release unit or one whose PRs are released is 릴리스 완료.
+When a PR row disagrees with GitHub (draft, review decision, CI), `foundry pr refresh <owner/repo#n>` re-reads that PR
+now and records its state; the foreman and leads may run it.
 
 ## PRs that are not the owner's
 

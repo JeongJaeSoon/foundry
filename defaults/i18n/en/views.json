@@ -1,4 +1,5 @@
 {
+ "act_address_changes": "Address the requested changes",
  "act_adopt_or_drop": "Adopt into a unit or drop from the board",
  "act_ask_pending": "Waiting for the scheduled review request to go out",
  "act_ci_pass": "Waiting for CI to pass",

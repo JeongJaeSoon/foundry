@@ -1,4 +1,5 @@
 {
+ "act_address_changes": "수정 요청 반영",
  "act_adopt_or_drop": "unit 에 편입하거나 보드에서 제외 결정",
  "act_ask_pending": "예약된 리뷰 의뢰가 나가기를 기다림",
  "act_ci_pass": "CI 통과 대기",
