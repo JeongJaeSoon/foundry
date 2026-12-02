@@ -91,7 +91,7 @@ def open_card(uid, question, options, ref):
     return cid, ("intake.card", {"id": cid, **payload})
 
 
-def add(source, ref, title, kind, continues=None, scanned=False):
+def add(source, ref, title, kind, continues=None, scanned=False, author=None):
     p = prefs.load()
     title = clean_title(title)
 
@@ -104,7 +104,8 @@ def add(source, ref, title, kind, continues=None, scanned=False):
         uid = continues if tier == "A" and continues in snap["units"] else (
             unit_id_for(source, ref) if tier != "C" else None)
         item = {"key": key, "source": source, "ref": ref, "title": title, "kind": kind, "tier": tier,
-                "unit": uid, "autostart": autostart, "why": why, **({"scanned": True} if scanned else {})}
+                "unit": uid, "autostart": autostart, "why": why, **({"scanned": True} if scanned else {}),
+                **({"author": clean_title(author)} if author else {})}
         recs = []
         if uid and uid not in snap["units"]:
             recs.append(("unit.new", {"id": uid, "kind": "project", "title": title or ref,
@@ -173,7 +174,7 @@ def notify_ok(now=None):
 
 def _op_item(s, r, ts):
     s["intake"]["items"][r["key"]] = {k: r.get(k) for k in ("key", "source", "ref", "title", "kind", "tier", "unit",
-                                                            "autostart", "why", "scanned")} | {"ts": ts}
+                                                            "autostart", "why", "scanned", "author")} | {"ts": ts}
 
 
 def _op_scan(s, r, ts):
@@ -244,6 +245,36 @@ def review_requests(p, fields=SCAN_FIELDS):
     return out
 
 
+def review_language(ref, p):
+    """prefs review.languages: {repo glob: language} for review drafts; None means the PR's own language."""
+    repo = str(ref).partition("#")[0]
+    return next((lang for pat, lang in ((p.get("review") or {}).get("languages") or {}).items() if _glob(repo, pat)),
+                None)
+
+
+def review_brief(snap, uid, p=None):
+    """A review-intake unit's rules, for its lead's SessionStart; None for any other unit."""
+    import gitpolicy
+    u = (snap.get("units") or {}).get(uid)
+    if not gitpolicy.is_review_unit(u):
+        return None
+    ref = gitpolicy.review_ref(snap, uid) or "its PR"
+    lang = review_language(ref, p or prefs.load()) or "the PR's language"
+    key = f"{uid}:{gitpolicy.REVIEW_CARD}"
+    return (f"[foundry] Review request: {ref} is someone else's PR asking for the owner's review. Draft a review of it "
+            f"with the `code-flow:review-pr` skill when installed, in {lang}. Keep "
+            f"the draft only in `.foundry-{uid}/review.md` in your worktree. Never push to, commit on or merge that "
+            f"PR; approve it only on an `approve` answer. Then open one card: `foundry decide open --unit {uid} --key {key} --option 'comment:...' "
+            "--option 'request_changes:...' --option 'approve:...' --option 'revise:...' --question ...` (question in "
+            "Korean with a 2-3 line summary of the findings and the draft path; no --deadline or --default). After "
+            "the owner's answer submit exactly that event (`comment`: a COMMENT review, inline comments allowed; "
+            "`request_changes`: a REQUEST_CHANGES review; `approve`: `gh pr review <n> -R <owner/repo> --approve --body "
+            "...` with a short body in the same language, never through the API). Each submit is recorded by "
+            "itself; say it in your report with the PR link. "
+            f"`revise`: rewrite per the owner's note and ask again on `--key {key}:2` (then :3, ...). The git policy "
+            "refuses any review or comment on the PR until the card's answer matches.")
+
+
 def held_refs(snap):
     """PR / issue refs some unit already carries (its PRs, keys, intake items): never proposed again."""
     out = set()
@@ -283,7 +314,7 @@ def scan(p=None, now=None):
             if rule:
                 ignored.append((ref, rule))
             else:
-                found.append((kind, ref, row.get("title"), row.get("url")))
+                found.append((kind, ref, row.get("title"), row.get("url"), (row.get("author") or {}).get("login")))
     ignored += [(_ref(row), rule) for row, rule in rq["ignored"] if _ref(row)]
     team = [_ref(row) for row in rq["team"] if _ref(row)]
     known = (snap.get("intake") or {}).get("ignored") or {}
@@ -291,7 +322,7 @@ def scan(p=None, now=None):
                     if ref.lower() not in known])
     withdrawn = withdraw_cards(cl.load(), {r.lower(): "무시 규칙" for r, _ in ignored} |
                                {r.lower(): "팀 리뷰 요청" for r in team})
-    refs = [ref.lower() for _, ref, _, _ in found]
+    refs = [ref.lower() for _, ref, _, _, _ in found]
     if not sc.get("seeded"):
         cl.append("intake.scan", source="github", seen=refs, proposed=[], unread=unread, team=len(team),
                   ignored=len(ignored))
@@ -302,14 +333,14 @@ def scan(p=None, now=None):
     today = sum(1 for i in (snap.get("intake") or {}).get("items", {}).values() if i.get("scanned")
                 and (cl.parse_ts(i.get("ts")) or now).astimezone(prefs.tz(p)).date() == day)
     proposed, skipped = [], []
-    for kind, ref, title, url in found:
+    for kind, ref, title, url, author in found:
         r = ref.lower()
         if r in seen or r in held:
             continue
         if today + len(proposed) >= cap:
             skipped.append(ref)
             continue
-        item = add("github", ref, title, kind, scanned=True)
+        item = add("github", ref, title, kind, scanned=True, author=author)
         proposed.append({"ref": ref, "kind": kind, "unit": item.get("unit"), "card": item.get("card"), "url": url})
     # A capped ref stays unseen, so the next scan proposes it.
     cl.append("intake.scan", source="github", seen=[r for r in refs if r not in {s.lower() for s in skipped}],

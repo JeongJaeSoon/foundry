@@ -107,5 +107,15 @@
  "archived_n": "보관 {n}건 · foundry board --archived",
  "stale_foremen": "오래된 foreman {n}개",
  "agent_rm_failed": "claude rm 실패 {n}개",
- "stale_foremen_failed": "오래된 foreman {n}개 (중지 실패)"
+ "stale_foremen_failed": "오래된 foreman {n}개 (중지 실패)",
+ "h_review_requests": "받은 리뷰 의뢰 ({n})",
+ "review_requests": "받은 리뷰 의뢰",
+ "th_requester": "요청자",
+ "th_draft": "초안",
+ "th_submitted": "제출",
+ "th_rerequested": "재요청",
+ "rr_draft_open": "답변 대기",
+ "rr_draft_answered": "답변 {answer}",
+ "rr_yes": "예",
+ "rr_no": "아니오"
 }

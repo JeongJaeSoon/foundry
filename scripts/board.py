@@ -547,6 +547,16 @@ def _outline_html(d, fallback):
     return f"<ul class=outline>{lis}</ul>"
 
 
+def review_request_cells(x):
+    """A 받은 리뷰 의뢰 row's display values, shared by the text board and board.html."""
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    draft = {"none": tr("none"), "open": tr("rr_draft_open")}.get(x["draft"]) or tr("rr_draft_answered",
+                                                                                   answer=x.get("answer"))
+    return {"author": x["author"], "age": f"{x['age_h']}h" if x.get("age_h") is not None else "-", "draft": draft,
+            "submitted": x.get("submitted") or "-",
+            "rerequested": "-" if x.get("rerequested") is None else tr("rr_yes" if x["rerequested"] else "rr_no")}
+
+
 def text_of(m):
     import views
     repo = m["repo_filter"]
@@ -567,6 +577,13 @@ def text_of(m):
             out.append(f"  {_hl(cd)}  [{cd.get('id')} {keys}]")
             out.extend(_outline_text(cd))
         out.append("  " + i18n.t("board.decide_detail"))
+    if m.get("review_requests"):
+        out.append("\n## " + i18n.t("board.h_review_requests", n=len(m["review_requests"])))
+        for x in m["review_requests"]:
+            c = review_request_cells(x)
+            out.append(f"  {x['short']:<26} {c['author']:<16} {c['age']:>6}  {c['draft']}  "
+                       f"{i18n.t('board.th_submitted')} {c['submitted']}  {i18n.t('board.th_rerequested')} "
+                       f"{c['rerequested']}  {x['unit']}  {x['url'] or ''}")
     if m.get("releases"):
         out.append("\n## " + i18n.t("board.h_releases", n=len(m["releases"])))
         for x in m["releases"]:
@@ -869,6 +886,16 @@ def _extra_html(m):
     none = tr("none")
     out.append(f"<section class='waiting_owner'><h2>{tr('decisions')} <span>{len(cards)}</span></h2>"
                f"<ul>{''.join(cards) or '<li class=dim>' + none + '</li>'}</ul></section>")
+    rrs = m.get("review_requests") or []
+    if rrs:
+        trs = "".join(
+            f"<tr><td>{_link(x['url'], x['short'])}</td><td>{e(c['author'])}</td><td>{_age_html(x.get('age_h'))}</td>"
+            f"<td>{e(c['draft'])}</td><td>{e(c['submitted'])}</td><td>{e(c['rerequested'])}</td>"
+            f"<td title='{e(x['unit'])}'>{e(x['unit'])}</td></tr>" for x in rrs for c in [review_request_cells(x)])
+        out.append(f"<section class='review_requests'><h2>{tr('review_requests')} <span>{len(rrs)}</span></h2><table>"
+                   f"<thead><tr><th>PR</th><th>{tr('th_requester')}</th><th>{tr('th_age')}</th><th>{tr('th_draft')}"
+                   f"</th><th>{tr('th_submitted')}</th><th>{tr('th_rerequested')}</th><th>{tr('th_unit')}</th></tr>"
+                   f"</thead><tbody>{trs}</tbody></table></section>")
     rels = m.get("releases") or []
     if rels:
         import views

@@ -1142,11 +1142,144 @@ def gh_api_reason(argv, cwd=None):
     return None
 
 
+# A review-intake unit (intake kind "review": someone else's PR asks for the owner's review) posts on that PR only the
+# event the owner chose on its `<unit>:review-submit` card; a `revise` round asks again on `<unit>:review-submit:<n>`.
+# An `approve` answer lets that unit approve its PR with `gh pr review --approve` only (owner-approved 2026-12-02);
+# an API approval stays refused.
+REVIEW_CARD = "review-submit"
+REVIEW_ANSWERS = {"comment": "COMMENT", "request_changes": "REQUEST_CHANGES", "approve": "APPROVE"}
+REVIEW_APPROVED = "approved by the owner's review-submit answer"
+REVIEW_FLAGS = {"--comment": "COMMENT", "-c": "COMMENT", "--request-changes": "REQUEST_CHANGES",
+                "-r": "REQUEST_CHANGES", "--approve": "APPROVE", "-a": "APPROVE"}
+API_POST_ON_PR_RE = re.compile(r"(?:^|/)repos/([\w.-]+/[\w.-]+)/(?:pulls/(\d+)/(reviews|comments)|issues/(\d+)/comments)\b")
+
+
+def is_review_unit(u):
+    return ((u or {}).get("intake") or {}).get("kind") == "review"
+
+
+def review_ref(snap, uid):
+    """The PR a review-intake unit was opened for: its intake item's ref."""
+    return next((str(i["ref"]) for i in (snap.get("intake") or {}).get("items", {}).values()
+                 if i.get("unit") == uid and i.get("kind") == "review" and i.get("ref")), None)
+
+
+def review_card(snap, uid):
+    """(newest review-submit card or None, the key of the next round)."""
+    base, best, rnd = f"{uid}:{REVIEW_CARD}", None, 0
+    for c in (snap.get("cards") or {}).values():
+        key = str(c.get("key") or "")
+        n = 1 if key == base else (int(key[len(base) + 1:]) if re.fullmatch(re.escape(base) + r":\d+", key) else 0)
+        if n and c.get("unit") == uid and n > rnd:
+            best, rnd = c, n
+    return best, f"{base}:{max(rnd, 1) + 1}"
+
+
+def review_answer(card):
+    """The owner's answer on a review-submit card: the owner's own, or the foreman's relay with a quote. A moot or
+    deadline-default answer recorded by foundry is nobody's choice."""
+    if card and card.get("answer") and (card.get("answered_by") == "owner"
+                                        or (card.get("answered_by") == "foreman" and card.get("answer_quote"))):
+        return card["answer"]
+    return None
+
+
+def review_submit(argv, cwd, snap=None):
+    """(event, slug, number, via "api" or "gh") of a command that posts a review or comment on a PR, else None. event
+    is COMMENT, REQUEST_CHANGES, APPROVE, or None when it cannot be told (no flag, several, a combined short flag)."""
+    if program(argv) != "gh":
+        return None
+    flag_repo, words, rest = gh_parts(argv)
+    if words[:1] == ["api"]:
+        m = next((API_POST_ON_PR_RE.search(a) for a in rest if API_POST_ON_PR_RE.search(a)), None)
+        if not m or not api_writes(strip_env(argv)):
+            return None
+        if m.group(3) == "reviews":
+            event = api_review_event(strip_env(argv), cwd)
+            event = event if event in REVIEW_EVENTS + ("APPROVE",) else None
+        else:
+            event = "COMMENT"
+        return event, m.group(1), int(m.group(2) or m.group(4)), "api"
+    if words[:1] != ["pr"] or words[1:2] not in (["review"], ["comment"]):
+        return None
+    if words[1] == "comment":
+        events = {"COMMENT"}
+    else:
+        events, unclear = set(), False
+        for a in rest:
+            name = a.split("=", 1)[0]
+            if name in REVIEW_FLAGS:
+                events.add(REVIEW_FLAGS[name])
+                unclear |= "=" in a
+            elif re.fullmatch(r"-[A-Za-z]{2,}", a) and set(a[1:]) & {"a", "c", "r"}:
+                unclear = True
+        events = set() if unclear else events
+    url_repo, num = _pr_number(rest)
+    repo = repo_by_ref(flag_repo) or (repo_by_path(cwd, snap) if not flag_repo and cwd else None)
+    slug = url_repo or (repo or {}).get("slug") or flag_repo
+    return (events.pop() if len(events) == 1 else None), slug, num, "gh"
+
+
+def review_gate_reason(snap, u, argv, cwd):
+    """A review-intake unit's review or comment on its PR waits for the owner's answer on the review-submit card.
+    REVIEW_APPROVED: a `gh pr review --approve` the owner's `approve` answer covers (skips approve_reason)."""
+    sub = review_submit(argv, cwd, snap) if is_review_unit(u) else None
+    if not sub:
+        return None
+    event, slug, num, via = sub
+    uid = u["id"]
+    ref = review_ref(snap, uid)
+    if not ref:
+        return f"[review] {uid} has no recorded review request: it posts no review or comment"
+    if not num or not slug or "/" not in slug:
+        return (f"[review] name the PR and one event so the review gate can read it: gh pr review "
+                f"{ref.split('#')[-1]} -R {ref.split('#')[0]} --comment|--request-changes --body-file <file>")
+    if f"{slug}#{num}".lower() != ref.lower():
+        return f"[review] {uid} reviews {ref} only: it posts nothing on {slug}#{num}"
+    url = f"https://github.com/{ref.replace('#', '/pull/')}"
+    if event == "APPROVE" and via == "api":
+        return (f"[review] approve {ref} through `gh pr review {num} -R {slug} --approve --body ...` once the owner "
+                "answered `approve`, never through the API")
+    card, nxt = review_card(snap, uid)
+    if not card:
+        return (f"[review] nothing is posted on {ref} before the owner chooses: keep the draft in "
+                f".foundry-{uid}/review.md and open `foundry decide open --unit {uid} --key {uid}:{REVIEW_CARD} "
+                "--option 'comment:...' --option 'request_changes:...' --option 'approve:...' --option 'revise:...' "
+                "--question ...` (no --deadline or --default), then wait for the answer")
+    if card.get("answer") is None:
+        return f"[review] the owner has not answered card {card['id']} ({card.get('key')}) yet: wait for it, post nothing"
+    ans = review_answer(card)
+    if ans not in REVIEW_ANSWERS:
+        note = f" ({card['answer_note']})" if card.get("answer_note") else ""
+        return (f"[review] card {card['id']} was answered {card.get('answer')!r}{note}: revise the draft per the "
+                f"owner's note and ask again on a new card `--key {nxt}`; post nothing until it is answered")
+    if event != REVIEW_ANSWERS[ans]:
+        flag = {"COMMENT": "--comment / event=COMMENT, inline comments in the review's `comments` array",
+                "REQUEST_CHANGES": "--request-changes / event=REQUEST_CHANGES, inline comments in the review's "
+                                   "`comments` array",
+                "APPROVE": f"gh pr review {num} -R {slug} --approve --body ..."}[REVIEW_ANSWERS[ans]]
+        return f"[review] the owner chose {ans} on card {card['id']}: submit exactly that ({flag}) and nothing else"
+    return REVIEW_APPROVED if event == "APPROVE" else None
+
+
 def bash_reason(inp, snap, ctx):
     cmd = (ctx.get("input") or {}).get("command") or ""
     why = wrapper_reason(cmd)
     if why:
         return why
+    u = _unit(snap, ctx)
+    if is_review_unit(u):
+        try:
+            segs = segments(cmd)
+            for seg in segs:
+                why = review_gate_reason(snap, u, seg, inp.get("cwd"))
+                if why == REVIEW_APPROVED:
+                    if len(segs) == 1 and not chain_reason(cmd):
+                        return None
+                elif why:
+                    return why
+        except ValueError:
+            pass
     try:
         for seg in segments(cmd):
             why = gh_api_reason(seg, inp.get("cwd"))
@@ -1312,6 +1445,9 @@ def journal_records(inp, snap, ctx):
                 recs.append(("branch.pushed", {"unit": uid, "repo": repo, "branch": dst, "sha": sha}))
         return recs
     if prog == "gh":
+        sub = review_submit(argv, cwd, snap) if is_review_unit(u) else None
+        if sub and sub[0] in REVIEW_EVENTS + ("APPROVE",) and sub[1] and sub[2]:
+            return [("review.submitted", {"unit": uid, "pr": f"{sub[1]}#{sub[2]}", "event": sub[0]})]
         flag_repo, words, rest = gh_parts(argv)
         if words == ["pr", "create"]:
             m = PR_URL_RE.search(out)
@@ -1401,6 +1537,16 @@ def _op_pr_state(s, r, ts):
             p["opened"] = r["created"]
         if r.get("state") == "MERGED" and not p["merged"]:
             p["merged"] = ts
+        for x in u.get("review_submits") or []:  # who is asked after a submit: a re-request names the owner again
+            if r.get("reviewers") is not None and str(x.get("pr")).lower() == f"{p['repo']}#{p['number']}".lower():
+                x["reviewers_after"] = list(r["reviewers"])
+
+
+def _op_review_submitted(s, r, ts):
+    u = (s.get("units") or {}).get(r.get("unit"))
+    if u is not None:
+        u.setdefault("review_submits", []).append({"pr": r.get("pr"), "event": r.get("event"), "ts": ts,
+                                                   "reviewers_after": None})
 
 
 def _op_pr_released(s, r, ts):
@@ -1444,7 +1590,7 @@ def _op_pr_reviewed(s, r, ts):
 
 OPS.update({"branch.pushed": _op_branch_pushed, "pr.opened": _op_pr_opened, "pr.merged": _op_pr_merged,
             "pr.state": _op_pr_state, "pr.released": _op_pr_released, "owner.order": _op_owner_order,
-            "pr.reviewed": _op_pr_reviewed})
+            "pr.reviewed": _op_pr_reviewed, "review.submitted": _op_review_submitted})
 
 
 ORDER_RE = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")

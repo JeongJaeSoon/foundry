@@ -611,6 +611,10 @@ def lead_session_start(snap, unit, role):
     ctx = [f"[foundry] You are the {role} for unit {unit}. Every foundry command you run names it "
            f"(`foundry unit status {unit} ...`). Your report goes to the journal: `foundry unit report {unit} --text ...`.",
            handoff.render(snap, unit)]
+    import intake
+    brief = intake.review_brief(snap, unit)
+    if brief:
+        ctx.append(brief)
     if pending:
         ctx.append("Owner instructions queued for this unit since its last run (apply them now):")
         ctx += [f"- ({i['ts']}) {i['text']}" for i in pending]

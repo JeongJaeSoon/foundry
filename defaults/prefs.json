@@ -32,7 +32,8 @@
   "batch_wait_min": 120,
   "remind_business_days": 1,
   "escalate_business_days": 5,
-  "ignore": []
+  "ignore": [],
+  "languages": {}
  },
  "approvals": {
   "queued_ttl_hours": 6

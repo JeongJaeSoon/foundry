@@ -107,5 +107,15 @@
  "archived_n": "archived {n} · foundry board --archived",
  "stale_foremen": "stale foremen: {n}",
  "agent_rm_failed": "claude rm failed: {n}",
- "stale_foremen_failed": "stale foremen: {n} (stop failed)"
+ "stale_foremen_failed": "stale foremen: {n} (stop failed)",
+ "h_review_requests": "Review requests received ({n})",
+ "review_requests": "Review requests received",
+ "th_requester": "Requester",
+ "th_draft": "Draft",
+ "th_submitted": "Submitted",
+ "th_rerequested": "Re-requested",
+ "rr_draft_open": "awaiting answer",
+ "rr_draft_answered": "answered {answer}",
+ "rr_yes": "yes",
+ "rr_no": "no"
 }

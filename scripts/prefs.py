@@ -124,6 +124,9 @@ def validate(p):
                                          and all(isinstance(v, str) and v.strip() for v in r.values()) for r in ig)):
         errs.append("review.ignore: a list of rules, each naming any of author, title, repo, label (globs), e.g. "
                     "{\"author\": \"app/*\"} or {\"title\": \"[Auto] *\"}")
+    lg = (p.get("review") or {}).get("languages", {}) if isinstance(p.get("review"), dict) else {}
+    if not (isinstance(lg, dict) and all(isinstance(v, str) and v.strip() for v in lg.values())):
+        errs.append("review.languages: {repo glob: language} for review drafts, e.g. {\"my-org/*\": \"ja\"}")
     ms = p.get("mcp_servers", {})
     if not (isinstance(ms, dict) and all(isinstance(v, list) and v and all(isinstance(x, str) and re.fullmatch(
             r"[A-Za-z0-9_-]+", x) and "__" not in x for x in v) for v in ms.values())):

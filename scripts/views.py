@@ -760,11 +760,45 @@ def board(snap, m):
             r["action"] = _tr("release_action", release=r["release"])
             r["who"], r["who_ko"] = "foundry", WHO_KO["foundry"]
     m["pr_summary"] = pr_counts(m["pr_tab"])
+    m["review_requests"] = review_request_rows(snap, t)
     amap = accent_map()
     m["repo_blocks"] = repo_blocks(m.get("inventory") or {}, m["pr_tab"], amap=amap)
     m["repo_accents"] = amap
     m["pr_count"] = m["pr_summary"]["total"]
     m["cost_usd"] = round(sum((v or {}).get("usd") or 0 for v in (snap.get("costs") or {}).values()), 2)
+
+
+def review_request_rows(snap, t=None):
+    """받은 리뷰 의뢰: the review-intake units not closed, one row each (someone else's PR, never the owner's stock).
+    rerequested is None when nothing tells: the owner's login unknown (config owner_github_login) or no PR state
+    recorded since the submit."""
+    import gitpolicy
+    t = t or cl.now()
+    items = {i.get("unit"): i for i in (snap.get("intake") or {}).get("items", {}).values() if i.get("kind") == "review"}
+    try:
+        me = str(cl.load_config().get("owner_github_login") or "").lower()
+    except Exception:
+        me = ""
+    out = []
+    for uid, u in (snap.get("units") or {}).items():
+        if not gitpolicy.is_review_unit(u) or u.get("status") in graph.CLOSED:
+            continue
+        it = items.get(uid) or {}
+        ref = str(it.get("ref") or next(iter((u.get("keys") or {}).get("pr") or []), "") or "")
+        pr = next((p for p in u.get("prs") or [] if f"{p.get('repo')}#{p.get('number')}".lower() == ref.lower()), {})
+        when = cl.parse_ts(it.get("ts"))
+        card, _ = gitpolicy.review_card(snap, uid)
+        subs = [x for x in u.get("review_submits") or [] if str(x.get("pr")).lower() == ref.lower()]
+        after = subs[-1].get("reviewers_after") if subs else None
+        author = pr.get("author") or it.get("author")
+        out.append({"unit": uid, "ref": ref, "short": short_ref(ref) if ref else "-", "title": it.get("title") or u.get("title"),
+                    "url": pr.get("url") or (f"https://github.com/{ref.replace('#', '/pull/')}" if "/" in ref else None),
+                    "author": (author.get("login") if isinstance(author, dict) else author) or "-",
+                    "age_h": round((t - when).total_seconds() / 3600, 1) if when else None,
+                    "draft": "none" if not card else ("open" if card.get("answer") is None else "answered"),
+                    "answer": (card or {}).get("answer"), "submitted": subs[-1]["event"] if subs else None,
+                    "rerequested": (me in [str(x).lower() for x in after]) if me and subs and after is not None else None})
+    return sorted(out, key=lambda x: -(x["age_h"] or 0))
 
 
 def pr_table_text(rows):

@@ -405,6 +405,9 @@ def inventory(snap, t=None, p=None, live=None, rs=None):
     pool = review.pool_logins(p)
     import aging
     dropped = {ref for ref in prs if aging.is_dropped(snap, ref)}
+    import gitpolicy
+    # someone else's PR a review-intake unit reviews: listed under 받은 리뷰 의뢰, never in the owner's own PR stock
+    dropped |= {ref for ref, pr in prs.items() if gitpolicy.is_review_unit(snap["units"].get(pr.get("unit")))}
     for ref, pr in prs.items():
         if ref in dropped:
             continue

@@ -107,5 +107,15 @@
  "archived_n": "アーカイブ {n} 件 · foundry board --archived",
  "stale_foremen": "古い foreman {n} 件",
  "agent_rm_failed": "claude rm 失敗 {n} 件",
- "stale_foremen_failed": "古い foreman {n} 件（停止失敗）"
+ "stale_foremen_failed": "古い foreman {n} 件（停止失敗）",
+ "h_review_requests": "受けたレビュー依頼 ({n})",
+ "review_requests": "受けたレビュー依頼",
+ "th_requester": "依頼者",
+ "th_draft": "下書き",
+ "th_submitted": "提出",
+ "th_rerequested": "再依頼",
+ "rr_draft_open": "回答待ち",
+ "rr_draft_answered": "回答 {answer}",
+ "rr_yes": "あり",
+ "rr_no": "なし"
 }
