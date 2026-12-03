@@ -231,10 +231,13 @@ def _finish(snap, m):
     m.setdefault("next", [])
     m.setdefault("cards", [])
     carded = {c.get("key") or c.get("id") for c in m["cards"]}
+    import decide
     import views
     m["asks"] = [{"key": d["key"], "unit": d.get("unit"), "question": d.get("question") or d["key"], "asked": d.get("asked"),
                   "headline": views.headline({"unit": d.get("unit"), "question": d.get("question") or d["key"]}, snap),
                   "outline": views.outline(d.get("question") or d["key"]),
+                  # An option button records `answer` as the owner's free-text answer (decide answer <key> <answer>).
+                  "options": [o | {"answer": decide.ask_answer_text(o)} for o in decide.ask_options(d)],
                   "detail_cmd": f"foundry decide show {d['key']}"}
                  for d in sorted(snap["decisions"].values(), key=lambda d: d.get("asked") or "")
                  if d.get("answer") is None and d["key"] not in carded]
@@ -864,6 +867,19 @@ def pr_tab_html(m):
     return head + ("".join(blocks) or f"<div class=dim>{tr('none')}</div>")
 
 
+def _ask_options_html(d):
+    """An ask's options as a card lists its own. board.html is a static file, so each option carries the command its
+    pane button runs instead of a button."""
+    e = html.escape
+    key = str(d.get("key"))
+    if not d.get("options"):
+        return ""
+    opts = "".join(f"<li><b>{e(str(o.get('key')))}</b> {e(o.get('label') or '')} "
+                   f"<code class=dim>/foundry decide answer {e(key)} \"{e(o.get('answer') or '')}\"</code></li>"
+                   for o in d["options"])
+    return f"<ul class=askopts>{opts}</ul>"
+
+
 def _extra_html(m):
     """Andon, decision cards, next, inventory, PC load and handover, compact."""
     e = html.escape
@@ -880,7 +896,7 @@ def _extra_html(m):
                      f"{_outline_html(cd, cd.get('question'))}<ul>{opts}</ul>"
                      f"<span class=dim>chat: {e(str(cd.get('id')))} &lt;option&gt; · {e(cd.get('detail_cmd') or '')}</span>"
                      f"</details></li>")
-    cards += [f"<li><details><summary>{e(_hl(d))}</summary>{_outline_html(d, d['question'])}"
+    cards += [f"<li><details><summary>{e(_hl(d))}</summary>{_outline_html(d, d['question'])}{_ask_options_html(d)}"
               f"</details></li>" for d in m["asks"]]
     tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
     none = tr("none")

@@ -335,6 +335,9 @@ const answer = ($: EngineInterface, verdict: 'allow' | 'deny', rid: string) =>
   act($, rid, ['approve', verdict, rid, '--by', 'owner'], t => t(verdict === 'allow' ? 'allowed' : 'denied'))
 const pick = ($: EngineInterface, id: string, key: string) =>
   act($, id, ['decide', 'answer', id, key, '--by', 'owner'], t => t('picked', { key }))
+// An ask's option: the same `decide answer`, with the option's text as the owner's free-text answer.
+const pickAsk = ($: EngineInterface, id: string, key: string, text: string) =>
+  act($, id, ['decide', 'answer', id, text, '--by', 'owner'], t => t('picked', { key }))
 const setStatus = ($: EngineInterface, uid: string, status: string) =>
   act($, uid, ['unit', 'set', uid, '--status', status, '--by', 'owner'], t => statusWord(t, status))
 
@@ -1551,6 +1554,15 @@ export const register: Register = (on, options) => {
         <Text bold>{d.key}</Text>
         {outlineOf(d.outline, d.question, `ask-${d.key}`)}
         {prRefsLine(d.question, reposOf(rows.find(r => r.id === d.unit) ?? ({} as BoardRow))[0], `ask-${d.key}`)}
+        {(d.options ?? []).length > 0 && table(`opt-${d.key}`, width - 2, [t('th_choice'), t('th_content')],
+          (d.options ?? []).map((o): TCell[] => [[[{ t: o.key }]], [[{ t: o.label ?? '' }]]]), 1)}
+        {(d.options ?? []).length > 0 && (
+          <Box key={`picks-${d.key}`} flexDirection="row" gap={1}>
+            {(d.options ?? []).map(o => (
+              <Button key={`pick:${d.key}:${o.key}`} label={o.key} onPress={() => pickAsk($, d.key, o.key, o.answer)} />
+            ))}
+          </Box>
+        )}
         <Text dimColor>/foundry decide answer {d.key} "…"</Text>
       </Box>
     )

@@ -65,7 +65,7 @@ PROD_ENVS = ("prod", "production", "prd")
 DEV_ENVS = ("dev", "development", "develop")
 REVIEW_GQL = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    url title isDraft createdAt
+    url title isDraft createdAt reviewDecision
     reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
     reviews(last: 50) { nodes { author { __typename login } state submittedAt } }
     timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
@@ -400,16 +400,22 @@ def review_gaps(p=None, now=None):
             who = (ev.get("requestedReviewer") or {}).get("login")
             if who:
                 asked[who] = max(asked.get(who) or "", ev.get("createdAt") or "")
+        last = {}
+        for r in reviews:
+            last[r["author"]["login"]] = r
+        # Nobody owes a review when the ball is on the author (changes requested), or when a human already approved
+        # the current head: the remaining requests are optional, and a red review-gate check waits on nothing more.
+        approved = {w for w, r in last.items() if r.get("state") == "APPROVED"
+                    and not (pushed and (cl.parse_ts(r.get("submittedAt")) or pushed) < pushed)}
+        if pr.get("reviewDecision") == "CHANGES_REQUESTED" or approved:
+            users = []
         for who in users:
             since = cl.parse_ts(asked.get(who)) or cl.parse_ts(pr.get("createdAt"))
             later = [r for r in reviews if r["author"].get("login") == who
                      and (cl.parse_ts(r.get("submittedAt")) or now) >= (since or now)]
             if since and not later and (now - since).total_seconds() >= wait * 3600:
                 add(who, base | {"kind": "stale_request", "age_h": _age_h(since, now)})
-        last = {}
-        for r in reviews:
-            last[r["author"]["login"]] = r
-        for who, r in last.items():
+        for who, r in last.items() if pr.get("reviewDecision") != "CHANGES_REQUESTED" else ():
             t = cl.parse_ts(r.get("submittedAt"))
             if r.get("state") == "DISMISSED" or (r.get("state") == "APPROVED" and pushed and t and pushed > t):
                 if who not in users:

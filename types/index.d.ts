@@ -262,7 +262,9 @@ export type BoardModel = {
   stale_foremen?: number
   stale_foremen_failed?: number
   agent_rm_failed?: number
-  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; outline?: OutlineLine[] }[]
+  /** options: from `decision ask --option` or the question's `- A: …` bullets; a button records `answer` as the owner's answer */
+  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; outline?: OutlineLine[]
+    options?: (CardOption & { answer: string })[] }[]
   summary?: { counts: Record<ColumnKey, number>; decisions: number; approvals: number; attention: boolean; owner_wait?: number }
   inventory?: { repos: Record<string, InventoryItem[]>; reviewers: ReviewerLoad[]; warn_at?: number | null }
   monitor?: Monitor | null

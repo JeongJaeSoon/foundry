@@ -135,6 +135,20 @@ def moot_reason(snap, c, live=None):
     return ", ".join(why)
 
 
+def settled_refs(snap, refs):
+    """[(ref, why)] for each ref already settled in the snapshot (merged/closed/dropped PR, answered approval,
+    finished unit). A question hinging on only these would close as moot at once."""
+    return [(ref, why) for ref in refs or [] for why in [moot_reason(snap, {"refs": [ref]})] if why]
+
+
+def settled_refusal(snap, refs, what):
+    hits = settled_refs(snap, refs)
+    if not hits:
+        return None
+    return (f"refused: {', '.join(f'{r} is already settled ({why})' for r, why in hits)}: a {what} hinging only on "
+            "settled refs closes as moot at once. Drop the ref, or use one that is still open.")
+
+
 def moot_records(snap, live=None):
     """Records closing every open card, and withdrawing every open `decision ask`, that became moot, as foundry
     (never queued for the owner)."""
@@ -183,13 +197,18 @@ def _match_key(card, key):
     return next((o["key"] for o in card["options"] if o["key"].lower() == str(key).lower()), None)
 
 
+def options_ok(opts):
+    keys = [o["key"] for o in opts]
+    return len(opts) >= 2 and len(set(keys)) == len(keys)
+
+
 def open_card(**f):
     """Open a card (or return the one already asked under f['key']). Returns (status, card).
 
     status: 'opened' | 'pending' | 'answered'. Raises ValueError on a malformed card."""
     opts = f.get("options") or []
     keys = [o["key"] for o in opts]
-    if not f.get("question") or not f.get("key") or len(opts) < 2 or len(set(keys)) != len(keys):
+    if not f.get("question") or not f.get("key") or not options_ok(opts):
         raise ValueError("a card needs a question, a dedup key, and at least two distinct options")
     for k in ("recommended", "default"):
         if f.get(k) is not None and f[k] not in keys:
@@ -203,6 +222,9 @@ def open_card(**f):
         old = next((c for c in cards.values() if c.get("key") == f["key"]), None)
         if old:
             return ("answered" if old["answer"] is not None else "pending", old), []
+        why = settled_refusal(snap, f["refs"], "card")
+        if why:
+            raise ValueError(why.removeprefix("refused: "))
         cid = f.get("id") or _next_id(cards)
         if cid in cards:
             raise ValueError(f"card {cid} exists under another key")
@@ -266,10 +288,38 @@ def parse_options(specs, extra_json):
     return opts
 
 
+# An option written into an ask's question: `- 옵션 A: text`, `- 選択肢 A: text`, `- Option A: text`, `- A: text`,
+# `- A) text`. The key is one character, so `- API: x` or `- Note: x` never match.
+ASK_OPTION_RE = re.compile(r"^\s*-\s+(?:(?:옵션|選択肢|[Oo]ption)\s*)?([A-Z1-9])\s*[:：)]\s*(\S.*)$")
+LABEL_MAX = 60
+
+
+def question_options(text):
+    """Options parsed from an ask's question bullets (at least two distinct keys), else []."""
+    opts = {}
+    for line in str(text or "").splitlines():
+        m = ASK_OPTION_RE.match(line)
+        if m and m.group(1) not in opts:
+            label = m.group(2).strip()
+            label = label if len(label) <= LABEL_MAX else label[:LABEL_MAX - 1].rstrip() + "…"
+            opts[m.group(1)] = {"key": m.group(1), "label": label}
+    return list(opts.values()) if len(opts) >= 2 else []
+
+
+def ask_options(d):
+    """An ask's options: the ones given with --option, else the ones its question lists."""
+    return d.get("options") or question_options(d.get("question"))
+
+
+def ask_answer_text(o):
+    """What an option button records as an ask's free-text answer."""
+    return f"{o['key']}: {o.get('label') or o['key']}"
+
+
 def asks(snap, everything=False):
-    """`foundry decision ask` questions (free-text answers, no options) as rows of the same list."""
+    """`foundry decision ask` questions (free-text answers; options from --option or the question) as rows."""
     return [{"id": d["key"], "kind": "ask", "unit": d.get("unit"), "question": d.get("question") or d["key"],
-             "options": [], "asked": d.get("asked"), "answer": d.get("answer"), "answered": d.get("answered")}
+             "options": ask_options(d), "asked": d.get("asked"), "answer": d.get("answer"), "answered": d.get("answered")}
             for d in sorted((snap.get("decisions") or {}).values(), key=lambda d: d.get("asked") or "")
             if everything or d.get("answer") is None]
 
@@ -469,7 +519,7 @@ def show_text(c):
                    else tr("show_deadline", deadline=c["deadline"]))
     if c.get("answer_quote") or c.get("quote"):
         out.append(tr("show_owner_quote", quote=c.get("answer_quote") or c.get("quote")))
-    refs = card_refs(c) if c.get("options") is not None else sorted(c.get("refs") or [])
+    refs = card_refs(c) if c.get("id") else sorted(c.get("refs") or [])
     if refs:
         out.append(tr("show_refs", refs=", ".join(refs)))
     return "\n".join(out)

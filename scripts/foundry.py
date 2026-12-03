@@ -323,17 +323,27 @@ def cmd_decision(a):
             emit({"status": "pending", "key": a.key, "asked": d["asked"],
                   "note": "Already asked and waiting. Do not ask again; continue the unblocked parts."})
             return EXIT_PENDING
-        why = cl.card_text_refusal("question", a.question, snap)
+        why = next((w for f, t in [("question", a.question)] + [("option", o) for o in a.option]
+                    for w in [cl.card_text_refusal(f, t, snap)] if w), None)
         if why:
             print(why, file=sys.stderr)
             return 2
         import decide
+        opts = [{"key": o["key"], "label": o["label"]} for o in decide.parse_options(a.option, None)]
+        if opts and not decide.options_ok(opts):
+            print("refused: --option needs at least two distinct option keys", file=sys.stderr)
+            return 2
         try:
             refs = decide.parse_refs(a.ref)
         except ValueError as e:
             print(f"refused: {e}", file=sys.stderr)
             return 2
-        cl.append("decision.ask", key=a.key, unit=a.unit, question=a.question, **({"refs": refs} if refs else {}))
+        why = decide.settled_refusal(snap, refs, "question")
+        if why:
+            print(why, file=sys.stderr)
+            return 2
+        cl.append("decision.ask", key=a.key, unit=a.unit, question=a.question, **({"refs": refs} if refs else {}),
+                  **({"options": opts} if opts else {}))
         emit({"status": "escalate", "key": a.key,
               "next": "SendMessage(to='main') with this question; the foreman relays it and sends a push."})
         return EXIT_ESCALATE
@@ -493,6 +503,9 @@ def parser():
     dq.add_argument("--question-file", help="the question as written in a file: line breaks and `- ` bullets kept (개조식)")
     da.add_argument("--ref", action="append", default=[], metavar="pr:OWNER/REPO#N|approval:RID|unit:ID",
                     help="what the question hinges on: once every ref is settled foundry withdraws it as moot")
+    da.add_argument("--option", action="append", default=[], metavar="KEY:LABEL",
+                    help="an answer the owner picks on the board (as with decide open); without it, `- A: …` "
+                         "bullets in the question become the options")
     dn = d.add_parser("answer"); dn.add_argument("--key", required=True); dn.add_argument("--answer", required=True)
     dn.add_argument("--quote", help="the owner's exact words from chat: required when the foreman relays them")
     d.add_parser("list")

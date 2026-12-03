@@ -469,6 +469,8 @@ def _apply(s, r):
         d.update({"unit": r.get("unit"), "question": r["question"], "asked": d.get("asked") or ts})
         if r.get("refs"):
             d["refs"] = sorted(set(d.get("refs") or []) | set(r["refs"]))
+        if r.get("options"):
+            d["options"] = r["options"]
         if r.get("unit"):
             _unit(s, r["unit"])["status"] = "waiting_owner"
     elif op == "decision.answer":

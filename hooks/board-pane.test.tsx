@@ -589,6 +589,23 @@ test('decision cards pick an option, andon and sections show', async ($, on) => 
   await ui.unmount()
 })
 
+test('0.1.159 an ask with options gets one button per option that answers it as the owner', async ($, on) => {
+  const h = harness(on)
+  h.state.model = { ...full(), asks: [{ key: 'alpha:verdict', unit: 'alpha', question: '어느 쪽?\n- A: 승인\n- B: 수정 요청', asked: null,
+    options: [{ key: 'A', label: '승인', answer: 'A: 승인' }, { key: 'B', label: '수정 요청', answer: 'B: 수정 요청' }] },
+  { key: 'alpha:free', unit: 'alpha', question: '무엇으로 할까요?', asked: null }] } as any
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'dec:alpha:free' })
+  expect(await ui.find({ type: 'Button', key: 'pick:alpha:free:A' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /decide answer alpha:free/ })).toBeDefined()
+  await ui.press({ key: 'dec:alpha:verdict' })
+  expect((await ui.find({ type: 'Button', key: 'pick:alpha:verdict:A' }))?.props.label).toBe('A')
+  await ui.press({ key: 'pick:alpha:verdict:B' })
+  expect(h.runs.find(a => a.includes('decide'))!.slice(2)).toEqual(['decide', 'answer', 'alpha:verdict', 'B: 수정 요청', '--by', 'owner'])
+  await ui.unmount()
+})
+
 test('override buttons run unit set and report a failure', async ($, on) => {
   const h = harness(on)
   h.state.model = full()
