@@ -67,7 +67,7 @@ REVIEW_GQL = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     url title isDraft createdAt reviewDecision
     reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
-    reviews(last: 50) { nodes { author { __typename login } state submittedAt } }
+    reviews(last: 50) { nodes { author { __typename login } state submittedAt commit { oid } } }
     timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
       createdAt requestedReviewer { __typename ... on User { login } } } } }
     commits(last: 1) { nodes { commit { oid committedDate } } }
@@ -405,8 +405,16 @@ def review_gaps(p=None, now=None):
             last[r["author"]["login"]] = r
         # Nobody owes a review when the ball is on the author (changes requested), or when a human already approved
         # the current head: the remaining requests are optional, and a red review-gate check waits on nothing more.
-        approved = {w for w, r in last.items() if r.get("state") == "APPROVED"
-                    and not (pushed and (cl.parse_ts(r.get("submittedAt")) or pushed) < pushed)}
+        def stale(r):
+            """An approval of an older commit. The reviewed commit's oid decides; a commit's date is the author's or
+            the rebase's, so an approval of the head can carry an earlier timestamp than the head commit."""
+            oid = (r.get("commit") or {}).get("oid")
+            if oid and head:
+                return oid != head
+            t = cl.parse_ts(r.get("submittedAt"))
+            return bool(pushed and t and pushed > t)
+
+        approved = {w for w, r in last.items() if r.get("state") == "APPROVED" and not stale(r)}
         if pr.get("reviewDecision") == "CHANGES_REQUESTED" or approved:
             users = []
         for who in users:
@@ -417,7 +425,7 @@ def review_gaps(p=None, now=None):
                 add(who, base | {"kind": "stale_request", "age_h": _age_h(since, now)})
         for who, r in last.items() if pr.get("reviewDecision") != "CHANGES_REQUESTED" else ():
             t = cl.parse_ts(r.get("submittedAt"))
-            if r.get("state") == "DISMISSED" or (r.get("state") == "APPROVED" and pushed and t and pushed > t):
+            if r.get("state") == "DISMISSED" or (r.get("state") == "APPROVED" and stale(r)):
                 if who not in users:
                     add(who, base | {"kind": "dismissed", "age_h": _age_h(pushed or t, now)})
         bots = sum(1 for th in (pr.get("reviewThreads") or {}).get("nodes") or [] if not th.get("isResolved")
