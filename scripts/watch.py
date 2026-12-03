@@ -113,7 +113,7 @@ BATCH_SIZE = 25
 RATE_FLOOR = 300  # GraphQL points left below which the stream stops reading until the reset (leads share the token)
 RATE = {"until": None}
 ZERO_TIME = "0001-01-01T00:00:00Z"  # what gh prints for a check run not started or not finished
-PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus
+PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus author { login }
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename
   ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
 latestReviews(first: 100) { nodes { author { login } state submittedAt } }
@@ -123,6 +123,10 @@ commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
     ... on CheckRun { name status conclusion startedAt completedAt detailsUrl
                       checkSuite { workflowRun { workflow { name } } } }
     ... on StatusContext { context state targetUrl createdAt } } } } } } }"""
+# Review threads for prefs review.auto_address_own_prs / auto_rereview: only each thread's last comment (one nested
+# connection, a small window), enough to tell a new reply and who started the thread (replyTo is the first comment).
+THREAD_FIELDS = """reviewThreads(last: 30) { nodes { id isResolved comments(last: 1) { nodes {
+  databaseId author { login } replyTo { author { login } } } } } }"""
 
 
 def rate_paused(now=None):
@@ -158,8 +162,25 @@ def _rollup(pr):
     return out
 
 
-def _view(pr):
-    """A GraphQL pullRequest in the shape `gh pr view --json` prints, or None to read it the slow way."""
+def _threads(pr):
+    """[{id, resolved, last, by, starter}] from a GraphQL reviewThreads window; None when it was not asked."""
+    if "reviewThreads" not in pr:
+        return None
+    out = []
+    for t in (pr.get("reviewThreads") or {}).get("nodes") or []:
+        last = ((((t or {}).get("comments") or {}).get("nodes")) or [None])[-1]
+        if not last:
+            continue
+        by = (last.get("author") or {}).get("login") or ""
+        starter = ((last.get("replyTo") or {}).get("author") or {}).get("login") if last.get("replyTo") else by
+        out.append({"id": t.get("id"), "resolved": bool(t.get("isResolved")), "last": last.get("databaseId"),
+                    "by": by, "starter": starter or ""})
+    return out
+
+
+def _view(pr, viewer=None):
+    """A GraphQL pullRequest in the shape `gh pr view --json` prints, or None to read it the slow way. `viewer` (the
+    token's login) and `reviewThreads` are extra: the slow way has neither."""
     rollup = _rollup(pr)
     if rollup is None:
         return None
@@ -171,14 +192,28 @@ def _view(pr):
             "mergeStateStatus": pr.get("mergeStateStatus"), "reviewRequests": reqs,
             "latestReviews": [{**r, "author": r.get("author") or {"login": ""}}  # a deleted account reviews as null
                               for r in (pr.get("latestReviews") or {}).get("nodes") or []],
-            "statusCheckRollup": rollup}
+            "statusCheckRollup": rollup, "author": pr.get("author") or {"login": ""}, "viewer": viewer,
+            "reviewThreads": _threads(pr)}
 
 
-def gh_prs(refs):
+def threads_wanted():
+    """Whether the batch asks for review threads: either review-feedback pref on (both default true)."""
+    try:
+        import prefs
+        rv = prefs.load().get("review") or {}
+    except Exception:
+        return True
+    return rv.get("auto_address_own_prs", True) is not False or rv.get("auto_rereview", True) is not False
+
+
+def gh_prs(refs, threads=None):
     """Fill PR_CACHE for refs with GraphQL queries of BATCH_SIZE PRs. A ref it could not read stays out of the cache
     (gh_pr reads it alone). A rate-limit answer, or fewer than RATE_FLOOR points left, pauses reading until GitHub's
-    reset time; while paused nothing is asked."""
+    reset time; while paused nothing is asked. threads: ask for review threads too (None: threads_wanted())."""
     refs = [r for r in dict.fromkeys(refs) if r not in PR_CACHE and PR_REF_RE.match(r)]
+    if not refs:
+        return
+    fields = PR_FIELDS + (" " + THREAD_FIELDS if (threads_wanted() if threads is None else threads) else "")
     gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
     for i in range(0, len(refs), BATCH_SIZE):
         if rate_paused():
@@ -189,8 +224,8 @@ def gh_prs(refs):
             repo, num = ref.split("#", 1)
             owner, name = repo.split("/", 1)
             parts.append(f"p{k}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
-                         f"{{ pullRequest(number: {int(num)}) {{ {PR_FIELDS} }} }}")
-        query = "query { rateLimit { remaining resetAt } " + " ".join(parts) + " }"
+                         f"{{ pullRequest(number: {int(num)}) {{ {fields} }} }}")
+        query = "query { rateLimit { remaining resetAt } viewer { login } " + " ".join(parts) + " }"
         try:
             r = subprocess.run([*gh, "api", "graphql", "-f", f"query={query}"], capture_output=True, text=True,
                                timeout=90)
@@ -210,9 +245,10 @@ def gh_prs(refs):
             return
         data = body.get("data") or {}
         now = time.monotonic()
+        viewer = (data.get("viewer") or {}).get("login") or None
         for k, ref in enumerate(chunk):
             pr = ((data.get(f"p{k}") or {}).get("pullRequest")) or None
-            view = _view(pr) if pr else None
+            view = _view(pr, viewer) if pr else None
             if view:
                 PR_CACHE[ref] = (now, view)
                 PR_STATE[ref] = view.get("state")
@@ -233,7 +269,7 @@ def gh_pr(ref):
     gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
     r = subprocess.run([*gh, "pr", "view", num, "-R", repo, "--json",
                         "state,reviewDecision,headRefOid,headRefName,statusCheckRollup,latestReviews,title,createdAt,"
-                        "isDraft,reviewRequests,mergeStateStatus"],
+                        "isDraft,reviewRequests,mergeStateStatus,author"],
                        capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         if "rate limit" in r.stderr.lower():

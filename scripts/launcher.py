@@ -885,9 +885,11 @@ def park(uid, name, src):
 
 
 # Inbox lines that wake an ended or idle lead: an answered owner approval (approve.wake_records), a release unit
-# whose done gate passed (release.gate_records).
+# whose done gate passed (release.gate_records), a PR conflict or review feedback (watchers.conflict_records,
+# feedback_records).
 WAKE_IIDS = {"apr-": "owner approval answered", "rel-": "release done gate passed",
-             "cfl-": "PR conflicts with its base"}
+             "cfl-": "PR conflicts with its base", "adr-": "review feedback on its PR",
+             "rrv-": "PR changed after the owner's review"}
 
 
 def approval_wake(u):

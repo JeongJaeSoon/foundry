@@ -95,6 +95,11 @@ defaults carry no people, organization or service values; set yours:
 - Review requests: only those addressed to you by name are yours (team-only requests are a count). Skip PRs you
   never review with `review.ignore` rules (author, title, repo, label globs), e.g.
   `foundry prefs set review.ignore '[{"author": "app/*"}, {"title": "[Auto] *"}]'`.
+- Review feedback (both on by default): `review.auto_address_own_prs` resumes a unit's lead when its own PR gets a
+  changes request, a new review or a new thread comment (a bot's too), to fix or answer, push, reply and re-request
+  review; `review.auto_rereview` reopens a review-request unit when a PR you reviewed gets a new head or a reply on
+  your thread, to re-review it. Approving still waits for your answer on the review card. `review.languages`
+  (`{"my-org/*": "ja"}`) sets the language of review drafts and replies per repo glob.
 - Trackers: `trackers` (`[]`, `["jira"]`, `["linear"]`, `["github"]`), `sync.jira` (project key, which work gets a ticket, the
   Atlassian site).
 - `required_mcp`: MCP servers a stage needs (preflight checks them).

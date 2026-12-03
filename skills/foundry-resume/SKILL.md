@@ -27,6 +27,7 @@ It exits as soon as an unconsumed event exists (or after 55 minutes with "no eve
 2. Per event kind:
    - `report`: a lead's report (also in the unit notes). Relay what the owner needs; hand outbound messages to the dispatcher.
    - watcher events (`pr-review`, `pr-merge`, `ci`, `time`, ...): if the unit's session is live (`foundry unit status <id> --refresh`), SendMessage `lead-<unit>` the summary; otherwise `foundry unit resume <id>` — the lead's SessionStart brief lists the event.
+   - `pr-feedback` (review feedback on a unit's own PR) and `pr-rereview` (a PR the owner reviewed changed; the unit is reopened): the unit's inbox holds the brief and the sessions stream resumes the lead. If that resume fails (the worktree is gone), `foundry unit launch <id>`.
    - `respawn`: the lead finished a phase and wants a clean context: `foundry unit stop <id>`, then `foundry unit launch <id>` (a new session from the handoff).
 3. `foundry events consume <eid> ...` for what you handled.
 4. Re-arm the waker. A wait that returned `no events` is re-armed silently: no owner list, no board (the list comes only from `foundry decide digest` when it changed).

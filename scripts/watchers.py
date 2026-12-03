@@ -9,6 +9,7 @@ SessionStart note read it to tell whether anything is collecting at all.
 import datetime as dt
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -788,8 +789,38 @@ FP_VERSION = "|v3"  # a bump re-records every PR once: v2 auto_reviewers, v3 dra
 
 
 def _fp_core(fp):
-    """A fingerprint without its version: a bump alone prints no change line."""
-    return re.sub(r"\|v\d+$", "", fp or "")
+    """A fingerprint without its version and review-feedback hash: neither alone prints a change line (the feedback
+    wakes print their own)."""
+    return re.sub(r"\|fb:[0-9a-f]+", "", re.sub(r"\|v\d+$", "", fp or ""))
+
+
+def _me(pr):
+    """The owner's login, lowercased: the batch's viewer (the token's user), else config owner_github_login."""
+    me = pr.get("viewer")
+    if not me:
+        try:
+            me = cl.load_config().get("owner_github_login")
+        except Exception:
+            me = None
+    return str(me or "").lower()
+
+
+def feedback_sig(pr):
+    """(reviews, threads) the review-feedback wakes compare. reviews: `login:STATE:submittedAt` of each latest review
+    by anyone but the owner. threads: `<thread id>:<last comment id>:` + `o` (the owner started it) or `-`, + `r`
+    (resolved) or `u`, for threads whose last comment is someone else's; None when the read had no threads (the
+    `gh pr view` fallback) or the owner's login is unknown. Leads write as the owner, so their own replies, pushes and
+    reviews never look new."""
+    me = _me(pr)
+    reviews = sorted(f"{(r.get('author') or {}).get('login')}:{r.get('state')}:{r.get('submittedAt') or ''}"
+                     for r in pr.get("latestReviews") or []
+                     if (r.get("author") or {}).get("login") and r["author"]["login"].lower() != me)
+    th = pr.get("reviewThreads")
+    if th is None or not me:
+        return reviews, None
+    return reviews, sorted(f"{t.get('id')}:{t.get('last')}:{'o' if str(t.get('starter') or '').lower() == me else '-'}"
+                           f"{'r' if t.get('resolved') else 'u'}"
+                           for t in th if t.get("by") and str(t["by"]).lower() != me)
 
 
 def _pr_facts(pr):
@@ -799,15 +830,124 @@ def _pr_facts(pr):
     revs = [x.get("login") for x in pr.get("reviewRequests") or [] if x.get("login")]
     apps = sorted({(x.get("author") or {}).get("login") for x in pr.get("latestReviews") or []
                    if x.get("state") == "APPROVED"} - {None})
+    fb = hashlib.sha1(json.dumps(feedback_sig(pr)).encode()).hexdigest()[:10]
     fp = (f"{pr.get('state')}|{pr.get('reviewDecision')}|{ci}|{(pr.get('headRefOid') or '')[:7]}|"
           f"{pr.get('headRefName')}|{','.join(revs)}|{','.join(apps)}" + ("|draft" if pr.get("isDraft") else "")
-          + FP_VERSION)
+          + f"|fb:{fb}" + FP_VERSION)
     return fp, ci, revs, apps
+
+
+def _key(entry):
+    return entry.rsplit(":", 1)[0]  # thread id and last comment id, without the flags
+
+
+def _wake_id(kind, uid, ref, *parts):
+    repo, num = ref.split("#", 1)
+    h = hashlib.sha1("|".join([ref, *map(str, parts)]).encode()).hexdigest()[:8]
+    return f"{kind}-{uid}-{repo.rsplit('/', 1)[-1]}-{num}-{h}"
+
+
+def feedback_records(snap, uid, ref, pr, p):
+    """(records, lines) for one PR the stream re-records, against the pr.state it recorded before (the baseline; a
+    first look, or a baseline without these fields, fires nothing).
+
+    prefs review.auto_address_own_prs: an open unit's own PR (author = the owner) got a CHANGES_REQUESTED or
+    COMMENTED review, or a new comment on an unresolved thread, from someone else: its lead is woken (`adr-` inbox
+    note) to fix or answer, push, reply, resolve what is fixed and re-request review.
+    prefs review.auto_rereview: a review-intake unit that submitted a review of the PR sees a new head, or a new reply
+    on a thread the owner started: the unit reopens if done and its lead is woken (`rrv-` note) to re-review."""
+    u = (snap.get("units") or {}).get(uid)
+    if not u or u.get("kind") == "foreman" or str(pr.get("state") or "").upper() != "OPEN":
+        return [], []
+    repo, num = ref.split("#", 1)
+    old = _pr_record(snap, uid, repo, int(num)) or {}
+    reviews, threads = feedback_sig(pr)
+    old_threads = old.get("threads")
+    new_threads = ([t for t in threads if _key(t) not in {_key(x) for x in old_threads}]
+                   if threads is not None and old_threads is not None else [])
+    rv = p.get("review") or {}
+    seen = {e.get("eid") for e in snap.get("events") or []}
+    head = pr.get("headRefOid") or ""
+    import gitpolicy
+    import intake
+    import sync
+    lang = intake.review_language(ref, p) or "the PR's language"
+    if gitpolicy.is_review_unit(u):
+        subs = [x for x in u.get("review_submits") or [] if str(x.get("pr") or "").lower() == ref.lower()]
+        if rv.get("auto_rereview", True) is False or not subs or u.get("status") == "cancelled":
+            return [], []
+        pushed = bool(old.get("head") and head and old["head"] != head)
+        replies = [t for t in new_threads if t.rsplit(":", 1)[-1].startswith("o")]
+        if not pushed and not replies:
+            return [], []
+        why = "; ".join(([f"new head {head[:7]} (was {old['head'][:7]})"] if pushed else [])
+                        + ([f"{len(replies)} new repl{'y' if len(replies) == 1 else 'ies'} on the owner's threads"]
+                           if replies else []))
+        iid = _wake_id("rrv", uid, ref, head, *map(_key, replies))
+        eid = "ev-" + iid
+        if eid in seen:
+            return [], []
+        _, nxt = gitpolicy.review_card(snap, uid)
+        say = (f"[foundry] Re-review {ref}: {why}, after the owner's {subs[-1].get('event') or ''} review. Unit {uid} "
+               f"is open again for it (prefs review.auto_rereview). Re-review the new head (`gh pr diff {num} -R {repo}`) "
+               "against the owner's earlier threads. Resolve the owner's threads the change really fixed; leave the "
+               "others open. Draft the follow-up in "
+               f"`.foundry-{uid}/review.md` in {lang}. If blockers remain, submit a follow-up COMMENT review: the git "
+               f"policy lets it through only on a `comment` answer on the newest `{uid}:{gitpolicy.REVIEW_CARD}` card, "
+               f"so otherwise ask first on `--key {nxt}`. If none remain, ask the owner for approval on a new card "
+               f"`--key {nxt}` (options as before, `approve` recommended) and approve only after the owner answers "
+               "`approve` on that card, never on an earlier round's answer. Report with the PR link, then finish the "
+               "unit as before. Threads, inline (a `query=@<file>` is refused): " + gitpolicy.GRAPHQL_THREAD_HELP + ".")
+        recs = []
+        if u.get("status") == "done":
+            recs.append(("unit.status", {"id": uid, "status": "in_progress",
+                                         "note": f"reopened: {ref} changed after the owner's review ({why})"}))
+        stale = [i["iid"] for i in u.get("inbox") or [] if not i.get("delivered")
+                 and str(i.get("iid") or "").startswith(iid.rsplit("-", 1)[0] + "-")]
+        if stale:
+            recs.append(("inbox.supersede", {"id": uid, "iids": stale, "by": "foundry", "reason": f"{ref}: {why}"}))
+        recs += [("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-rereview", "ref": f"pr:{ref}",
+                            "summary": f"{ref} changed after the owner's review ({why}): re-review it"[:300]}),
+                 ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})]
+        return recs, [f"pr {ref} ({uid}): {why} after the owner's review: "
+                      + ("unit reopened, " if u.get("status") == "done" else "") + "lead woken to re-review"]
+    if rv.get("auto_address_own_prs", True) is False or u.get("status") in graph.CLOSED or "feedback" not in old:
+        return [], []
+    me = _me(pr)
+    if not me or str((pr.get("author") or {}).get("login") or "").lower() != me:
+        return [], []
+    asked = [x for x in reviews if x not in (old.get("feedback") or [])
+             and x.split(":")[1] in ("CHANGES_REQUESTED", "COMMENTED")]
+    fresh = [t for t in new_threads if t.endswith("u")]
+    if not asked and not fresh:
+        return [], []
+    iid = _wake_id("adr", uid, ref, head, *asked, *map(_key, fresh))
+    eid = "ev-" + iid
+    if eid in seen:
+        return [], []
+    what = "; ".join([f"{x.split(':')[1].lower().replace('_', ' ')} by {x.split(':')[0]}" for x in asked]
+                     + ([f"{len(fresh)} new review comment(s) on unresolved threads"] if fresh else []))
+    cr = [x.split(":")[0] for x in reviews if x.split(":")[1] == "CHANGES_REQUESTED"]
+    say = (f"[foundry] Review feedback on your PR {ref} at {head[:7]}: {what}. Address it now; no owner order is needed "
+           f"(prefs review.auto_address_own_prs). Read every unresolved review thread and review body (`gh pr view "
+           f"{num} -R {repo} --comments`, and the threads below). For each comment: fix it in "
+           "the unit worktree, or answer it with evidence (code, a test run, docs) when no change is right. Run the "
+           f"tests and push. Reply on each thread in {lang}, ending with a blank line and `{sync.footer(p)}`. Resolve "
+           "only the threads your push really fixed. Re-request review from "
+           + (", ".join(cr) if cr else "the reviewers who asked for changes, if any")
+           + f" (`gh pr edit {num} -R {repo} --add-reviewer <login>`), then `foundry wait add {uid} --kind pr-review "
+           f"--ref {ref}`. A point you cannot settle with confidence goes on a card (`--ref pr:{ref}`). Threads, "
+           "inline (a `query=@<file>` is refused): " + gitpolicy.GRAPHQL_THREAD_HELP + ".")
+    return ([("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-feedback", "ref": f"pr:{ref}",
+                        "summary": f"{ref} review feedback ({what}): address it"[:300]}),
+             ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})],
+            [f"pr {ref} ({uid}): review feedback ({what}): lead woken to address it"])
 
 
 def pr_state_record(uid, ref, pr):
     """The pr.state record: the github stream and `foundry pr refresh` both record through here."""
     _, ci, revs, apps = _pr_facts(pr)
+    reviews, threads = feedback_sig(pr)
     auto = None
     if revs and pr.get("state") == "OPEN":  # who asked them: CODEOWNERS / team / bot requests never count as load
         import review
@@ -820,7 +960,7 @@ def pr_state_record(uid, ref, pr):
              "draft": pr.get("isDraft"), "review": pr.get("reviewDecision"), "ci": ci, "head": pr.get("headRefOid"),
              "branch": pr.get("headRefName"), "title": pr.get("title"), "created": pr.get("createdAt"),
              "merge_state": pr.get("mergeStateStatus"), "reviewers": revs, "approvers": apps,
-             "auto_reviewers": auto}
+             "auto_reviewers": auto, "feedback": reviews, "threads": threads}
 
 
 def pr_unit(snap, ref):
@@ -849,7 +989,8 @@ def refresh_pr(ref):
     except Exception as ex:
         return 1, {"error": f"{ref}: {ex}"}
     rec = pr_state_record(uid, ref, pr)
-    cl.append("pr.state", **rec)
+    fb_recs, _ = feedback_records(snap, uid, ref, pr, prefs.load())
+    cl.append_many([("pr.state", rec)] + fb_recs)
     graph.apply_resolve()  # a merged PR satisfies pr: refs, as after a stream cycle
     return 0, {"refreshed": ref, "unit": uid, "state": rec["state"], "draft": bool(rec["draft"]),
                "review": rec["review"], "ci": rec["ci"], "head": (rec["head"] or "")[:7] or None}
@@ -887,6 +1028,12 @@ def cycle_github(now, p):
             continue
         new = pr_state_record(uid, ref, pr)
         recs.append(("pr.state", new))
+        try:
+            f_recs, f_lines = feedback_records(snap, uid, ref, pr, p)
+            recs += f_recs
+            lines += f_lines
+        except Exception as ex:
+            cl.append_log("watch.log", {"stream": "github", "error": f"{ref} feedback: {ex}"})
         if ref in seen and _fp_core(seen[ref]) != _fp_core(fp):
             lines.append(f"pr {ref} ({uid}): {pr.get('state')}{' draft' if new['draft'] else ''} "
                          f"review={pr.get('reviewDecision') or '-'} ci={new['ci']}")

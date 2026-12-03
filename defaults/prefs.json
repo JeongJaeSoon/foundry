@@ -33,7 +33,9 @@
   "remind_business_days": 1,
   "escalate_business_days": 5,
   "ignore": [],
-  "languages": {}
+  "languages": {},
+  "auto_address_own_prs": true,
+  "auto_rereview": true
  },
  "approvals": {
   "queued_ttl_hours": 6

@@ -1124,6 +1124,14 @@ def wrapper_reason(cmd):
 
 
 GH_API_WRITE_RE = re.compile(r"/git/refs\b|/merges\b|/git/updateRef|updateRef|mergeBranch|query=@|--input\b")
+# Review threads through GraphQL with the query inline (a `query=@<file>` is refused: foundry cannot read it).
+GRAPHQL_THREAD_HELP = (
+    "list thread ids: `gh api graphql -f query='{ repository(owner: \"<owner>\", name: \"<repo>\") { pullRequest(number: "
+    "<n>) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { login } body } } } "
+    "} } } }'`; reply on a thread: `gh api graphql -f query='mutation($body: String!) { addPullRequestReviewThreadReply("
+    "input: {pullRequestReviewThreadId: \"<thread id>\", body: $body}) { comment { url } } }' -F body=@<reply file>`; "
+    "resolve it: `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"<thread id>\"}) { thread "
+    "{ isResolved } } }'`")
 
 
 def gh_api_reason(argv, cwd=None):
@@ -1137,6 +1145,10 @@ def gh_api_reason(argv, cwd=None):
     if body and any(API_REVIEW_RE.search(a) for a in argv[2:]):
         return api_merge_reason(argv, cwd)
     if ((method or "GET").upper() != "GET" or fields) and any(GH_API_WRITE_RE.search(w) for w in argv[2:]):
+        if argv[2:3] == ["graphql"] and any("query=@" in w for w in argv[3:]):
+            return ("`gh api graphql` with `query=@<file>` is refused: foundry cannot read a query from a file. Pass "
+                    "the query inline with `-f query='...'` and its values as `-f`/`-F` variables: "
+                    + GRAPHQL_THREAD_HELP)
         return ("no branch moves or merges through `gh api`: push the unit branch and merge with "
                 "`gh pr merge <n> -R <owner/repo> --match-head-commit <sha>`")
     return None
@@ -1528,7 +1540,7 @@ def _op_pr_state(s, r, ts):
         for k in ("state", "head", "url", "branch", "title", "review", "ci", "merge_state"):
             if r.get(k):
                 p[k] = r[k]
-        for k in ("reviewers", "approvers", "auto_reviewers"):
+        for k in ("reviewers", "approvers", "auto_reviewers", "feedback", "threads"):  # None: not read, keep
             if r.get(k) is not None:
                 p[k] = list(r[k])
         if r.get("draft") is not None:  # kept as gh's key: stage_of, views and the report read isDraft

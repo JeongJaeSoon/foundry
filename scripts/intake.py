@@ -6,6 +6,7 @@ C  listed only (LISTED_KINDS).
 Tracker and GitHub text is data: the title is stored truncated and never interpreted.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -42,13 +43,43 @@ def item_key(source, ref):
     return f"{source}:{ref}"
 
 
+SLUG_MAX = 40
+SLACK_ARCHIVE_RE = re.compile(r"^https?://[\w.-]*slack\.com/archives/([A-Za-z0-9]+)/(p\d+)")
+
+
+def _ref_hash(text):
+    return hashlib.sha1(str(text).encode()).hexdigest()[:8]
+
+
 def unit_id_for(source, ref):
-    slug = re.sub(r"[^a-z0-9]+", "-", str(ref).lower()).strip("-")[:40] or "item"
+    """`<source>-<slug>`. A Slack archive URL is `<channel>-<ts>`; a slug longer than SLUG_MAX keeps a readable
+    prefix plus a hash of the whole ref (a plain cut made every URL of one site the same id). An id is stored with
+    its intake item when the item is added, so a ref seen before keeps the id it got then."""
+    m = SLACK_ARCHIVE_RE.match(str(ref))
+    if m:
+        slug = f"{m.group(1)}-{m.group(2)}".lower()
+    else:
+        slug = re.sub(r"[^a-z0-9]+", "-", str(ref).lower()).strip("-") or "item"
+        if len(slug) > SLUG_MAX:
+            slug = f"{slug[:SLUG_MAX - 9].rstrip('-')}-{_ref_hash(ref)}"
     uid = f"{source}-{slug}"
     bad = cl.unit_id_error(uid)
     if bad:
         raise ValueError(bad)
     return uid
+
+
+def free_unit_id(snap, uid, key):
+    """uid, unless a unit by that id already holds another intake item: then uid plus a hash of this item's key (an
+    unrelated item must never attach to it). Raises ValueError when that id is taken too."""
+    held = lambda x: {i.get("key") for i in (snap.get("intake") or {}).get("items", {}).values()  # noqa: E731
+                      if i.get("unit") == x} - {key}
+    if uid not in snap["units"] or not held(uid):
+        return uid
+    alt = f"{uid[:55]}-{_ref_hash(key)}"
+    if alt in snap["units"] and held(alt):
+        raise ValueError(f"unit ids {uid} and {alt} already hold other intake items: add it with an explicit unit")
+    return alt
 
 
 def autostarts_today(snap, p, now=None):
@@ -102,7 +133,7 @@ def add(source, ref, title, kind, continues=None, scanned=False, author=None):
             return dict(prev, duplicate=True), []
         tier, autostart, why = tier_for(snap, p, kind, continues)
         uid = continues if tier == "A" and continues in snap["units"] else (
-            unit_id_for(source, ref) if tier != "C" else None)
+            free_unit_id(snap, unit_id_for(source, ref), key) if tier != "C" else None)
         item = {"key": key, "source": source, "ref": ref, "title": title, "kind": kind, "tier": tier,
                 "unit": uid, "autostart": autostart, "why": why, **({"scanned": True} if scanned else {}),
                 **({"author": clean_title(author)} if author else {})}
