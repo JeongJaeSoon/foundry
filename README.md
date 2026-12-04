@@ -97,7 +97,10 @@ defaults carry no people, organization or service values; set yours:
   `foundry prefs set review.ignore '[{"author": "app/*"}, {"title": "[Auto] *"}]'`.
 - Review feedback (both on by default): `review.auto_address_own_prs` resumes a unit's lead when its own PR gets a
   changes request, a new review or a new thread comment (a bot's too), to fix or answer, push, reply and re-request
-  review; `review.auto_rereview` reopens a review-request unit when a PR you reviewed gets a new head or a reply on
+  review. A bot's COMMENTED review alone (a summary after a push) and a bot's reply right after your reply on a
+  thread (an ack) do not wake it; a bot's changes request or new thread does. A bot is a GitHub `Bot` author, a
+  `[bot]` login, or a login in `review.bot_logins` (default `["coderabbitai", "copilot-pull-request-reviewer",
+  "github-actions"]`); a PR whose only reviews are bots' still counts as having no reviewer; `review.auto_rereview` reopens a review-request unit when a PR you reviewed gets a new head or a reply on
   your thread, to re-review it. `review.auto_rereview_approve` (default true) lets the lead approve after that
   re-review without asking when no blocker remains: it records the head it re-reviewed, and the approve passes only
   while that head is the PR's head, every thread you started is resolved and the PR is open and not a draft. An

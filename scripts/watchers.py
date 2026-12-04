@@ -853,7 +853,9 @@ def feedback_records(snap, uid, ref, pr, p):
 
     prefs review.auto_address_own_prs: an open unit's own PR (author = the owner) got a CHANGES_REQUESTED or
     COMMENTED review, or a new comment on an unresolved thread, from someone else: its lead is woken (`adr-` inbox
-    note) to fix or answer, push, reply, resolve what is fixed and re-request review.
+    note) to fix or answer, push, reply, resolve what is fixed and re-request review. A bot's COMMENTED review (a
+    summary after a push) wakes only with a new thread comment beside it, and a bot's comment right after the
+    owner's reply on a thread (an ack) is not new feedback; both still move the stored baseline (review.is_bot_author).
     prefs review.auto_rereview: a review-intake unit that submitted a review of the PR sees a new head, or a new reply
     on a thread the owner started: the unit reopens if done and its lead is woken (`rrv-` note) to re-review."""
     u = (snap.get("units") or {}).get(uid)
@@ -927,9 +929,16 @@ def feedback_records(snap, uid, ref, pr, p):
     me = _me(pr)
     if not me or str((pr.get("author") or {}).get("login") or "").lower() != me:
         return [], []
+    import review
+    acks = {t.get("id") for t in pr.get("reviewThreads") or []
+            if str(t.get("prev") or "").lower() == me
+            and review.is_bot_author({"login": t.get("by"), "__typename": t.get("by_type")}, p)}
+    fresh = [t for t in new_threads if t.endswith("u") and t.split(":", 1)[0] not in acks]
+    bots = {str((r.get("author") or {}).get("login")) for r in pr.get("latestReviews") or []
+            if review.is_bot_author(r.get("author"), p)}
     asked = [x for x in reviews if x not in (old.get("feedback") or [])
-             and x.split(":")[1] in ("CHANGES_REQUESTED", "COMMENTED")]
-    fresh = [t for t in new_threads if t.endswith("u")]
+             and x.split(":")[1] in ("CHANGES_REQUESTED", "COMMENTED")
+             and (fresh or x.split(":")[1] != "COMMENTED" or x.split(":")[0] not in bots)]
     if not asked and not fresh:
         return [], []
     iid = _wake_id("adr", uid, ref, head, *asked, *map(_key, fresh))
@@ -1149,8 +1158,8 @@ def park_lines(p):
     import launcher
     said, now_said, lines = set(_side("watch-park.json", [])), set(), []
     for uid, why in launcher.unparkable(cl.load()):
-        if why == launcher.IDLE_WAKE:
-            launcher.stop_session(cl.load()["units"][uid]["session"], "owner approval answered: resume")
+        if why.endswith(launcher.IDLE_SUFFIX):
+            launcher.stop_session(cl.load()["units"][uid]["session"], why.removesuffix(launcher.IDLE_SUFFIX) + ": resume")
         rc, out = launcher.resume(uid)
         if "error" in out or "held" in out:
             key = f"resume:{uid}"

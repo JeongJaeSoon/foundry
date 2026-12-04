@@ -843,7 +843,7 @@ def relaunch(uid, note):
 
 
 PARK_NOTE = "parked: "
-IDLE_WAKE = "owner approval answered (idle lead)"
+IDLE_SUFFIX = " (idle lead)"  # unparkable's mark for a live idle lead: park_lines stops it before the resume
 
 
 def wake_source(snap, u):
@@ -915,7 +915,7 @@ def unparkable(snap):
             continue
         if sess.get("state") == "idle" and approval_wake(u):
             # An idle lead reads its inbox only at a session start: stop it, then resume (park_lines).
-            out.append((u["id"], IDLE_WAKE))
+            out.append((u["id"], approval_wake(u) + IDLE_SUFFIX))
             continue
         if sess.get("state") != "stopped" or not (sess.get("note") or "").startswith(PARK_NOTE):
             continue

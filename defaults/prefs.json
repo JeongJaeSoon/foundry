@@ -36,7 +36,8 @@
   "languages": {},
   "auto_address_own_prs": true,
   "auto_rereview": true,
-  "auto_rereview_approve": true
+  "auto_rereview_approve": true,
+  "bot_logins": ["coderabbitai", "copilot-pull-request-reviewer", "github-actions"]
  },
  "approvals": {
   "queued_ttl_hours": 6

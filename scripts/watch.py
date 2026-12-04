@@ -116,7 +116,7 @@ ZERO_TIME = "0001-01-01T00:00:00Z"  # what gh prints for a check run not started
 PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus author { login }
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename
   ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
-latestReviews(first: 100) { nodes { author { login } state submittedAt } }
+latestReviews(first: 100) { nodes { author { __typename login } state submittedAt } }
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
   pageInfo { hasNextPage }
   nodes { __typename
@@ -124,9 +124,10 @@ commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
                       checkSuite { workflowRun { workflow { name } } } }
     ... on StatusContext { context state targetUrl createdAt } } } } } } }"""
 # Review threads for prefs review.auto_address_own_prs / auto_rereview: only each thread's last comment (one nested
-# connection, a small window), enough to tell a new reply and who started the thread (replyTo is the first comment).
-THREAD_FIELDS = """reviewThreads(last: 30) { nodes { id isResolved comments(last: 1) { nodes {
-  databaseId author { login } replyTo { author { login } } } } } }"""
+# connection, a small window), enough to tell a new reply, who started the thread (replyTo is the first comment) and
+# whom the last comment answers (the one before it: a bot's ack of the owner's reply does not wake).
+THREAD_FIELDS = """reviewThreads(last: 30) { nodes { id isResolved comments(last: 2) { nodes {
+  databaseId author { __typename login } replyTo { author { login } } } } } }"""
 
 
 def rate_paused(now=None):
@@ -163,18 +164,22 @@ def _rollup(pr):
 
 
 def _threads(pr):
-    """[{id, resolved, last, by, starter}] from a GraphQL reviewThreads window; None when it was not asked."""
+    """[{id, resolved, last, by, by_type, prev, starter}] from a GraphQL reviewThreads window (prev: the author of the
+    comment before the last, "" when the last is the first); None when it was not asked."""
     if "reviewThreads" not in pr:
         return None
     out = []
     for t in (pr.get("reviewThreads") or {}).get("nodes") or []:
-        last = ((((t or {}).get("comments") or {}).get("nodes")) or [None])[-1]
+        nodes = (((t or {}).get("comments") or {}).get("nodes")) or [None]
+        last = nodes[-1]
         if not last:
             continue
         by = (last.get("author") or {}).get("login") or ""
+        prev = (((nodes[-2] or {}).get("author") or {}).get("login") or "") if len(nodes) > 1 else ""
         starter = ((last.get("replyTo") or {}).get("author") or {}).get("login") if last.get("replyTo") else by
         out.append({"id": t.get("id"), "resolved": bool(t.get("isResolved")), "last": last.get("databaseId"),
-                    "by": by, "starter": starter or ""})
+                    "by": by, "by_type": (last.get("author") or {}).get("__typename"), "prev": prev,
+                    "starter": starter or ""})
     return out
 
 

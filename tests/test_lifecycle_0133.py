@@ -119,7 +119,7 @@ class QueuedApproval(LeadBase):
         self.foundry("approve", "deny", rid, "--by", "owner")
         with StateDir(self):
             import foundrylib as cl
-            self.assertEqual(launcher.unparkable(cl.load()), [("alpha", launcher.IDLE_WAKE)])
+            self.assertEqual(launcher.unparkable(cl.load()), [("alpha", "owner approval answered (idle lead)")])
 
 
 class KoreanCards(LeadBase):

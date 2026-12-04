@@ -112,6 +112,20 @@ def _is_bot(user):
     return (user or {}).get("type") == "Bot" or login.endswith("[bot]") or login.startswith("app/")
 
 
+BOT_LOGINS = ["coderabbitai", "copilot-pull-request-reviewer", "github-actions"]
+
+
+def is_bot_author(author, p=None):
+    """A review or comment author that is a bot: GraphQL `__typename` Bot (REST `type`), a `[bot]` login, or a login in
+    prefs review.bot_logins (`gh pr view` gives a review author's login only)."""
+    a = author or {}
+    login = str(a.get("login") or "").lower()
+    if a.get("__typename") == "Bot" or a.get("type") == "Bot" or login.endswith("[bot]"):
+        return True
+    names = (_prefs(p).get("review") or {}).get("bot_logins")
+    return bool(login) and login in {str(x).lower().removesuffix("[bot]") for x in (BOT_LOGINS if names is None else names)}
+
+
 def _direct(revs):
     return [x if isinstance(x, str) else x.get("login") for x in revs or []
             if isinstance(x, str) or (isinstance(x, dict) and x.get("login"))]
@@ -580,12 +594,14 @@ def pre_tool_use(inp, snap, ctx):
 # ---------- the github stream: open PRs with nobody asked ----------
 
 def reviewless_lines(snap, prs, said, p=None):
-    """[(key, line)] for each unit PR that is open, ready, has no reviewer and a review rule."""
+    """[(key, line)] for each unit PR that is open, ready, has no reviewer and a review rule. Bot reviews (a
+    code-review app's) do not count as a reviewer."""
     out = []
     for ref, (uid, pr) in prs.items():
         if pr.get("state") != "OPEN" or pr.get("isDraft") or "reviewRequests" not in pr:
             continue
-        if pr.get("reviewRequests") or pr.get("latestReviews") or not rule(ref.split("#")[0], p):
+        humans = [r for r in pr.get("latestReviews") or [] if not is_bot_author(r.get("author"), p)]
+        if pr.get("reviewRequests") or humans or not rule(ref.split("#")[0], p):
             continue
         key = f"{ref}@{(pr.get('headRefOid') or '')[:7]}"
         if key in said:
