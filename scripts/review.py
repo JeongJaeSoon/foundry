@@ -442,7 +442,9 @@ def assign(ref, unit, p=None, dry_run=False):
     if pr.get("state") != "OPEN" or pr.get("isDraft"):
         return 2, {"error": f"{slug}#{n} is {'a draft' if pr.get('isDraft') else pr.get('state')}: no review ask"}
     author = (pr.get("author") or {}).get("login")
-    asked = [x.get("login") for x in pr.get("reviewRequests") or [] if x.get("login")]
+    # Only a user can be made assignee: app, team and bot requests (a code-review app's) are not an existing reviewer.
+    asked = [x.get("login") for x in pr.get("reviewRequests") or []
+             if x.get("login") and x.get("__typename", "User") == "User" and not _is_bot(x)]
     reviewed = [(x.get("author") or {}).get("login") for x in pr.get("latestReviews") or []]
     assignees = [x.get("login") for x in pr.get("assignees") or []]
     if asked or [x for x in reviewed if x and x != author]:

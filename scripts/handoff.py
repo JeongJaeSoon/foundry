@@ -16,6 +16,7 @@ import foundrylib as cl  # noqa: E402
 
 ORCH = "_foreman"
 MAX_NOTES = 6
+MAX_DONE = 10
 MAX_LINE = 240
 
 
@@ -43,9 +44,13 @@ def render(snap, uid):
     done = [t for t in todos if t["status"] == "completed"]
     notes = u["notes"][-MAX_NOTES:]
     out.append("\n## Done")
-    out += [f"- {_clip(t['subject'])}" for t in done[-10:]] or ["- (nothing recorded)"]
+    if len(done) > MAX_DONE:
+        out.append(f"- (+{len(done) - MAX_DONE} more earlier: `foundry unit show {uid}`)")
+    out += [f"- {_clip(t['subject'])}" for t in done[-MAX_DONE:]] or ["- (nothing recorded)"]
     if notes:
         out.append("Checkpoints (newest last):")
+        if len(u["notes"]) > MAX_NOTES:
+            out.append(f"- (+{len(u['notes']) - MAX_NOTES} more earlier: `foundry unit show {uid}`)")
         out += [f"- {n['ts'][5:16]} {_clip(n['text'])}" for n in notes]
 
     out.append("\n## In progress")

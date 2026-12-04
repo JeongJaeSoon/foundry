@@ -1627,7 +1627,7 @@ def post_tool_use(inp, snap, ctx):
 
 
 def pre_tool_use(inp, snap, ctx):
-    if ctx.get("tool") != "Write":
+    if ctx.get("tool") != "Write" or ctx.get("caller") == roles.OUTSIDE:
         return None
     size = len(str((ctx.get("input") or {}).get("content") or "").encode())
     if size > LARGE_WRITE_BYTES:

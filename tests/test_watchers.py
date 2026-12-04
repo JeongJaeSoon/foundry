@@ -313,10 +313,8 @@ class Streams(Watchers):
         self.assertNotIn("permissionDecision", ctx)
         self.assertIn("Large Write (~48 KB): write in parts of ≤250 lines", ctx["additionalContext"])
         small = self.hook("PreToolUse", tool_name="Write", tool_input={"file_path": "/wt/alpha/x.py", "content": "x"},
-                          agent_type="foundry:line-lead", session_id="SL")["hookSpecificOutput"]
-        self.assertNotIn("permissionDecision", small)
-        self.assertNotIn("Large Write", small["additionalContext"])
-        self.assertIn("Leads delegate execution", small["additionalContext"])  # 0.1.16
+                          agent_type="foundry:line-lead", session_id="SL")
+        self.assertIsNone(small)  # 0.1.164: no per-edit delegate warning
         hand = self.hook("PreToolUse", tool_name="Write", tool_input={"file_path": "/wt/alpha/x.py", "content": "x"},
                          agent_type="foundry:hand", agent_id="h1", session_id="SL")
         self.assertIsNone(hand)

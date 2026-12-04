@@ -658,6 +658,14 @@ def session_end(inp):
     handoff.save(snap, "_foreman", f"session_end:{reason}")
 
 
+BRIEF_MAX = 20
+
+
+def more(items, where, n=BRIEF_MAX):
+    """The marker for a list cut at n, naming where the rest is; empty when nothing was cut."""
+    return f"; (+{len(items) - n} more: {where})" if len(items) > n else ""
+
+
 def recovery_brief(snap):
     lines = ["[foundry] State rebuilt from ~/.local/state/foundry/journal.jsonl."]
     try:
@@ -682,14 +690,17 @@ def recovery_brief(snap):
     ev = [e for e in snap["events"] if not e["consumed"]]
     if ev:
         lines.append("Unconsumed events (handle via the foundry-resume skill): "
-                     + "; ".join(f"{e['unit']}: {e['summary']}" for e in ev[:20]))
+                     + "; ".join(f"{e['unit']}: {e['summary']}" for e in ev[:BRIEF_MAX])
+                     + more(ev, "`foundry events pending`"))
     pend = [d for d in snap["decisions"].values() if d["answer"] is None]
     if pend:
-        lines.append("Owner decisions still open: " + "; ".join(f"{d['key']} ({d.get('unit')})" for d in pend[:20]))
+        lines.append("Owner decisions still open: " + "; ".join(f"{d['key']} ({d.get('unit')})" for d in pend[:BRIEF_MAX])
+                     + more(pend, "`foundry decision list`"))
     asks = [a for a in snap["approvals"].values() if a["answer"] is None]
     if asks:
         lines.append("Permission requests waiting (foundry-approve skill): "
-                     + "; ".join(f"{a['rid']} tier{a.get('tier')} {a.get('unit')}: {a.get('summary')}" for a in asks[:20]))
+                     + "; ".join(f"{a['rid']} tier{a.get('tier')} {a.get('unit')}: {a.get('summary')}" for a in asks[:BRIEF_MAX])
+                     + more(asks, "`foundry approve list`"))
     import watch
     apps = watch.known_apps(snap)
     stuck = {u["id"]: why for u in snap["units"].values() for why in [watch.unwatched(snap, u, apps)] if why}
@@ -702,7 +713,8 @@ def recovery_brief(snap):
     running = [a for a in snap["agents"].values() if a["status"] == "running"]
     if running:
         lines.append("Subagents still running (a compaction does not stop them: wait for their result, do not "
-                     "re-dispatch): " + "; ".join(f"{a.get('name') or a.get('type')} {a['agent_id']}" for a in running[:20]))
+                     "re-dispatch): " + "; ".join(f"{a.get('name') or a.get('type')} {a['agent_id']}" for a in running[:BRIEF_MAX])
+                     + more(running, "not listed here; treat them as running too"))
     lines.append("Re-arm the event waiter: `foundry events wait` in the background (foundry-resume skill).")
     return "\n".join(lines)
 

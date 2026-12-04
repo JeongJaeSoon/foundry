@@ -123,20 +123,6 @@ def cmd_hand_state(a):
     return 0
 
 
-EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-DELEGATE = ("Leads delegate execution: hand this change to a hand (`foundry:hand-light` for a small or mechanical "
-            "edit, `foundry:hand` for code and tests, `foundry:hand-heavy` for hard or wide work; model-selection "
-            "skill) and judge its result.")
-
-
-def pre_tool_use(inp, snap, ctx):
-    """A line-lead or shop-boss editing files itself is doing a hand's work: say so on every edit. A warning, never a
-    deny, because a Write must never fail on a hook problem (Streams.test_large_write_never_denied...)."""
-    if ctx.get("tool") in EDIT_TOOLS and ctx.get("caller") in (roles.LEAD, roles.BOSS):
-        return ("warn", DELEGATE)
-    return None
-
-
 def add_cli(sp):
     s = sp.add_parser("spawn-check", help="mod agent.spawn check: deny, pin model, journal the hand")
     s.add_argument("--json", required=True)
