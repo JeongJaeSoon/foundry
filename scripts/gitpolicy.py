@@ -1196,6 +1196,102 @@ def review_answer(card):
     return None
 
 
+def card_round(card, uid):
+    """The round of a review-submit card (1 for `<uid>:review-submit`, n for `...:n`); 0 for no card."""
+    key, base = str((card or {}).get("key") or ""), f"{uid}:{REVIEW_CARD}"
+    return 0 if not card else 1 if key == base else int(key[len(base) + 1:])
+
+
+def rereview_wakes(u, ref):
+    return [w for w in (u or {}).get("rereviews") or [] if str(w.get("pr") or "").lower() == str(ref).lower()]
+
+
+# prefs review.auto_rereview_approve (owner decision 2026-12-04): after a re-review wake (watchers.feedback_records)
+# an approve is no longer covered by a card answered before it. A card opened after the wake governs as before;
+# with none, the lead approves on its own once the head it recorded (`foundry review reviewed`) is the PR's head, the
+# owner's threads are all resolved and the PR is open and ready.
+def auto_approve_wake(snap, u, ref):
+    """The latest re-review wake on ref when no review-submit card was opened after it, else None (the card
+    governs)."""
+    wakes = rereview_wakes(u, ref)
+    if not wakes:
+        return None
+    card, _ = review_card(snap, u["id"])
+    return None if card_round(card, u["id"]) > (wakes[-1].get("round") or 0) else wakes[-1]
+
+
+REREVIEW_GQL = ("query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, "
+                "name: $name) { pullRequest(number: $number) { state isDraft headRefOid reviewThreads(first: 100) { "
+                "pageInfo { hasNextPage } nodes { isResolved comments(first: 1) { nodes { author { login } } } } } } "
+                "} }")
+
+
+def _rereview_read(slug, num):
+    """({state, draft, head, open}, None) from one GraphQL read, open = unresolved threads the owner started; or
+    (None, why) when it cannot be told."""
+    owner, name = slug.split("/", 1)
+    gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
+    try:
+        r = subprocess.run(gh + ["api", "graphql", "-f", f"query={REREVIEW_GQL}", "-f", f"owner={owner}",
+                                 "-f", f"name={name}", "-F", f"number={int(num)}"],
+                           capture_output=True, text=True, timeout=20)
+        data = (json.loads(r.stdout) or {}).get("data") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        data = None
+    pr = ((data or {}).get("repository") or {}).get("pullRequest") if isinstance(data, dict) else None
+    if not pr:
+        return None, "could not read it from GitHub"
+    me = ((data.get("viewer") or {}).get("login")) or cl.load_config().get("owner_github_login")
+    if not me:
+        return None, "the owner's GitHub login is unknown"
+    th = pr.get("reviewThreads") or {}
+    if (th.get("pageInfo") or {}).get("hasNextPage"):
+        return None, "it has more than 100 review threads"
+
+    def starter(t):
+        first = (((t.get("comments") or {}).get("nodes")) or [None])[0] or {}
+        return str((first.get("author") or {}).get("login") or "").lower()
+    open_ = [t for t in th.get("nodes") or [] if t and not t.get("isResolved") and starter(t) == str(me).lower()]
+    return {"state": pr.get("state"), "draft": bool(pr.get("isDraft")), "head": pr.get("headRefOid") or "",
+            "open": len(open_)}, None
+
+
+def auto_approve_reason(u, ref, slug, num, wake, nxt):
+    """Why an approve after a re-review wake is refused; None when the auto-approve conditions all hold."""
+    import prefs
+    uid = u["id"]
+    ask = f"ask the owner on a new card `foundry decide open --unit {uid} --key {nxt}` (options as before)"
+    record = f"`foundry review reviewed {uid} {ref} --head <headRefOid>`"
+    if ((prefs.load().get("review") or {}).get("auto_rereview_approve", True)) is False:
+        return (f"[review] {ref} changed after the owner's last review-submit answer (re-review wake): an `approve` "
+                "answer from before it no longer covers an approve, and approving after a re-review without asking "
+                f"is off (prefs review.auto_rereview_approve). If no blocker remains, {ask} and approve only on its "
+                "`approve` answer")
+    rec = (u.get("rereviewed") or {}).get(ref.lower())
+    if not rec or rec.get("wake") != wake.get("n"):
+        return (f"[review] you recorded no re-reviewed head for {ref} since its latest re-review wake (an `approve` "
+                f"answer from before it no longer covers an approve): re-review the head, record it with {record}, "
+                "then approve; if blockers remain, do not approve")
+    pr, why = _rereview_read(slug, num)
+    if why:
+        return (f"[review] {ref}: {why}, so the owner's review threads cannot be checked and the auto-approve is "
+                f"refused. Retry the approve later; if it keeps failing, {ask}")
+    if str(pr["state"] or "").upper() != "OPEN":
+        return f"[review] {ref} is {pr['state']}, not open: there is nothing to approve"
+    if pr["draft"]:
+        return (f"[review] {ref} is a draft: wait until it is ready for review, then re-review the head, record it "
+                f"with {record} and approve")
+    if not _same_sha(pr["head"], rec.get("head")):
+        return (f"[review] head moved since your re-review: {ref} is at {pr['head'][:12]}, you recorded "
+                f"{str(rec.get('head'))[:12]}. Re-review {pr['head']} and record it "
+                f"(`foundry review reviewed {uid} {ref} --head {pr['head']}`), then approve")
+    if pr["open"]:
+        return (f"[review] {pr['open']} review thread(s) the owner started on {ref} are still unresolved: resolve "
+                "the ones the change really fixed. If blockers remain, do not approve: post a follow-up COMMENT "
+                f"review (it passes on a `comment` answer) or {ask}")
+    return None
+
+
 def review_submit(argv, cwd, snap=None):
     """(event, slug, number, via "api" or "gh") of a command that posts a review or comment on a PR, else None. event
     is COMMENT, REQUEST_CHANGES, APPROVE, or None when it cannot be told (no flag, several, a combined short flag)."""
@@ -1253,6 +1349,10 @@ def review_gate_reason(snap, u, argv, cwd):
         return (f"[review] approve {ref} through `gh pr review {num} -R {slug} --approve --body ...` once the owner "
                 "answered `approve`, never through the API")
     card, nxt = review_card(snap, uid)
+    if event == "APPROVE":
+        wake = auto_approve_wake(snap, u, ref)
+        if wake:
+            return auto_approve_reason(u, ref, slug, num, wake, nxt) or REVIEW_APPROVED
     if not card:
         return (f"[review] nothing is posted on {ref} before the owner chooses: keep the draft in "
                 f".foundry-{uid}/review.md and open `foundry decide open --unit {uid} --key {uid}:{REVIEW_CARD} "
@@ -1459,7 +1559,11 @@ def journal_records(inp, snap, ctx):
     if prog == "gh":
         sub = review_submit(argv, cwd, snap) if is_review_unit(u) else None
         if sub and sub[0] in REVIEW_EVENTS + ("APPROVE",) and sub[1] and sub[2]:
-            return [("review.submitted", {"unit": uid, "pr": f"{sub[1]}#{sub[2]}", "event": sub[0]})]
+            ref = f"{sub[1]}#{sub[2]}"
+            rec = {"unit": uid, "pr": ref, "event": sub[0]}
+            if sub[0] == "APPROVE" and auto_approve_wake(snap, u, ref):  # the gate let it through with no card
+                rec |= {"auto": True, "head": ((u.get("rereviewed") or {}).get(ref.lower()) or {}).get("head")}
+            return [("review.submitted", rec)]
         flag_repo, words, rest = gh_parts(argv)
         if words == ["pr", "create"]:
             m = PR_URL_RE.search(out)
@@ -1558,7 +1662,26 @@ def _op_review_submitted(s, r, ts):
     u = (s.get("units") or {}).get(r.get("unit"))
     if u is not None:
         u.setdefault("review_submits", []).append({"pr": r.get("pr"), "event": r.get("event"), "ts": ts,
-                                                   "reviewers_after": None})
+                                                   "reviewers_after": None,
+                                                   **({"auto": True, "head": r.get("head")} if r.get("auto") else {})})
+
+
+def _op_review_rereview(s, r, ts):
+    """A re-review wake (watchers.feedback_records): round is the newest review-submit card then, so a card opened
+    after it has a higher round; n counts the wakes on that PR, so a recorded head belongs to one wake."""
+    u = (s.get("units") or {}).get(r.get("unit"))
+    if u is not None:
+        card, _ = review_card(s, u["id"])
+        n = len(rereview_wakes(u, r.get("pr"))) + 1
+        u.setdefault("rereviews", []).append({"pr": r.get("pr"), "head": r.get("head"), "ts": ts, "n": n,
+                                              "round": card_round(card, u["id"])})
+
+
+def _op_review_reviewed(s, r, ts):
+    u = (s.get("units") or {}).get(r.get("unit"))
+    if u is not None:
+        u.setdefault("rereviewed", {})[str(r.get("pr")).lower()] = {
+            "head": r.get("head"), "ts": ts, "wake": len(rereview_wakes(u, r.get("pr")))}
 
 
 def _op_pr_released(s, r, ts):
@@ -1602,7 +1725,8 @@ def _op_pr_reviewed(s, r, ts):
 
 OPS.update({"branch.pushed": _op_branch_pushed, "pr.opened": _op_pr_opened, "pr.merged": _op_pr_merged,
             "pr.state": _op_pr_state, "pr.released": _op_pr_released, "owner.order": _op_owner_order,
-            "pr.reviewed": _op_pr_reviewed, "review.submitted": _op_review_submitted})
+            "pr.reviewed": _op_pr_reviewed, "review.submitted": _op_review_submitted,
+            "review.rereview": _op_review_rereview, "review.reviewed": _op_review_reviewed})
 
 
 ORDER_RE = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
@@ -1655,6 +1779,36 @@ def cmd_reviewed(a):
         return 2
     cl.append("pr.reviewed", unit=a.id, pr=a.pr, sha=a.sha, by=by)
     print(json.dumps({"unit": a.id, "pr": a.pr, "reviewed": a.sha}))
+    return 0
+
+
+def cmd_review_reviewed(a):
+    """The head a review-intake unit's lead re-reviewed after a re-review wake: the auto-approve pins to it."""
+    snap = cl.load()
+    u = snap["units"].get(a.id)
+    if u is None:
+        print(cl.unknown_unit(a.id, snap), file=sys.stderr)
+        return 2
+    ref = review_ref(snap, a.id)
+    if not is_review_unit(u) or not ref:
+        print(f"refused: {a.id} is not a review-request unit", file=sys.stderr)
+        return 2
+    if str(a.ref).lower() != ref.lower():
+        print(f"refused: {a.id} reviews {ref} only", file=sys.stderr)
+        return 2
+    if not FULL_SHA.match(str(a.head or "").lower()):
+        print("refused: --head <the full 40-hex headRefOid you re-reviewed>", file=sys.stderr)
+        return 2
+    if not rereview_wakes(u, ref):
+        print(f"refused: {ref} had no re-review wake: its approval goes through the review-submit card",
+              file=sys.stderr)
+        return 2
+    by, err = graph.check_by(None, "recording a re-reviewed head")
+    if err:
+        print(err, file=sys.stderr)
+        return 2
+    cl.append("review.reviewed", unit=a.id, pr=ref, head=a.head.lower(), by=by)
+    print(json.dumps({"unit": a.id, "pr": ref, "reviewed": a.head.lower()}))
     return 0
 
 

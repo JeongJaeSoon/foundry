@@ -117,5 +117,6 @@
  "rr_draft_open": "awaiting answer",
  "rr_draft_answered": "answered {answer}",
  "rr_yes": "yes",
- "rr_no": "no"
+ "rr_no": "no",
+ "rr_auto_approved": "APPROVE (auto after re-review, {sha})"
 }

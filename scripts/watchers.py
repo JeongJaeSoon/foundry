@@ -894,10 +894,20 @@ def feedback_records(snap, uid, ref, pr, p):
                "others open. Draft the follow-up in "
                f"`.foundry-{uid}/review.md` in {lang}. If blockers remain, submit a follow-up COMMENT review: the git "
                f"policy lets it through only on a `comment` answer on the newest `{uid}:{gitpolicy.REVIEW_CARD}` card, "
-               f"so otherwise ask first on `--key {nxt}`. If none remain, ask the owner for approval on a new card "
-               f"`--key {nxt}` (options as before, `approve` recommended) and approve only after the owner answers "
-               "`approve` on that card, never on an earlier round's answer. Report with the PR link, then finish the "
-               "unit as before. Threads, inline (a `query=@<file>` is refused): " + gitpolicy.GRAPHQL_THREAD_HELP + ".")
+               f"so otherwise ask first on `--key {nxt}`. "
+               + (f"If none remain, approve without asking (prefs review.auto_rereview_approve): record the head you "
+                  f"re-reviewed, `foundry review reviewed {uid} {ref} --head <headRefOid>` (`gh pr view {num} -R "
+                  f"{repo} --json headRefOid`), then `gh pr review {num} -R {repo} --approve --body-file "
+                  f".foundry-{uid}/approve.md` with a short body in {lang} ending with a blank line and "
+                  f"`{sync.footer(p)}`. The gate lets it through only while that head is the PR's head, every thread "
+                  "the owner started is resolved and the PR is open and not a draft; an answer from before this wake "
+                  "no longer covers an approve. "
+                  if rv.get("auto_rereview_approve", True) is not False else
+                  f"If none remain, ask the owner for approval on a new card `--key {nxt}` (options as before, "
+                  "`approve` recommended) and approve only after the owner answers `approve` on that card, never on "
+                  "an earlier round's answer. ")
+               + "Report with the PR link, then finish the unit as before. Threads, inline (a `query=@<file>` is "
+               "refused): " + gitpolicy.GRAPHQL_THREAD_HELP + ".")
         recs = []
         if u.get("status") == "done":
             recs.append(("unit.status", {"id": uid, "status": "in_progress",
@@ -906,7 +916,8 @@ def feedback_records(snap, uid, ref, pr, p):
                  and str(i.get("iid") or "").startswith(iid.rsplit("-", 1)[0] + "-")]
         if stale:
             recs.append(("inbox.supersede", {"id": uid, "iids": stale, "by": "foundry", "reason": f"{ref}: {why}"}))
-        recs += [("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-rereview", "ref": f"pr:{ref}",
+        recs += [("review.rereview", {"unit": uid, "pr": ref, "head": head}),
+                 ("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-rereview", "ref": f"pr:{ref}",
                             "summary": f"{ref} changed after the owner's review ({why}): re-review it"[:300]}),
                  ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})]
         return recs, [f"pr {ref} ({uid}): {why} after the owner's review: "

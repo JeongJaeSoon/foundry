@@ -117,5 +117,6 @@
  "rr_draft_open": "回答待ち",
  "rr_draft_answered": "回答 {answer}",
  "rr_yes": "あり",
- "rr_no": "なし"
+ "rr_no": "なし",
+ "rr_auto_approved": "APPROVE (再レビュー後に自動, {sha})"
 }

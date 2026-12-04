@@ -556,7 +556,8 @@ def review_request_cells(x):
     draft = {"none": tr("none"), "open": tr("rr_draft_open")}.get(x["draft"]) or tr("rr_draft_answered",
                                                                                    answer=x.get("answer"))
     return {"author": x["author"], "age": f"{x['age_h']}h" if x.get("age_h") is not None else "-", "draft": draft,
-            "submitted": x.get("submitted") or "-",
+            "submitted": (tr("rr_auto_approved", sha=x["auto_head"][:7]) if x.get("auto_head")
+                          else x.get("submitted") or "-"),
             "rerequested": "-" if x.get("rerequested") is None else tr("rr_yes" if x["rerequested"] else "rr_no")}
 
 

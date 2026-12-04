@@ -98,8 +98,11 @@ defaults carry no people, organization or service values; set yours:
 - Review feedback (both on by default): `review.auto_address_own_prs` resumes a unit's lead when its own PR gets a
   changes request, a new review or a new thread comment (a bot's too), to fix or answer, push, reply and re-request
   review; `review.auto_rereview` reopens a review-request unit when a PR you reviewed gets a new head or a reply on
-  your thread, to re-review it. Approving still waits for your answer on the review card. `review.languages`
-  (`{"my-org/*": "ja"}`) sets the language of review drafts and replies per repo glob.
+  your thread, to re-review it. `review.auto_rereview_approve` (default true) lets the lead approve after that
+  re-review without asking when no blocker remains: it records the head it re-reviewed, and the approve passes only
+  while that head is the PR's head, every thread you started is resolved and the PR is open and not a draft. An
+  answer you gave before the re-review no longer covers an approve; with the pref false, the lead asks on a new
+  review card. `review.languages` (`{"my-org/*": "ja"}`) sets the language of review drafts and replies per repo glob.
 - Trackers: `trackers` (`[]`, `["jira"]`, `["linear"]`, `["github"]`), `sync.jira` (project key, which work gets a ticket, the
   Atlassian site).
 - `required_mcp`: MCP servers a stage needs (preflight checks them).

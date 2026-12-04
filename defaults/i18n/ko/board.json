@@ -117,5 +117,6 @@
  "rr_draft_open": "답변 대기",
  "rr_draft_answered": "답변 {answer}",
  "rr_yes": "예",
- "rr_no": "아니오"
+ "rr_no": "아니오",
+ "rr_auto_approved": "APPROVE (재리뷰 후 자동, {sha})"
 }

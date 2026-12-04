@@ -797,6 +797,7 @@ def review_request_rows(snap, t=None):
                     "age_h": round((t - when).total_seconds() / 3600, 1) if when else None,
                     "draft": "none" if not card else ("open" if card.get("answer") is None else "answered"),
                     "answer": (card or {}).get("answer"), "submitted": subs[-1]["event"] if subs else None,
+                    "auto_head": (subs[-1].get("head") or "-") if subs and subs[-1].get("auto") else None,
                     "rerequested": (me in [str(x).lower() for x in after]) if me and subs and after is not None else None})
     return sorted(out, key=lambda x: -(x["age_h"] or 0))
 

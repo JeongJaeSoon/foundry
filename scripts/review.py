@@ -517,6 +517,12 @@ def add_cli(sp):
     c.add_argument("--author")
     for x in s.choices.values():
         x.set_defaults(func=cmd_review)
+    import gitpolicy
+    rv = s.add_parser("reviewed", help="record the head you re-reviewed after a re-review wake (pins the auto-approve)")
+    rv.add_argument("id", help="the review-request unit")
+    rv.add_argument("ref", help="owner/repo#n")
+    rv.add_argument("--head", required=True, help="the full headRefOid you re-reviewed")
+    rv.set_defaults(func=gitpolicy.cmd_review_reviewed)
 
 
 # ---------- the reviewer == assignee rule, at the tool call ----------

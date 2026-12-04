@@ -35,7 +35,8 @@
   "ignore": [],
   "languages": {},
   "auto_address_own_prs": true,
-  "auto_rereview": true
+  "auto_rereview": true,
+  "auto_rereview_approve": true
  },
  "approvals": {
   "queued_ttl_hours": 6

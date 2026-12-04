@@ -195,7 +195,7 @@ class Feedback(tf.Base):
         [note] = self.notes("beta", "rrv-")
         for words in (RV, f"new head {HEAD_B[:7]}", "Re-review the new head", "Resolve the owner's threads the change "
                       "really fixed", "follow-up COMMENT review", "--key beta:review-submit:2",
-                      "approve only after the owner answers `approve` on that card", *THREAD_COMMANDS):
+                      "approve without asking", *THREAD_COMMANDS):  # 0.1.163: review.auto_rereview_approve
             self.assertIn(words, note["text"])
         self.assertEqual(len(self.events("pr-rereview")), 1)
         self.assertEqual(launcher.approval_wake(u), "PR changed after the owner's review")
@@ -302,14 +302,15 @@ class ApproveGate(t58.ReviewIntake):
             self.assertIn(words, doc)
 
 
-    def test_an_earlier_approve_answer_still_covers_an_approve_after_a_reopen(self):
-        """The gate is unchanged (owner decision pending): only the re-review brief asks for a new round first."""
+    def test_an_earlier_approve_answer_no_longer_covers_an_approve_after_a_reopen(self):
+        """0.1.163 closed the hole: after the re-review wake, the pre-reopen `approve` answer covers nothing."""
         self.make_review_unit()
         self.card(answer="approve")
         self.run_allowed(t58.APPROVE[0] + " --body LGTM", stdout="")
         self.record("unit.status", id="alpha", status="done")
+        self.record("review.rereview", unit="alpha", pr=t58.REF, head="b" * 40)
         self.record("unit.status", id="alpha", status="in_progress", note=f"reopened: {t58.REF} changed")
-        self.allowed(t58.APPROVE[0] + " --body LGTM")
+        self.refused(t58.APPROVE[0] + " --body LGTM", "no longer covers an approve")
         self.refused(t58.APPROVE[2], "never through the API")
 
 def load_tests(loader, tests, pattern):
@@ -317,7 +318,7 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(Feedback))
     suite.addTest(ApproveGate("test_approve_after_a_reopen_still_needs_the_owners_answer"))
     suite.addTest(ApproveGate("test_a_graphql_query_file_stays_refused_and_says_how_to_inline_it"))
-    suite.addTest(ApproveGate("test_an_earlier_approve_answer_still_covers_an_approve_after_a_reopen"))
+    suite.addTest(ApproveGate("test_an_earlier_approve_answer_no_longer_covers_an_approve_after_a_reopen"))
     return suite
 
 
