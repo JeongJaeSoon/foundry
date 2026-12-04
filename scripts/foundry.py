@@ -47,15 +47,28 @@ def find_units(snap, text="", ticket=(), pr=(), unit=None, topic=None, repo=None
     return hits
 
 
+def _pr_in_repo(ref, repo):
+    """Whether owner/repo#n is in `repo` (a registry name or slug); an unknown repo compares by name."""
+    import gitpolicy
+    slug = ref.split("#")[0].lower()
+    r = gitpolicy.repo_by_ref(repo)
+    names = {repo.lower(), repo.rsplit("/", 1)[-1].lower()} | (gitpolicy._names(r) if r else set())
+    return slug in names or slug.rsplit("/", 1)[-1] in names
+
+
 def new_unit_dups(snap, a):
     """(units refusing `unit new`, parent id). A PR held elsewhere, or the same ticket in the same repo, is a
     duplicate. The same ticket in another repo is that ticket's next repo: the new unit becomes a child of the
     first unit holding it (or of `--parent`), with its own lead and PR."""
     hits = find_units(snap, a.title, a.ticket, a.pr)
-    prs = set(a.pr) | set(cl.norm_pr(a.title))
+    # A PR the title only mentions counts when it is in --repo's repo: a child unit often names its parent's PR.
+    prs = set(a.pr) | {x for x in cl.norm_pr(a.title) if not a.repo or _pr_in_repo(x, a.repo)}
+    tks = set(a.ticket) | set(cl.tickets(a.title))
     dup, other = [], []
     for u in hits:
         same_pr = bool(prs & set(u["keys"]["pr"]))
+        if not same_pr and not tks & set(u["keys"]["ticket"]):
+            continue
         (dup if same_pr or not a.repo or not u.get("repo") or u.get("repo") == a.repo else other).append(u)
     parent = a.parent
     if not parent and other:

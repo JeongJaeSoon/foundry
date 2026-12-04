@@ -442,12 +442,20 @@ def assign(ref, unit, p=None, dry_run=False):
     if pr.get("state") != "OPEN" or pr.get("isDraft"):
         return 2, {"error": f"{slug}#{n} is {'a draft' if pr.get('isDraft') else pr.get('state')}: no review ask"}
     author = (pr.get("author") or {}).get("login")
-    # Only a user can be made assignee: app, team and bot requests (a code-review app's) are not an existing reviewer.
-    asked = [x.get("login") for x in pr.get("reviewRequests") or []
-             if x.get("login") and x.get("__typename", "User") == "User" and not _is_bot(x)]
-    reviewed = [(x.get("author") or {}).get("login") for x in pr.get("latestReviews") or []]
+    # Only a user can be made assignee: app, team and bot requests or reviews (a code-review app's) are not an
+    # existing reviewer.
+    def user(x):
+        return x.get("login") and x.get("__typename", "User") == "User" and not _is_bot(x)
+    asked = [x.get("login") for x in pr.get("reviewRequests") or [] if user(x)]
+    reviewed = [x["author"]["login"] for x in pr.get("latestReviews") or []
+                if user(x.get("author") or {}) and x["author"]["login"] != author]
+    if reviewed and not asked:  # gh gives a review author's login only ("coderabbitai"); REST has its type
+        revs = _gh("api", f"repos/{slug}/pulls/{n}/reviews?per_page=100")
+        bots = {str(u.get("login")).removesuffix("[bot]") for u in
+                ((x.get("user") or {}) for x in (revs if isinstance(revs, list) else [])) if _is_bot(u)}
+        reviewed = [x for x in reviewed if x not in bots]
     assignees = [x.get("login") for x in pr.get("assignees") or []]
-    if asked or [x for x in reviewed if x and x != author]:
+    if asked or reviewed:
         who = asked[0] if asked else reviewed[0]
         out = {"existing": who, "ref": f"{slug}#{n}"}
         if who not in assignees and not dry_run:
