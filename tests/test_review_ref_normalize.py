@@ -33,7 +33,7 @@ class ReviewRefNormalize(tg.GitPolicy):
         self.assertEqual(gitpolicy.norm_review_ref(SLACK), SLACK)
 
     def test_a_url_ref_matches_the_same_pr_only(self):
-        self.make_unit("https://github.com/example-org/webapp/pull/12/files?x=1", pr=[REF])
+        self.make_unit("https://github.com/example-org/webapp/pull/12/files?x=1")  # no pr key: the URL alone
         self.assertIn("alpha:review-submit", self.gate(CMD))
         self.assertIn(f"reviews {REF} only", self.gate(OTHER))
 
