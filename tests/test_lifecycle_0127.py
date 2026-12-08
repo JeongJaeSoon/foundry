@@ -130,6 +130,9 @@ class SessionScratch(unittest.TestCase):
 
 class ExternalReads(unittest.TestCase):
     WRITE = re.compile(r"(?i)send|post|create|edit|update|delete|upsert|transition|add|schedule|apply|patch|exec")
+    CONFLUENCE_WRITES = {"createConfluencePage", "updateConfluencePage", "createConfluenceFooterComment",
+                         "createConfluenceInlineComment", "createConfluenceContent", "updateConfluenceContent",
+                         "createConfluenceComment"}
 
     def tools(self, agent):
         with open(os.path.join(tf.SCRIPTS, "..", "agents", agent)) as f:
@@ -142,7 +145,8 @@ class ExternalReads(unittest.TestCase):
                          "kubernetes-prd__kubectl_get", "kubernetes-stg__kubectl_describe"):
                 self.assertTrue(any(t.endswith(need) for t in tools), (agent, need))
             mcp = [t.split("__", 2)[2] for t in tools if t.startswith("mcp__")]
-            self.assertEqual([t for t in mcp if self.WRITE.search(t) and "Confluence" not in t], [], agent)
+            allowed = self.CONFLUENCE_WRITES if agent == "line-lead.md" else set()  # the owner's order, 2026-12-08
+            self.assertEqual([t for t in mcp if self.WRITE.search(t) and t not in allowed], [], agent)
 
     def test_prompts_never_send_a_missing_mcp_to_the_owner(self):
         for agent in ("line-lead.md", "shop-boss.md", "foreman.md"):
