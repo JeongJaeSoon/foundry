@@ -377,10 +377,16 @@ def pre_tool_use(inp):
         def decide(fresh):
             # Check and pending-record in one lock: two concurrent sends cannot both pass.
             ov = sg.broadcast_override(ti, fresh["send_overrides"], t)
-            why = (None if ov else sg.broadcast_decision(ti)) or sg.quiet_decision(
-                tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
+            quiet = sg.quiet_decision(tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
+            why = (None if ov else sg.broadcast_decision(ti)) or quiet
             why = why or sg.dedup_decision(keys, fresh["sends"], t, cfg, sg.post_time(tool, ti, t))
             if why:
+                # An immediate retry refused for quiet hours means the earlier attempt of this message never
+                # reached Slack (it passed just before the window and was dropped): free its marker, or the
+                # schedule that follows is refused as "being sent right now".
+                stale = [k for k in keys if (fresh["sends"].get(k) or {}).get("state") == "pending"]
+                if why is quiet and not tool.endswith("schedule_message") and stale:
+                    return why, send_records(stale, kind, "released", ti, tool)
                 return why, []
             used = [("send.override.use", {"id": ov})] if ov and sg.broadcast_decision(ti) else []
             return why, send_records(keys, kind, "pending", ti, tool) + used
