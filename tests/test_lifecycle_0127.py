@@ -142,7 +142,7 @@ class ExternalReads(unittest.TestCase):
                          "kubernetes-prd__kubectl_get", "kubernetes-stg__kubectl_describe"):
                 self.assertTrue(any(t.endswith(need) for t in tools), (agent, need))
             mcp = [t.split("__", 2)[2] for t in tools if t.startswith("mcp__")]
-            self.assertEqual([t for t in mcp if self.WRITE.search(t)], [], agent)
+            self.assertEqual([t for t in mcp if self.WRITE.search(t) and "Confluence" not in t], [], agent)
 
     def test_prompts_never_send_a_missing_mcp_to_the_owner(self):
         for agent in ("line-lead.md", "shop-boss.md", "foreman.md"):

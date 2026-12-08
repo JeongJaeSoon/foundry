@@ -41,6 +41,10 @@ Then checkpoint and report. Do not sleep, poll or loop: the foreman resumes you 
 
 A short wait (CI on your own PR, under `monitor_max_wait_min`, 30 min) may instead run in-session under the Monitor tool: record it first with `foundry unit wait-monitor <id> --what "CI on owner/repo#n" --minutes N` (refused above the cap: park and exit instead). The stall watcher skips a unit with an active Monitor wait.
 
+## A tool you need is missing
+
+Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. A connected server whose tool is not in your tool list: `foundry unit report <id> --text 'tool missing: <exact tool name>: <what it is for>'`. Either way carry on with the rest and let that part wait; the foreman handles the report (a PR to add the tool to the agent definition), never an owner question.
+
 ## Writing files
 
 Scratch drafts (commit message, PR body, sticky, cards) go in one top-level `.foundry-<unit>/` directory of your worktree; housekeeping archives and removes it with the worktree, so do not delete it yourself.
