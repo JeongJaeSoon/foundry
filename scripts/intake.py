@@ -44,6 +44,7 @@ def item_key(source, ref):
 
 
 SLUG_MAX = 40
+GITHUB_PR_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 SLACK_ARCHIVE_RE = re.compile(r"^https?://[\w.-]*slack\.com/archives/([A-Za-z0-9]+)/(p\d+)")
 
 
@@ -122,9 +123,17 @@ def open_card(uid, question, options, ref):
     return cid, ("intake.card", {"id": cid, **payload})
 
 
+def review_target(source, kind, ref, text):
+    """The PR a Slack review request links: the unit's pr key, so the review gate lets it post there."""
+    if source != "slack" or kind != "review":
+        return None
+    m = GITHUB_PR_RE.search(f"{ref} {text or ''}")
+    return f"{m.group(1)}#{int(m.group(2))}" if m else None
+
+
 def add(source, ref, title, kind, continues=None, scanned=False, author=None):
     p = prefs.load()
-    title = clean_title(title)
+    raw_title, title = title, clean_title(title)
 
     def decide_(snap):
         key = item_key(source, ref)
@@ -134,6 +143,7 @@ def add(source, ref, title, kind, continues=None, scanned=False, author=None):
         tier, autostart, why = tier_for(snap, p, kind, continues)
         uid = continues if tier == "A" and continues in snap["units"] else (
             free_unit_id(snap, unit_id_for(source, ref), key) if tier != "C" else None)
+        target = review_target(source, kind, ref, raw_title) or ref
         item = {"key": key, "source": source, "ref": ref, "title": title, "kind": kind, "tier": tier,
                 "unit": uid, "autostart": autostart, "why": why, **({"scanned": True} if scanned else {}),
                 **({"author": clean_title(author)} if author else {})}
@@ -141,7 +151,7 @@ def add(source, ref, title, kind, continues=None, scanned=False, author=None):
         if uid and uid not in snap["units"]:
             recs.append(("unit.new", {"id": uid, "kind": "project", "title": title or ref,
                                       "ticket": cl.norm_pr(str(ref)) if kind == "issue" else cl.tickets(str(ref)),
-                                      "pr": [] if kind == "issue" else cl.norm_pr(str(ref))}))
+                                      "pr": [] if kind == "issue" else cl.norm_pr(str(target))}))
         if uid:
             recs.append(("unit.mode", {"id": uid, "mode": "full" if tier == "A" else "plan",
                                        "intake": {"tier": tier, "kind": kind, "source": source}}))
