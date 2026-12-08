@@ -715,7 +715,8 @@ def recovery_brief(snap):
         lines.append("Subagents still running (a compaction does not stop them: wait for their result, do not "
                      "re-dispatch): " + "; ".join(f"{a.get('name') or a.get('type')} {a['agent_id']}" for a in running[:BRIEF_MAX])
                      + more(running, "not listed here; treat them as running too"))
-    lines.append("Re-arm the event waiter: `foundry events wait` in the background (foundry-resume skill).")
+    lines.append("Re-arm the stream: run `foundry up --check` and arm what it lists under rearm (foundry-resume "
+                 "skill); events arrive on it as `event ...` lines.")
     return "\n".join(lines)
 
 

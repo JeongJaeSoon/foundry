@@ -124,7 +124,7 @@ def render_foreman(snap):
     out += [f"- [{t['status']}] {_clip(t['subject'])}" for t in doing] or ["- (none)"]
 
     out.append("\n## Next step")
-    out.append(_clip(h["next"]) if h["next"] else "- Re-arm `foundry events wait`, then handle the lists above.")
+    out.append(_clip(h["next"]) if h["next"] else "- Run `foundry up --check` and arm what it lists, then handle the lists above.")
     if h["files"]:
         out.append("\n## Pointers")
         out += [f"- file: {f}" for f in h["files"]]

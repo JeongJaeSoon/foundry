@@ -39,9 +39,12 @@ All state is under `~/.local/state/foundry/` (or `FOUNDRY_STATE_DIR`):
 
 ## Watchers
 
-Model-free streams run under the foreman's Monitor tool: `github` (PRs, reviews, CI, merges, release tags),
-`sessions` (lead liveness), `pressure` (load, memory, disk, docker), `sync` (tracker lag), `stalls`. They write
-events to the journal; `foundry events wait` wakes the foreman, which resumes the waiting unit's lead.
+One model-free stream runs under the foreman's Monitor tool, `foundry watch stream --kind all`. It runs each
+watcher on its own interval: `github` (PRs, reviews, CI, merges, release tags), `sessions` (lead liveness),
+`pressure` (load, memory, disk, docker), `sync` (tracker lag), `stalls`. They write events to the journal, and the
+stream prints each unconsumed event as an `event ...` line, which wakes the foreman; it resumes the waiting unit's
+lead and consumes the event. There is no separate `foundry events wait`. Lines nobody acts on go to `watch.log`
+only. Each time the stream expires or exits, the foreman runs `foundry up --check` and arms what it lists.
 
 ## Policy
 

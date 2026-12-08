@@ -7,7 +7,7 @@ description: Foundry housekeeping run — the watcher scans worktrees, docker, l
 
 Split: **watchers = scripts (no model), judge = cheap agent, executor = script that re-checks the safe-class rules itself.**
 
-The foreman's sessions stream (`foundry watch stream --kind sessions`) runs the scan every cycle. When candidates appear that need a verdict, it records one `housekeeping` event for you; that is your cue to run this skill. `foundry sweep scan` shows the same scan by hand.
+The foreman's stream (`foundry watch stream --kind all`) runs the scan in its sessions cycle. When candidates appear that need a verdict, it records one `housekeeping` event for you, printed as an `event _foreman housekeeping: ...` line; that is your cue to run this skill. `foundry sweep scan` shows the same scan by hand.
 
 Safe classes (acted on without asking):
 1. a git worktree whose PR is MERGED or CLOSED and whose PR head is the worktree HEAD, with no uncommitted changes, no unpushed commits, no gitignored files and no process using it as its cwd (any git/gh/lsof failure counts as unsafe; gitignored files or a live process make it a proposal). Scanned under `repo_roots` and `worktree_root` (`~/work/wt`; `FOUNDRY_WORKTREE_DIRS` replaces the list);

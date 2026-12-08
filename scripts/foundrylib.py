@@ -994,7 +994,8 @@ def plugin_version():
 # ---------- single-instance streams ----------
 # One running instance per stream kind (and `events wait`) per machine. A starting instance takes the kind over:
 # streams/<kind>.json names the owner; every running one checks it each loop and exits once another pid owns it,
-# so an upgrade or a restart never leaves an older copy running beside the new one.
+# so an upgrade or a restart never leaves an older copy running beside the new one. The `all` stream claims every
+# kind at its start, then skips a kind a live per-kind stream took over instead of exiting (hold_instance).
 
 def _streams_dir():
     d = path("streams")
@@ -1032,6 +1033,23 @@ def owns_instance(kind):
             return json.load(f).get("pid") == os.getpid()
     except (OSError, ValueError):
         return True  # no record (cleaned up by hand): keep running rather than leave the kind empty
+
+
+def hold_instance(kind):
+    """Whether this process runs `kind` now: it owns it, or takes it back when the owner record is gone or names a
+    dead process. While another live process owns it, this one's running record is dropped."""
+    try:
+        with open(os.path.join(_streams_dir(), f"{kind}.json")) as f:
+            pid = json.load(f).get("pid")
+    except (OSError, ValueError):
+        pid = None
+    if pid == os.getpid():
+        return True
+    if pid is not None and _alive(pid):
+        release_instance(kind)
+        return False
+    claim_instance(kind)
+    return True
 
 
 def release_instance(kind):

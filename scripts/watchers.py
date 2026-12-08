@@ -1,7 +1,9 @@
-"""Foreman Monitor streams: `foundry watch stream --kind github|sessions|pressure|sync|stalls`.
+"""Foreman Monitor streams: `foundry watch stream --kind all` (and, for one version, the per-kind
+`--kind github|sessions|pressure|sync|stalls`).
 
 Each stream is a model-free loop the foreman runs under the Monitor tool. It prints one line per event and
-nothing on a quiet cycle, journals what it sees, and exits after --max-minutes so the foreman re-arms it.
+nothing on a quiet cycle, journals what it sees, and exits after --max-minutes so the foreman re-arms it. The `all`
+stream runs every kind in one process, prints each unconsumed journal event once, and logs Info lines to watch.log.
 Every stream also journals a `foreman.state` heartbeat (at most once a minute): the board and the owner's
 SessionStart note read it to tell whether anything is collecting at all.
 """
@@ -30,6 +32,10 @@ import views  # noqa: E402
 
 KINDS = ("github", "sessions", "pressure", "sync", "stalls")
 DEFAULT_INTERVAL = {"github": 120, "sessions": 120, "sync": 300, "stalls": 60}
+ALL = "all"
+ALL_HELD = (*KINDS, "events-wait")  # what an `all` stream claims beside `all` itself
+EVENT_POLL_S = 15
+CYCLE_ROOM_S = 120  # an `all` stream starts no tick this close to its deadline: a park/resume cycle must finish
 FOREMAN_ALIVE_MIN = 35
 HEARTBEAT_S = 60
 LARGE_WRITE_BYTES = 40000
@@ -41,6 +47,10 @@ STALL_TEXT = views.Labels({"api_loop": "stall_api_loop", "no_progress": "stall_n
 AUTH_RE = re.compile(r"(?i)authentication_error|invalid (x-)?api[ -]?key|oauth token (has )?expired|"
                      r"please run /login|API Error: (401|403|407|502|503)\b|bad gateway|proxy authentication|"
                      r"permission_error|could not resolve authentication")
+
+
+class Info(str):
+    """A stream line nobody has to act on: the `all` stream logs it to watch.log instead of printing it."""
 
 
 def auth_failure(entries):
@@ -487,7 +497,7 @@ def cycle_stalls(now, p):
             lines += l_
         elif st.get("active"):
             recs.append(("stall.cleared", {"unit": uid}))
-            lines.append(f"stall {uid} cleared: progress resumed")
+            lines.append(Info(f"stall {uid} cleared: progress resumed"))
     warn = stall_health(running, read, failed)
     if warn:
         lines.append(warn)
@@ -730,7 +740,7 @@ def release_check(now, p, snap):
         tried |= misses  # gh not answering marks nothing tried: the next pass asks again
         if tag:
             recs.append(("pr.released", {"unit": uid, "repo": repo, "number": int(num), "tag": tag}))
-            lines.append(f"pr {ref} ({uid}): released in {tag}")
+            lines.append(Info(f"pr {ref} ({uid}): released in {tag}"))
         ent["tags"] = sorted(tried)
     AFTER_COMMIT.append(lambda: _side_write("watch-release.json", side))
     return recs, lines
@@ -781,7 +791,7 @@ def conflict_records(snap, viewed):
         recs += [("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-conflict", "ref": f"pr:{ref}",
                             "summary": say[:300]}),
                  ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})]
-        lines.append(f"pr {ref} ({uid}): merge state {ms}: lead woken to update the branch")
+        lines.append(Info(f"pr {ref} ({uid}): merge state {ms}: lead woken to update the branch"))
     return recs, lines
 
 
@@ -792,6 +802,12 @@ def _fp_core(fp):
     """A fingerprint without its version and review-feedback hash: neither alone prints a change line (the feedback
     wakes print their own)."""
     return re.sub(r"\|fb:[0-9a-f]+", "", re.sub(r"\|v\d+$", "", fp or ""))
+
+
+def _fp_gate(fp):
+    """(state, review decision, draft) of a fingerprint: what a PR change line must show the foreman."""
+    parts = (fp or "").split("|")
+    return parts[0], parts[1] if len(parts) > 1 else "", len(parts) > 7 and parts[7] == "draft"
 
 
 def _me(pr):
@@ -922,8 +938,8 @@ def feedback_records(snap, uid, ref, pr, p):
                  ("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-rereview", "ref": f"pr:{ref}",
                             "summary": f"{ref} changed after the owner's review ({why}): re-review it"[:300]}),
                  ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})]
-        return recs, [f"pr {ref} ({uid}): {why} after the owner's review: "
-                      + ("unit reopened, " if u.get("status") == "done" else "") + "lead woken to re-review"]
+        return recs, [Info(f"pr {ref} ({uid}): {why} after the owner's review: "
+                           + ("unit reopened, " if u.get("status") == "done" else "") + "lead woken to re-review")]
     if rv.get("auto_address_own_prs", True) is False or u.get("status") in graph.CLOSED or "feedback" not in old:
         return [], []
     me = _me(pr)
@@ -961,7 +977,7 @@ def feedback_records(snap, uid, ref, pr, p):
     return ([("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-feedback", "ref": f"pr:{ref}",
                         "summary": f"{ref} review feedback ({what}): address it"[:300]}),
              ("inbox.add", {"id": uid, "iid": iid, "from": "foundry", "text": say})],
-            [f"pr {ref} ({uid}): review feedback ({what}): lead woken to address it"])
+            [Info(f"pr {ref} ({uid}): review feedback ({what}): lead woken to address it")])
 
 
 def pr_state_record(uid, ref, pr):
@@ -1055,8 +1071,10 @@ def cycle_github(now, p):
         except Exception as ex:
             cl.append_log("watch.log", {"stream": "github", "error": f"{ref} feedback: {ex}"})
         if ref in seen and _fp_core(seen[ref]) != _fp_core(fp):
-            lines.append(f"pr {ref} ({uid}): {pr.get('state')}{' draft' if new['draft'] else ''} "
-                         f"review={pr.get('reviewDecision') or '-'} ci={new['ci']}")
+            line = (f"pr {ref} ({uid}): {pr.get('state')}{' draft' if new['draft'] else ''} "
+                    f"review={pr.get('reviewDecision') or '-'} ci={new['ci']}")
+            quiet = _fp_gate(seen[ref]) == _fp_gate(fp) and new["ci"] in ("pending", "none")
+            lines.append(Info(line) if quiet else line)
         seen[ref] = fp
     try:  # waits that drifted from the PR: a missing review wait, a CI wait pinned to an old head
         import aging
@@ -1168,7 +1186,7 @@ def park_lines(p):
                 lines.append(f"resume {uid} ({why}) not done: {out.get('error') or out['held']['reason']}; "
                              "retried every cycle")
         else:
-            lines.append(f"resumed {uid} ({why}) as {out['resumed']}")
+            lines.append(Info(f"resumed {uid} ({why}) as {out['resumed']}"))
     for uid, name, src in launcher.parkable(cl.load()):
         res = launcher.park(uid, name, src)
         if "error" in res:
@@ -1177,8 +1195,8 @@ def park_lines(p):
             if key not in said:
                 lines.append(f"park {uid} failed: {res['error']}")
         else:
-            lines.append(f"parked {uid} ({src}): handoff written, session stopped, slot freed; "
-                         "resumed automatically when the wait clears")
+            lines.append(Info(f"parked {uid} ({src}): handoff written, session stopped, slot freed; "
+                              "resumed automatically when the wait clears"))
     if now_said != said:
         AFTER_COMMIT.append(lambda: _side_write("watch-park.json", sorted(now_said)))
     return lines
@@ -1187,7 +1205,8 @@ def park_lines(p):
 def cycle_sessions(now, p):
     import launcher
     changes = launcher.refresh()  # records its own session.state changes
-    lines = [f"session {c['name']} ({c['unit']}): {c['from']} -> {c['to']}" for c in changes]
+    lines = [(Info if c["to"] in ("running", "idle", "launching") else str)(
+        f"session {c['name']} ({c['unit']}): {c['from']} -> {c['to']}") for c in changes]
     lines += cron_line(now)
     import graph
     try:  # refs that move by themselves (time:, pr:) resolve without waiting for some other journal write
@@ -1302,7 +1321,9 @@ CYCLES = {"github": cycle_github, "sessions": cycle_sessions, "pressure": cycle_
 AFTER_COMMIT = []  # side-file writes a cycle defers until its records are in the journal
 
 
-def run_cycle(kind, p):
+def run_cycle(kind, p, quiet=False):
+    """One cycle of `kind`. quiet (the `all` stream): Info lines go to watch.log only, and `event ...` lines are left
+    to the journal poll, which prints every event the cycles recorded."""
     now = cl.now()
     # Only the foreman's own streams are a heartbeat; a one-off run by anyone else proves nothing.
     beat = heartbeat(now) if os.environ.get("FOUNDRY_ROLE") == "foreman" else False
@@ -1321,11 +1342,68 @@ def run_cycle(kind, p):
         import board
         board.write_all(cl.load())
     for line in lines:
-        print(f"[foundry {kind}] {line}", flush=True)
+        if quiet and isinstance(line, Info):
+            cl.append_log("watch.log", {"stream": kind, "info": line})
+        elif not (quiet and line.startswith("event ")):
+            print(f"[foundry {kind}] {line}", flush=True)
     return lines
 
 
+def announce_events(said):
+    """Print each unconsumed journal event once per process; a new stream says the still-unconsumed ones again."""
+    for e in cl.load()["events"]:
+        if not e["consumed"] and e["eid"] not in said:
+            said.add(e["eid"])
+            summary = " ".join(str(e.get("summary") or "").split())
+            print(f"[foundry {ALL}] event {e['unit']} {e['kind']}: {summary}", flush=True)
+
+
+def stream_all(once=False, max_minutes=None):
+    """Every kind in one process on its own interval, and the unconsumed journal events (what `events wait` did).
+    A kind another live process owns (a per-kind stream an older foreman armed) is skipped until that one is gone."""
+    p = _p()
+    cap = p["monitor_max_wait_min"]
+    end = time.time() + min(max_minutes or cap, cap, 30) * 60 - CYCLE_ROOM_S
+    every = {k: p["pressure"]["sample_seconds"] if k == "pressure" else DEFAULT_INTERVAL[k] for k in KINDS}
+    due, said, last = dict.fromkeys(KINDS, 0.0), set(), None
+    if not once:
+        for k in (ALL, *ALL_HELD):
+            cl.claim_instance(k)
+
+    def poll():
+        if once or cl.hold_instance("events-wait"):
+            announce_events(said)
+    try:
+        while True:
+            t = time.time()
+            if last is not None and t - last >= SLEPT_MIN * 60:
+                print(f"[foundry {ALL}] slept {int((t - last) // 60)} min: run `foundry up --check`, re-arm what it "
+                      "lists, then read `foundry events pending` and the board before acting on anything older",
+                      flush=True)
+            if last is not None and t > end:  # woke past the deadline: the Monitor is gone or about to be
+                return 0
+            last = t
+            if not once and not cl.owns_instance(ALL):
+                print(f"[foundry {ALL}] superseded by a newer {ALL} stream: exiting", flush=True)
+                return 0
+            for k in KINDS:
+                if once or (time.time() >= due[k] and cl.hold_instance(k)):
+                    run_cycle(k, p, quiet=True)
+                    due[k] = time.time() + every[k]
+                    poll()
+            poll()
+            if once or time.time() + EVENT_POLL_S > end:
+                return 0
+            time.sleep(EVENT_POLL_S)
+    finally:
+        if not once:
+            for k in (ALL, *ALL_HELD):
+                cl.release_instance(k)
+
+
 def stream(kind, once=False, interval=None, max_minutes=None):
+    if kind == ALL:
+        return stream_all(once, max_minutes)
     p = _p()
     cap = p["monitor_max_wait_min"]
     max_minutes = min(max_minutes or cap, cap, 30)
@@ -1448,8 +1526,8 @@ def missed_schedules(snap, p, now=None):
 def up_plan(snap, p):
     import launcher
     timeout_ms = min(p["monitor_max_wait_min"], 30) * 60 * 1000
-    streams = [{"tool": "Monitor", "description": f"foundry {k} stream", "command": stream_cmd(k),
-                "timeout_ms": timeout_ms, "rearm": "on expiry or exit"} for k in KINDS]
+    streams = [{"tool": "Monitor", "description": "foundry stream", "command": stream_cmd(ALL),
+                "timeout_ms": timeout_ms, "rearm": "on expiry or exit"}]
     crons = [{"tool": "CronCreate", "name": s["name"], "cron": cron_lead(s["cron"]), "pref_cron": s["cron"],
               "recurring": True, "prompt": cron_prompt(s)} for s in p.get("schedules") or []]
     lost, blocked = [], []
@@ -1465,22 +1543,23 @@ def up_plan(snap, p):
                             "blocked_by": u.get("blocked_by") or []})
     catch_up = missed_schedules(snap, p)
     return {"streams": streams, "crons": crons, "catch_up": catch_up,
-            "steps": ["Arm every stream with the Monitor tool (timeout_ms as given); re-arm each one when it expires "
-                      "or exits.",
+            "steps": ["Arm the stream with the Monitor tool (timeout_ms as given). Each time it expires or exits, run "
+                      "`foundry up --check` and arm what it lists under rearm. It prints every unconsumed journal "
+                      "event as an `event ...` line: there is no separate `foundry events wait`.",
                       *(["Run each catch_up entry once now, oldest first: its schedule fired while the foreman was "
                          "down, so its cron never ran it."] if catch_up else []),
                       "CronList; CronDelete foundry crons left from an earlier run; CronCreate each entry in crons "
                       f"exactly as given (`cron` is `pref_cron` minus {CRON_LEAD_MIN} min: the scheduler adds up to "
                       f"{CRON_LEAD_MIN} min to recurring jobs, so they fire at or just before the pref time). "
-                      "Recurring crons expire after 7 days: the sessions stream says `crons recreate now` once the "
+                      "Recurring crons expire after 7 days: the stream says `crons recreate now` once the "
                       "oldest is 6 days old; rebuild them then and on every start.",
                       "Resume the lost units below and look at the blocked ones.",
                       ("Launch every unit in `next` now with `foundry unit launch <id>`, in that order (prefs "
                        "auto_launch: queued units start whenever a slot is free and the PC is not under pressure; "
-                       "the sessions stream says `launch <unit>` for each one that becomes ready later)."
+                       "the stream says `launch <unit>` for each one that becomes ready later)."
                        if p.get("auto_launch") else
                        "prefs auto_launch is off: launch queued units (`foundry next`) only on the owner's order."),
-                      "No /loop, ScheduleWakeup, cloud routines or heartbeat crons: the streams are the heartbeat."],
+                      "No /loop, ScheduleWakeup, cloud routines or heartbeat crons: the stream is the heartbeat."],
             "foreman_alive": foreman_alive(snap), "lost": lost, "blocked": blocked,
             "next": [{"unit": r["unit"], "why": r["why"], "next": f"foundry unit launch {r['unit']}"}
                      for r in _next_rows(snap, p)]}
@@ -1540,19 +1619,16 @@ EVENTS_WAIT_CMD = "foundry events wait --timeout 3300"
 
 
 def stream_health(snap, now=None):
-    """{rearm: [...], slept_min}: every stream kind and the events wait with no live process (a PC sleep kills them
-    all while the foreman session lives on), each with the command that re-arms it at the current version; a kind
-    that still runs is left alone (one per machine). slept_min: minutes since the last foreman heartbeat when that
-    gap says the machine slept."""
+    """{rearm: [...], slept_min}: the `all` stream when no live process runs it (a PC sleep kills it while the
+    foreman session lives on), with the command that re-arms it at the current version; per-kind streams and
+    events waits left from an older foreman do not count. slept_min: minutes since the last foreman heartbeat when
+    that gap says the machine slept."""
     now = now or cl.now()
     live = {k for k, v in cl.instances().items() if v["running"]}
     p = _p()
     timeout_ms = min(p["monitor_max_wait_min"], 30) * 60 * 1000
-    rearm = [{"kind": k, "line": f"re-arm: {k}", "tool": "Monitor", "command": stream_cmd(k), "timeout_ms": timeout_ms}
-             for k in KINDS if k not in live]
-    if "events-wait" not in live:
-        rearm.append({"kind": "events-wait", "line": "re-arm: events-wait", "tool": "Bash (run_in_background)",
-                      "command": EVENTS_WAIT_CMD})
+    rearm = [] if ALL in live else [{"kind": ALL, "line": f"re-arm: {ALL}", "tool": "Monitor",
+                                     "command": stream_cmd(ALL), "timeout_ms": timeout_ms}]
     beat = cl.parse_ts((snap.get("foreman") or {}).get("ts"))
     gap = int((now - beat).total_seconds() // 60) if beat else None
     return {"rearm": rearm, "slept_min": gap if gap is not None and gap >= SLEPT_MIN else None}
@@ -1719,15 +1795,15 @@ def monitor_model(snap, now, alive):
 def add_cli(sp):
     w = sp.add_parser("watch", help="foreman Monitor streams").add_subparsers(dest="sub", required=True)
     s = w.add_parser("stream")
-    s.add_argument("--kind", required=True, choices=KINDS)
+    s.add_argument("--kind", required=True, choices=(*KINDS, ALL))
     s.add_argument("--once", action="store_true")
     s.add_argument("--interval", type=float)
     s.add_argument("--max-minutes", type=float)
     s.set_defaults(func=cmd_watch)
     up = sp.add_parser("up", help="what the foreman arms after a start or reboot")
     up.add_argument("--check", action="store_true",
-                    help="list the streams and events wait to re-arm (none running), a sleep gap, and with --crons "
-                         "(CronList as JSON) the crons to recreate")
+                    help="list the stream to re-arm (none running), a sleep gap, and with --crons (CronList as JSON) "
+                         "the crons to recreate")
     up.add_argument("--crons", help="a JSON file (or - for stdin): [{id, cron, prompt}, ...] as CronList shows them")
     up.set_defaults(func=cmd_up)
     st = sp.add_parser("streams", help="running streams and events waits").add_subparsers(dest="sub", required=True)

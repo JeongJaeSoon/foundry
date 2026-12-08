@@ -257,9 +257,9 @@ class Foreman(Watchers):
     def test_up_prints_streams_crons_and_lost_units(self):
         self.record("session.state", name="lead-alpha", state="lost")
         _, plan = self.foundry("up")
-        self.assertEqual(len(plan["streams"]), 5)
+        self.assertEqual(len(plan["streams"]), 1)  # 0.1.167: one `all` stream
         self.assertTrue(all(s["tool"] == "Monitor" and s["timeout_ms"] <= 1800000 for s in plan["streams"]))
-        self.assertIn("watch stream --kind stalls", plan["streams"][-1]["command"])
+        self.assertEqual(plan["streams"][0]["command"], "foundry watch stream --kind all")
         self.assertEqual({c["name"] for c in plan["crons"]},
                          {"handover", "handover-refresh", "preflight-night", "preflight-morning", "kaizen", "daily-report",
                           "review-remind", "intake-scan"})
@@ -276,7 +276,7 @@ class Foreman(Watchers):
             self.assertTrue(st["command"].startswith("foundry watch stream --kind "), st)
         # The command works in a plain shell that has the plugin's bin/ on PATH, as the Bash tool does.
         env = dict(self.env, PATH=os.path.join(ROOT, "bin") + os.pathsep + os.environ["PATH"])
-        r = subprocess.run(["sh", "-c", plan["streams"][1]["command"] + " --once"], env=env,
+        r = subprocess.run(["sh", "-c", plan["streams"][0]["command"] + " --once"], env=env,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         crons = {c["name"]: (c["pref_cron"], c["cron"], c["prompt"]) for c in plan["crons"]}
