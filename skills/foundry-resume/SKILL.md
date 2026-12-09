@@ -1,6 +1,6 @@
 ---
 name: foundry-resume
-description: Foundry foreman procedure for waking on journal events (lead reports, watcher events, respawn requests), resuming parked or lost lead sessions, and recovering after a restart or reboot. Use at foreman session start, when `foundry events wait` returns, or when the SessionStart hook lists units without a live session.
+description: Foundry foreman procedure for waking on journal events (lead reports, watcher events, respawn requests), resuming parked or lost lead sessions, and recovering after a restart or reboot. Use at foreman session start, when the foreman stream prints an `event ...` line or expires, or when the SessionStart hook lists units without a live session.
 ---
 
 # Resume from state
@@ -9,17 +9,17 @@ description: Foundry foreman procedure for waking on journal events (lead report
 
 ## Why parked leads cost nothing
 
-A lead waiting on a review, CI, a deploy window, another team or Jira records the wait (`foundry wait add`) and lets its background session idle (its /goal is met). The foreman's github stream (`foundry watch stream --kind github`, under Monitor) polls the waits and records an event on each change; the sweeper stops sessions whose unit is done.
+A lead waiting on a review, CI, a deploy window, another team or Jira records the wait (`foundry wait add`) and lets its background session idle (its /goal is met). The foreman's stream (`foundry watch stream --kind all`, under Monitor) polls the waits and records an event on each change; the sweeper stops sessions whose unit is done.
 
 ## Keep the waker armed
 
-Once per foreman session, in the background (Bash `run_in_background: true`):
+Arm one Monitor (`timeout_ms` as `foundry up` prints it):
 
 ```
-foundry events wait --timeout 3300
+foundry watch stream --kind all
 ```
 
-It exits as soon as an unconsumed event exists (or after 55 minutes with "no events"); either way you are woken. Then run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the streams and this wait; a kind still running is not listed); re-arm the wait after handling.
+It prints every unconsumed journal event once as `event <unit> <kind>: <summary>` (a new stream says the ones still unconsumed again), so each event wakes you. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed). A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
 
 ## On wake
 

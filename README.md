@@ -75,8 +75,10 @@ foundry-handoff skill), then `claude stop <id>` with the current foreman's short
 needed" hint prints the command; `claude stop foreman` is ambiguous once stale sessions share the name), then run
 the start line above.
 
-Nothing is installed as a system service. The foreman arms `foundry watch stream --kind github|sessions|pressure|sync|stalls`
-under the Monitor tool; CronCreate is used only for prefs `schedules`. `foundry up` prints what to arm.
+Nothing is installed as a system service. The foreman arms one Monitor, `foundry watch stream --kind all`: it runs
+every watcher and prints each journal event as an `event ...` line (there is no separate `foundry events wait`).
+Each time it expires or exits, the foreman runs `foundry up --check` and arms what it lists. CronCreate is used only
+for prefs `schedules`. `foundry up` prints what to arm.
 
 ## Configuration
 

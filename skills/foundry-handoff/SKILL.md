@@ -30,7 +30,7 @@ When the SessionStart note says the session compacted twice, or the owner asks f
 1. Put every live instruction into state: route pending owner instructions (foundry-feedback), record decisions (foundry-escalate).
 2. `foundry handoff write _foreman --next "<what you were about to do>" [--file ...]`.
 3. Read `foundry handoff show _foreman` once. If something the owner said is missing, put it into state first.
-4. Ask the owner to type `/clear` (a model cannot run it). The SessionStart hook reloads the handoff; re-arm `foundry events wait` and continue from "Next step".
+4. Ask the owner to type `/clear` (a model cannot run it). The SessionStart hook reloads the handoff; run `foundry up --check`, arm the stream it lists, and continue from "Next step".
 
 Lead sessions are separate processes and are not affected by the foreman's /clear.
 

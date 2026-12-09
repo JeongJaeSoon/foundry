@@ -130,7 +130,7 @@ def cmd_unit(a):
         import graph  # alias of `unit set <id> --status S`: same role scope and verify gate
         return graph.set_status(a.id, a.status, a.by, a.note, quote=a.quote)
     if a.sub == "report":
-        # A lead's report must survive a dead foreman: the journal event wakes `foundry events wait`.
+        # A lead's report must survive a dead foreman: the foreman's stream prints the journal event when it runs.
         if a.id not in snap["units"]:
             print(cl.unknown_unit(a.id, snap), file=sys.stderr)
             return 2
