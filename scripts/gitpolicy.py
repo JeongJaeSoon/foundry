@@ -1350,6 +1350,11 @@ def review_submit(argv, cwd, snap=None):
     return (events.pop() if len(events) == 1 else None), slug, num, "gh"
 
 
+def _inline_comment(argv):
+    """A POST to pulls/<n>/comments: one line-anchored review comment (not an issue comment, not a review)."""
+    return any((m := API_POST_ON_PR_RE.search(a)) and m.group(3) == "comments" for a in argv)
+
+
 def review_gate_reason(snap, u, argv, cwd):
     """A review-intake unit's review or comment on its PR waits for the owner's answer on the review-submit card.
     REVIEW_APPROVED: a `gh pr review --approve` the owner's `approve` answer covers (skips approve_reason)."""
@@ -1389,11 +1394,14 @@ def review_gate_reason(snap, u, argv, cwd):
         note = f" ({card['answer_note']})" if card.get("answer_note") else ""
         return (f"[review] card {card['id']} was answered {card.get('answer')!r}{note}: revise the draft per the "
                 f"owner's note and ask again on a new card `--key {nxt}`; post nothing until it is answered")
+    if REVIEW_ANSWERS[ans] == "APPROVE" and via == "api" and event == "COMMENT" and _inline_comment(argv):
+        return None  # the approved draft's inline comments go beside the `gh pr review --approve`
     if event != REVIEW_ANSWERS[ans]:
         flag = {"COMMENT": "--comment / event=COMMENT, inline comments in the review's `comments` array",
                 "REQUEST_CHANGES": "--request-changes / event=REQUEST_CHANGES, inline comments in the review's "
                                    "`comments` array",
-                "APPROVE": f"gh pr review {num} -R {slug} --approve --body ..."}[REVIEW_ANSWERS[ans]]
+                "APPROVE": f"gh pr review {num} -R {slug} --approve --body ..., and the draft's inline comments "
+                           f"each as `gh api repos/{slug}/pulls/{num}/comments` (POST)"}[REVIEW_ANSWERS[ans]]
         return f"[review] the owner chose {ans} on card {card['id']}: submit exactly that ({flag}) and nothing else"
     return REVIEW_APPROVED if event == "APPROVE" else None
 
