@@ -579,9 +579,7 @@ class StateRecovery(Base):
         self.assertEqual(ops, ["agent.start", "agent.stop", "agent.resume"])
 
     def test_non_foundry_session_start_is_silent(self):
-        self.env["FOUNDRY_ROLE"] = "foreman"
-        self.foundry("watch", "stream", "--kind", "sync", "--once")  # a foreman stream's heartbeat: the foreman is up
-        del self.env["FOUNDRY_ROLE"]
+        self.foundry("watch", "stream", "--kind", "sync", "--max-minutes", "0.01")  # a stream's heartbeat: the foreman is up
         with open(os.path.join(self.dir, "config.json"), "w") as f:  # set up (0.1.117: else it says so, once)
             f.write("{}")
         self.assertIsNone(self.hook("SessionStart", session_id="S3", source="startup"))

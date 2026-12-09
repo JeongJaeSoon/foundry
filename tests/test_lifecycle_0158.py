@@ -56,7 +56,7 @@ class Streams(tf.Base):
         with mock.patch.dict(os.environ, {"FOUNDRY_STATE_DIR": self.dir}):
             ticks = []
 
-            def cycle(kind, p):
+            def cycle(kind, p, **_):
                 ticks.append(kind)
                 if len(ticks) == 1:  # another process starts the same kind
                     cl.write_atomic(os.path.join(self.dir, "streams", f"{kind}.json"),
