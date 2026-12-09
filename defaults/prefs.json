@@ -64,6 +64,7 @@
   "default": "self",
   "owner_repos": [],
   "owner_paths": [],
+  "approval_waived_repos": [],
   "argo_apps": [],
   "deploy_pr_authors": [],
   "deploy_tag_files": [],
