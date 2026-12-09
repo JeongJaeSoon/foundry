@@ -1170,10 +1170,32 @@ def is_review_unit(u):
     return ((u or {}).get("intake") or {}).get("kind") == "review"
 
 
+REVIEW_REF_RE = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+
+
+def norm_review_ref(ref):
+    """`owner/repo#n` for a PR written as that or as its GitHub URL (a trailing path, `#...` or `?...` is dropped);
+    any other ref is returned unchanged."""
+    text = str(ref).strip()
+    m = PR_URL_RE.match(text) or REVIEW_REF_RE.fullmatch(text)
+    return f"{m.group(1)}#{int(m.group(2))}" if m else text
+
+
 def review_ref(snap, uid):
-    """The PR a review-intake unit was opened for: its intake item's ref."""
-    return next((str(i["ref"]) for i in (snap.get("intake") or {}).get("items", {}).values()
-                 if i.get("unit") == uid and i.get("kind") == "review" and i.get("ref")), None)
+    """The PR a review-intake unit was opened for: its intake item's ref, normalized."""
+    ref = next((str(i["ref"]) for i in (snap.get("intake") or {}).get("items", {}).values()
+                if i.get("unit") == uid and i.get("kind") == "review" and i.get("ref")), None)
+    return norm_review_ref(ref) if ref else None
+
+
+def review_targets(snap, u, ref):
+    """Every PR (`owner/repo#n`) a review-intake unit may post on: its intake ref and the PRs in its keys."""
+    out = [ref] if REVIEW_REF_RE.fullmatch(ref or "") else []
+    for pr in ((u or {}).get("keys") or {}).get("pr") or []:
+        pr = norm_review_ref(pr)
+        if REVIEW_REF_RE.fullmatch(pr) and pr.lower() not in {x.lower() for x in out}:
+            out.append(pr)
+    return out
 
 
 def review_card(snap, uid):
@@ -1339,12 +1361,14 @@ def review_gate_reason(snap, u, argv, cwd):
     ref = review_ref(snap, uid)
     if not ref:
         return f"[review] {uid} has no recorded review request: it posts no review or comment"
+    targets = review_targets(snap, u, ref)
     if not num or not slug or "/" not in slug:
+        first = (targets or [ref])[0]
         return (f"[review] name the PR and one event so the review gate can read it: gh pr review "
-                f"{ref.split('#')[-1]} -R {ref.split('#')[0]} --comment|--request-changes --body-file <file>")
-    if f"{slug}#{num}".lower() != ref.lower():
-        return f"[review] {uid} reviews {ref} only: it posts nothing on {slug}#{num}"
-    url = f"https://github.com/{ref.replace('#', '/pull/')}"
+                f"{first.split('#')[-1]} -R {first.split('#')[0]} --comment|--request-changes --body-file <file>")
+    ref = next((t for t in targets if t.lower() == f"{slug}#{num}".lower()), None)
+    if not ref:
+        return f"[review] {uid} reviews {' / '.join(targets) or review_ref(snap, uid)} only: it posts nothing on {slug}#{num}"
     if event == "APPROVE" and via == "api":
         return (f"[review] approve {ref} through `gh pr review {num} -R {slug} --approve --body ...` once the owner "
                 "answered `approve`, never through the API")
@@ -1793,8 +1817,10 @@ def cmd_review_reviewed(a):
     if not is_review_unit(u) or not ref:
         print(f"refused: {a.id} is not a review-request unit", file=sys.stderr)
         return 2
-    if str(a.ref).lower() != ref.lower():
-        print(f"refused: {a.id} reviews {ref} only", file=sys.stderr)
+    targets = review_targets(snap, u, ref)
+    ref = next((t for t in targets if t.lower() == norm_review_ref(a.ref).lower()), None)
+    if not ref:
+        print(f"refused: {a.id} reviews {' / '.join(targets) or review_ref(snap, a.id)} only", file=sys.stderr)
         return 2
     if not FULL_SHA.match(str(a.head or "").lower()):
         print("refused: --head <the full 40-hex headRefOid you re-reviewed>", file=sys.stderr)
