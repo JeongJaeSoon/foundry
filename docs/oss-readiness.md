@@ -45,12 +45,10 @@ created.
    the owner's GitHub noreply address; the procedure is `docs/publishing.md` (0.1.74).
 4. **Trackers: jira, linear, github or none** (0.1.75). GitHub Issues go through `gh` (comment, labels from prefs
    `sync.github.labels`, close and reopen with the unit); the default stays none.
-5. **MCP gateway tool names: removed from the tree** (0.1.76). Agent `tools:` lists name generic servers
-   (`atlassian`, `slack`, `datadog`, `kubernetes-stg`, `kubernetes-prd`, `obsidian`, `linear`). An install whose servers
-   carry other names is mapped: prefs `mcp_servers` ({generic: [server]}), else the one installed server whose name
-   ends in `-<generic>` or `_<generic>` (user MCP config and enabled plugins' `.mcp.json`). The board-pane module
-   re-registers the affected agents with the mapped names at session start (`foundry mcp specs`), the launcher adds
-   them to the lead ask rules, and preflight `mcp_names` fails when a name is ambiguous (`foundry mcp map`).
+5. **MCP gateway tool names: removed from the tree** (0.1.76). Since 0.1.173 no agent carries a `tools:` list at
+   all, so no server name needs mapping: every role inherits whatever servers the install has (the 0.1.76 mapping,
+   `foundry mcp`, preflight `mcp_names` and the per-install agent re-registration are gone; prefs `mcp_servers` is
+   accepted and ignored).
 6. **Design notes: not published.** The Korean design record and overview page live in the owner's notes, outside
    the repository, and are updated there (0.1.74). Release history is `CHANGELOG.md`.
 7. **Dev artifacts.** The reviewed autoMode rules moved to `docs/recommended-automode.md`; the worktree-trust patch

@@ -5,7 +5,6 @@ import type { Approval, BoardModel, BoardRow, Card, ColumnKey, Escalation, Hando
 import { GH_COLOR, GH_NERD, GH_REVIEW, NOTE_COLOR, PASTEL, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
 import { declareSlash, ownerRun, slashRun, stateDir } from './slash'
 import { registerSpawn } from './spawn'
-import { registerMappedAgents } from './agents'
 
 // The pane's fixed words: board.py sends the `pane` catalog in prefs ui.language (defaults/i18n/<lang>/pane.json).
 // A model from an older board.py, or a key its catalog lacks, falls back to these, the ko catalog's values.
@@ -983,7 +982,6 @@ export const register: Register = (on, options) => {
   registerSpawn(on, options)
 
   on('session.start', async ($, e, next) => {
-    await registerMappedAgents($)
     await $.command.register({ name: 'foundry-board', description: 'Open the foundry board, then fold/expand it; `close` closes it' })
     await declareSlash($)
     $.clock.every(30000, () => void refresh($))

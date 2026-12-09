@@ -4,7 +4,6 @@ shape deny is not a near-miss."""
 
 import json
 import os
-import re
 import sys
 import unittest
 
@@ -129,24 +128,7 @@ class SessionScratch(unittest.TestCase):
 
 
 class ExternalReads(unittest.TestCase):
-    WRITE = re.compile(r"(?i)send|post|create|edit|update|delete|upsert|transition|add|schedule|apply|patch|exec")
-    CONFLUENCE_WRITES = {"createConfluencePage", "updateConfluencePage", "createConfluenceFooterComment",
-                         "createConfluenceInlineComment", "createConfluenceContent", "updateConfluenceContent",
-                         "createConfluenceComment"}
-
-    def tools(self, agent):
-        with open(os.path.join(tf.SCRIPTS, "..", "agents", agent)) as f:
-            return [t.strip() for t in f.read().split("\ntools:", 1)[1].split("\n", 1)[0].split(",")]
-
-    def test_leads_hold_read_only_external_tools(self):
-        for agent in ("line-lead.md", "shop-boss.md"):
-            tools = self.tools(agent)
-            for need in ("datadog__search_datadog_logs", "slack__slack_read_thread", "atlassian__getConfluenceContent",
-                         "kubernetes-prd__kubectl_get", "kubernetes-stg__kubectl_describe"):
-                self.assertTrue(any(t.endswith(need) for t in tools), (agent, need))
-            mcp = [t.split("__", 2)[2] for t in tools if t.startswith("mcp__")]
-            allowed = self.CONFLUENCE_WRITES if agent == "line-lead.md" else set()  # the owner's order, 2026-12-08
-            self.assertEqual([t for t in mcp if self.WRITE.search(t) and t not in allowed], [], agent)
+    # 0.1.173: leads carry no tools list (test_lifecycle_01173 checks it); they inherit every MCP server enabled.
 
     def test_prompts_never_send_a_missing_mcp_to_the_owner(self):
         for agent in ("line-lead.md", "shop-boss.md", "foreman.md"):

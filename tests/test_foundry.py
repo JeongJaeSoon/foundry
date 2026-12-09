@@ -65,12 +65,11 @@ class Base(unittest.TestCase):
                     "FOUNDRY_WORKTREE_DIRS": "", "FOUNDRY_DOCKER": "false", "FOUNDRY_CLAUDE": "false",
                     "FOUNDRY_MCP_FAKE": json.dumps({"connected": ["plugin_acme_acme-atlassian",
                                                                   "plugin_acme_acme-datadog"]}),
-                    # This install's MCP servers, so the generic agent names map without reading the real config.
-                    "FOUNDRY_MCP_SERVERS": json.dumps(["plugin_acme_acme-slack", "plugin_acme_acme-atlassian",
-                                                       "plugin_acme_acme-datadog", "obsidian"]),
                     "FOUNDRY_PRESSURE_FAKE": json.dumps({"disk_free_gb": {"/": 500}, "mem_free_pct": 50,
                                                          "load_per_cpu": 0.1})}
-        self.env.pop("FOUNDRY_SESSION", None)
+        # A run from inside a lead session inherits its role and unit; tests that need them set them (start_lead).
+        for k in ("FOUNDRY_SESSION", "FOUNDRY_ROLE", "FOUNDRY_UNIT"):
+            self.env.pop(k, None)
         self.gh({})
         if self.CREW:
             # Foundry rules follow the session (L1): session S1 is the foreman's, as SessionStart records it.
@@ -170,9 +169,6 @@ class Base(unittest.TestCase):
         return self.hook("PreToolUse", tool_name="Agent", tool_use_id="t1",
                          tool_input={"subagent_type": target, "prompt": prompt, "description": "x"}, **caller)
 
-
-# In-process tests too: the MCP mapping never reads the real Claude config.
-os.environ.setdefault("FOUNDRY_MCP_SERVERS", json.dumps(["plugin_acme_acme-slack", "plugin_acme_acme-atlassian"]))
 
 ORCH = {"agent_type": "foundry:foreman"}               # main thread of `claude --agent foundry:foreman`
 LEAD = {"agent_type": "foundry:line-lead", "session_id": "SL"}   # main thread of a background lead session
@@ -1333,7 +1329,7 @@ class InstallDocs(Base):
             doc = f.read()
         sec = doc.split("## Quickstart", 1)[1].split("\n## ", 1)[0]
         steps = ["install.sh", "uninstall.sh", "foundry init", "foundry foreman start", "in the foreman: foundry up",
-                 "claude --bg -n foreman --agents", "watch stream"]
+                 "claude --bg -n foreman --agent foundry:foreman", "watch stream"]
         pos = [sec.index(s) for s in steps]
         self.assertEqual(pos, sorted(pos))
         self.assertNotIn("cd ~/work/wt && claude", sec)  # worktree trust is automatic now

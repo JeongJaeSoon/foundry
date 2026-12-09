@@ -25,7 +25,7 @@ It prints every unconsumed journal event once per foreman session as `event <uni
 
 1. `foundry events pending`, grouped by unit.
 2. Per event kind:
-   - `report`: a lead's report (also in the unit notes). Relay what the owner needs; hand outbound messages to the dispatcher.
+   - `report`: a lead's report (also in the unit notes). Relay what the owner needs; hand queued outbox items to the dispatcher (a lead with an owner order sends directly).
    - watcher events (`pr-review`, `pr-merge`, `ci`, `time`, ...): if the unit's session is live (`foundry unit status <id> --refresh`), SendMessage `lead-<unit>` the summary; otherwise `foundry unit resume <id>` — the lead's SessionStart brief lists the event.
    - `pr-feedback` (review feedback on a unit's own PR) and `pr-rereview` (a PR the owner reviewed changed; the unit is reopened): the unit's inbox holds the brief and the sessions stream resumes the lead. If that resume fails (the worktree is gone), `foundry unit launch <id>`.
    - `respawn`: the lead finished a phase and wants a clean context: `foundry unit stop <id>`, then `foundry unit launch <id>` (a new session from the handoff).

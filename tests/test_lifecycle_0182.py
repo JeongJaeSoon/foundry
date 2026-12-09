@@ -1,6 +1,5 @@
 """0.1.82: the dispatcher can save a Slack draft (slack_send_message_draft) in the owner's Drafts & Sent. A draft is
-linted to the slack-post rules but passes no send gate (it is never posted), and the journal records outbox.drafted;
-send and schedule rights do not grow."""
+linted to the slack-post rules but passes no send gate (it is never posted), and the journal records outbox.drafted."""
 
 import json
 import os
@@ -9,11 +8,8 @@ import sys
 import test_foundry as tf
 
 sys.path.insert(0, tf.SCRIPTS)
-import mcpmap  # noqa: E402
-
 ROOT = os.path.dirname(tf.SCRIPTS)
 DRAFT = "mcp__plugin_acme_acme-slack__slack_send_message_draft"
-SERVERS = ["plugin_acme_acme-slack", "plugin_acme_acme-atlassian"]
 GOOD = ":kyouyuu-1:\n\n\n**[foundry] 일보**\n\n가동 라인 2 · 오늘 완료 4\n\n🤖 Claude Code が作成"
 
 
@@ -50,13 +46,11 @@ class Drafts(tf.Base):
         self.draft({"channel_id": "C1", "message": GOOD}, resp={"ok": False, "error": "attached_draft_exists"})
         self.assertEqual(self.drafted()[-1]["state"], "exists")
 
-    def test_only_the_dispatcher_gets_it_and_no_send_right_grows(self):
-        specs = {s["name"]: s["tools"] for s in mcpmap.specs(mcpmap.mapping({}, set(SERVERS)))}
-        self.assertIn(DRAFT, specs["dispatcher"])
-        self.assertNotIn(DRAFT, specs["line-lead"])
+    def test_the_dispatcher_knows_drafts_and_the_hooks_see_them(self):
+        # 0.1.173: no agent carries a tools list, so which role may draft is no longer asserted here.
         with open(os.path.join(ROOT, "agents", "dispatcher.md")) as f:
             text = f.read()
-        self.assertEqual(text.count("slack_send_message_draft, "), 1)
+        self.assertIn("slack_send_message_draft", text)
         self.assertIn("attached_draft_exists", text)
         import foundrylib as cl
         self.assertNotIn("mcp__slack__slack_send_message_draft", cl.load_config()["lead_ask_rules"])

@@ -110,7 +110,7 @@ def run(args, env, ok=(0,)):
 
 def build_state(d):
     env = {**os.environ, "FOUNDRY_STATE_DIR": d, "FOUNDRY_NOW": NOW, "FOUNDRY_CLAUDE": "false", "FOUNDRY_DOCKER": "false",
-           "FOUNDRY_WORKTREE_DIRS": "", "FOUNDRY_MCP_SERVERS": "[]",
+           "FOUNDRY_WORKTREE_DIRS": "",
            "FOUNDRY_GH": f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_gh.py')}",
            "FAKE_GH_DATA": os.path.join(d, "gh.json"), "FOUNDRY_PRESSURE_FAKE": json.dumps(
                {"disk_free_gb": {"/": 300}, "mem_free_pct": 55, "load_per_cpu": 0.3})}

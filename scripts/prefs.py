@@ -127,11 +127,6 @@ def validate(p):
     lg = (p.get("review") or {}).get("languages", {}) if isinstance(p.get("review"), dict) else {}
     if not (isinstance(lg, dict) and all(isinstance(v, str) and v.strip() for v in lg.values())):
         errs.append("review.languages: {repo glob: language} for review drafts, e.g. {\"my-org/*\": \"ja\"}")
-    ms = p.get("mcp_servers", {})
-    if not (isinstance(ms, dict) and all(isinstance(v, list) and v and all(isinstance(x, str) and re.fullmatch(
-            r"[A-Za-z0-9_-]+", x) and "__" not in x for x in v) for v in ms.values())):
-        errs.append("mcp_servers: {generic: [server, ...]}, plain server names as their tools are prefixed "
-                    "(no `__`, no `*`), e.g. {\"slack\": [\"plugin_x_slack\"]}")
     tr = p.get("trackers", base["trackers"])
     if not isinstance(tr, list) or any(t not in TRACKERS for t in tr):
         errs.append(f"trackers: a list of {', '.join(TRACKERS)} (empty: no tracker)")

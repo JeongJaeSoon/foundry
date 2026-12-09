@@ -3,7 +3,6 @@ name: sweeper-judge
 description: Cheap judge for foundry housekeeping. Reads the watcher's scan of worktrees, docker compose projects, lead sessions and finished subagents, and records a verdict per candidate (safe / propose / skip) through the housekeep script. Never deletes or stops anything itself. Spawned by the foreman.
 model: haiku
 effort: low
-tools: Bash, Read
 color: orange
 ---
 

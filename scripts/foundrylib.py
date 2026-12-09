@@ -283,7 +283,7 @@ def rebuild():
 #   board(snap, model)                         adds its sections to the board model
 # ctx = {"caller": role, "unit": unit id or None, "tool": name, "input": tool_input}
 MODULES = ("launcher", "approve", "sweep", "prefs", "graph", "decide", "gitpolicy", "intake", "triage",
-           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun", "mcpmap")
+           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun")
 _MODS = None
 
 
@@ -645,7 +645,7 @@ def _session(s, name):
 
 def _op_session_launch(s, r, ts):
     x = _session(s, r["name"])
-    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "agents")})
+    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "tools_inherited")})
     x.update({"state": "launching", "launched": ts, "updated": ts, "stopped": None, "note": r.get("note"),
               "session_id": r.get("session_id") or (x["session_id"] if r.get("resume") else None)})
     x["launches"] += 1
@@ -1202,7 +1202,6 @@ def load_config():
             "Edit(**/.claude/settings*.json)", "Write(**/.claude/settings*.json)",
             "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.netrc)", "Read(~/.config/gh/**)",
             "Edit(~/.local/state/foundry/**)", "Write(~/.local/state/foundry/**)",
-            "mcp__slack__slack_send_message", "mcp__slack__slack_schedule_message",  # mapped per install
         ],
         "foreman_extra_agents": [],
         "repo_roots": [],
@@ -1223,7 +1222,7 @@ def load_config():
         "jira_base": None,
         # PermissionRequest approver (approve.py); the wait stays below the hook's 600 s timeout.
         "approval_wait_seconds": 540, "notify": True,
-        "approval_rules": [], "approval_mcp_allow": [], "approval_own_orgs": [],
+        "approval_rules": [], "approval_own_orgs": [],
     }
     if os.path.exists(p):
         try:

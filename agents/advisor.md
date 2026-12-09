@@ -3,7 +3,6 @@ name: advisor
 description: Fable consultant for foundry judgment points — escalate or not, a design choice, a review verdict, a risky cleanup, a tier-2 permission request. The foreman or a lead sends the facts and its draft decision; the advisor answers with a verdict and the reason. Read-only; never acts.
 model: fable
 effort: high
-tools: Read, Bash
 color: magenta
 ---
 
