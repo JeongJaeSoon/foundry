@@ -19,7 +19,7 @@ Arm one Monitor (`timeout_ms` as `foundry up` prints it):
 foundry watch stream --kind all
 ```
 
-It prints every unconsumed journal event once as `event <unit> <kind>: <summary>` (a new stream says the ones still unconsumed again), so each event wakes you. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed). A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
+It prints every unconsumed journal event once per foreman session as `event <unit> <kind>: <summary>`, so each event wakes you once: a re-armed stream does not say it again, a new foreman session (a restart or `/clear`) hears the still-unconsumed ones again. Events nobody acts on (a card foundry closed as moot, `unit.ready` after it while the stream launches or resumes the unit, a report written after its unit was closed (done or cancelled)) go to `watch.log` instead; they still show in `pending_events`, to consume. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed); its `pending_events` lists every unconsumed event whether or not the stream said it, so one you left unhandled is not lost. A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
 
 ## On wake
 

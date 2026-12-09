@@ -2,7 +2,7 @@
 
 It runs every kind in one process on its own interval, claims `all`, the five kinds and `events-wait`, skips a kind
 another live process took over and takes it back once that owner is dead or gone. It prints each unconsumed journal
-event once per run (a new run says it again), drops the cycles' own `event ...` lines, and logs Info lines (nothing to
+event once (0.1.172: once per foreman session, see test_lifecycle_01172), drops the cycles' own `event ...` lines, and logs Info lines (nothing to
 act on) to watch.log; a per-kind stream still prints them. A tick gap of 10+ min prints `slept <n> min`. `foundry up`
 arms that one stream and `up --check` lists only `all`."""
 
@@ -28,7 +28,7 @@ SLEPT = ("[foundry all] slept {n} min: run `foundry up --check`, re-arm what it 
          "pending` and the board before acting on anything older")
 
 
-def quiet(now, p):
+def quiet(now, p, **_):
     return [], []
 
 
@@ -60,9 +60,9 @@ class AllStream(tf.Base):
         clock = clock or Clock()
 
         def tracked(kind, fn):
-            def run(now, p):
+            def run(now, p, **kw):
                 self.ran.append(kind)
-                return fn(now, p)
+                return fn(now, p, **kw)
             return run
         stubs = {k: tracked(k, (cycles or {}).get(k, quiet)) for k in watchers.KINDS}
         out = io.StringIO()
@@ -93,7 +93,7 @@ class AllStream(tf.Base):
     def test_it_claims_every_kind_and_skips_one_a_live_process_took_over(self):
         other = os.getppid()
 
-        def sessions(now, p):
+        def sessions(now, p, **_):
             if self.ran.count("sessions") == 1:
                 self.take("github", other)
             return [], []
@@ -110,7 +110,7 @@ class AllStream(tf.Base):
     def test_a_kind_whose_owner_died_or_vanished_is_taken_back(self):
         dead = self.dead_pid()
 
-        def sessions(now, p):
+        def sessions(now, p, **_):
             if self.ran.count("sessions") == 1:
                 self.take("github", dead)
                 os.remove(os.path.join(self.streams, "stalls.json"))
@@ -121,7 +121,7 @@ class AllStream(tf.Base):
         self.assertEqual((self.owner("github"), self.owner("stalls")), (os.getpid(), os.getpid()))
 
     def test_it_exits_on_its_next_tick_once_another_all_stream_starts(self):
-        def stalls(now, p):
+        def stalls(now, p, **_):
             self.take("all", os.getppid())
             return [], []
         lines, _ = self.run_all({"stalls": stalls}, max_minutes=5)
@@ -131,19 +131,21 @@ class AllStream(tf.Base):
 
     # ---- events ----
 
-    def test_an_unconsumed_event_is_printed_once_per_run_and_again_by_a_new_run(self):
+    def test_an_unconsumed_event_is_printed_once_per_foreman_session(self):
         self.record("event", eid="ev-r1", unit="alpha", wid=None, kind="report", ref=None,
                     summary="lead done:\n  PR opened")
         want = ["[foundry all] event alpha report: lead done: PR opened"]
         self.assertEqual(self.run_all()[0], want)  # five ticks, one line
-        self.assertEqual(self.run_all()[0], want)  # a re-armed stream says it again (at least once)
+        self.assertEqual(self.run_all()[0], [])  # 0.1.172: a re-armed stream does not repeat it to the same foreman
+        self.record("foreman.current", session="S2", source="clear")
+        self.assertEqual(self.run_all()[0], want)  # a new foreman session hears it again
         self.record("event.consumed", eids=["ev-r1"])
         self.assertEqual(self.run_all()[0], [])
 
     def test_a_cycle_event_line_is_printed_once_by_the_journal_poll(self):
         ev = {"eid": "ev-c1", "unit": "alpha", "wid": "ci:o/r#5", "kind": "ci", "ref": "o/r#5", "summary": "CI green"}
 
-        def github(now, p):
+        def github(now, p, **_):
             if self.ran.count("github") == 1:
                 return [("event", ev)], ["event alpha ci: CI green", "github: rate limit, PR reads paused"]
             return [], []
@@ -156,7 +158,7 @@ class AllStream(tf.Base):
     def test_info_lines_go_to_watch_log_in_all_mode_and_still_print_per_kind(self):
         info = watchers.Info("session lead-alpha (alpha): launching -> running")
 
-        def sessions(now, p):
+        def sessions(now, p, **_):
             return [], [info, "session lead-beta (beta): running -> lost"]
         lines, _ = self.run_all({"sessions": sessions})
         self.assertEqual(lines, ["[foundry sessions] session lead-beta (beta): running -> lost"])
