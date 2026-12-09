@@ -99,7 +99,7 @@ def validate(p):
         if not (isinstance(e, dict) and e.get("repo") and e.get("app")
                 and isinstance(e.get("paths", []), list)):
             errs.append(f"merge.argo_apps: each entry needs repo, app and an optional paths list: {e!r}")
-    for k in ("deploy_pr_authors", "deploy_tag_files", "bump_pr_authors", "bump_files"):
+    for k in ("deploy_pr_authors", "deploy_tag_files", "bump_pr_authors", "bump_files", "approval_waived_repos"):
         if k in mg and not (isinstance(mg[k], list) and all(isinstance(x, str) and x for x in mg[k])):
             errs.append(f"merge.{k}: a list of non-empty strings")
     if "bump_branch_glob" in mg and not (isinstance(mg["bump_branch_glob"], str) and "*" in mg["bump_branch_glob"]):
