@@ -97,7 +97,7 @@ class ReviewIntake(tg.GitPolicy):
             self.allowed(cmd)
         self.refused(APPROVE[2], "never through the API")
         self.refused("gh pr review 13 -R example-org/webapp --approve", f"reviews {REF} only")
-        for cmd in COMMENT + CHANGES:
+        for cmd in COMMENT[:3] + COMMENT[4:] + CHANGES:  # COMMENT[3], an inline comment, goes with it (0.1.169)
             self.refused(cmd, "the owner chose approve")
         self.run_allowed(APPROVE[0] + " --body LGTM", stdout="")
         subs = self.snap()["units"]["alpha"]["review_submits"]
