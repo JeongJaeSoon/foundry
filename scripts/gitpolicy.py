@@ -89,6 +89,20 @@ def merge_mode(repo, mp=None):
     return mp.get("default") or "owner"
 
 
+def approval_waived(repo, mp=None):
+    """The owner listed this repo in prefs merge.approval_waived_repos: it merges without an approving review."""
+    mp = _merge_prefs() if mp is None else mp
+    return bool(repo) and any(fnmatch.fnmatch(n, str(g).lower()) for n in _names(repo)
+                              for g in mp.get("approval_waived_repos") or [])
+
+
+def owner_order_heads(u, slug, num):
+    """The heads an owner order naming this PR with --head waives the approving review at."""
+    ref = f"{slug}#{num}"
+    return [o["head"] for o in (u or {}).get("owner_orders") or []
+            if o.get("quote") and o.get("pr") == ref and o.get("head")]
+
+
 def owner_paths(repo, mp=None):
     """The path globs that make a PR in this repo the owner's (prefs merge.owner_paths entries whose repo matches)."""
     mp = _merge_prefs() if mp is None else mp
@@ -621,8 +635,9 @@ def gh_reason(snap, ctx, u, argv, cwd):
                         "(one prod merge per Argo app at a time)")
         return None
 
+    waived = approval_waived(repo, mp) or any(_same_sha(h, sha) for h in owner_order_heads(u, slug, num))
     return merge_gate(slug, num, sha, "--auto" in rest, owner_paths(repo, mp), ordered, argv,
-                      argo_reason if rules else None)
+                      argo_reason if rules else None, waived=waived)
 
 
 def _flag_value(rest, flag):
@@ -971,9 +986,12 @@ def _settled_pr(slug, num, fields):
     return pr
 
 
-def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None):
-    """None when GitHub says the PR may merge now; else the reason. Fails closed when GitHub cannot be read."""
-    fields = "headRefOid,reviewDecision,mergeStateStatus,latestReviews" + (",files" if prod_globs or argo_reason else "")
+def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None, waived=False):
+    """None when GitHub says the PR may merge now; else the reason. Fails closed when GitHub cannot be read.
+    waived (the owner's allow-list or a head-pinned order): no approving review is needed, but the PR must be CLEAN
+    even with --auto and every check green (none at all passes)."""
+    fields = ("headRefOid,reviewDecision,mergeStateStatus,latestReviews" + (",files" if prod_globs or argo_reason else "")
+              + (",statusCheckRollup" if waived else ""))
     pr = _settled_pr(slug, num, fields)
     if not isinstance(pr, dict):
         return f"could not read {slug}#{num} from GitHub to check approval and merge state: retry {_q(argv)}"
@@ -989,7 +1007,16 @@ def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None
                 "head pinned once approved, CLEAN and green")
     approved = pr.get("reviewDecision") == "APPROVED" or (
         not pr.get("reviewDecision") and any((x or {}).get("state") == "APPROVED" for x in pr.get("latestReviews") or []))
-    if not approved:
+    if waived:
+        import watch
+        ci = watch.ci_bucket(pr.get("statusCheckRollup"))
+        if ci not in ("success", "none"):
+            return (f"{slug}#{num} needs no approving review here (the owner allowed it) but its CI is {ci}: "
+                    f"`foundry wait add <unit> --kind ci --ref {slug}#{num}`, then merge once it is green")
+        if state != "CLEAN":
+            return (f"{slug}#{num} needs no approving review here (the owner allowed it) but its merge state is "
+                    f"{state or 'unknown'}, not CLEAN: wait for it")
+    elif not approved:
         return f"{slug}#{num} is not approved ({pr.get('reviewDecision') or 'no approving review'}): wait for the review"
     if not auto and state == "UNKNOWN":
         return (f"{slug}#{num} merge state is still UNKNOWN after re-reading it (GitHub computes it lazily): "
