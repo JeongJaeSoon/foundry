@@ -2,7 +2,7 @@
 their prefs (materialized in 0.1.65/0.1.66); the suite's fixtures use example-org.
 
 The owner's public GitHub name (LICENSE, docs/publishing.md) is allowed; their machine paths are not.
-No exceptions: agent tool lists name generic MCP servers, mapped per install (scripts/mcpmap.py).
+No exceptions: agents carry no tool lists, so no MCP server name needs to appear in the tree.
 """
 
 import os

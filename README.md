@@ -63,14 +63,13 @@ Linux.
    prints the same start line to run by hand:
 
    ```sh
-   cd ~/work/foundry && claude --bg -n foreman --agents "$(foundry mcp agent foundry:foreman 2>/dev/null || echo {})" --agent foundry:foreman --model opus --effort medium --permission-mode auto --settings '{"advisorModel":"claude-fable-5-2","env":{"FOUNDRY_ROLE":"foreman"}}'
+   cd ~/work/foundry && claude --bg -n foreman --agent foundry:foreman --model opus --effort medium --permission-mode auto --settings '{"advisorModel":"claude-fable-5-2","env":{"FOUNDRY_ROLE":"foreman"}}'
    ```
 
 4. Open the board with `/foundry-board`.
 
-`--agents` hands the foreman its agent definition with this install's MCP server names (`foundry mcp agent`): a
-`--bg` session takes its main agent from the agent file, whose generic names (`mcp__atlassian__…`) match no server,
-before the plugin re-registers it. To restart a running foreman with it: in the foreman, write its handoff (the
+The foreman's agent file has no `tools:` list, so it gets every tool and MCP server you enabled. A running session
+keeps the tool list it started with; to restart a running foreman after an upgrade: in the foreman, write its handoff (the
 foundry-handoff skill), then `claude stop <id>` with the current foreman's short id (the board's "foreman restart
 needed" hint prints the command; `claude stop foreman` is ambiguous once stale sessions share the name), then run
 the start line above.
@@ -123,12 +122,12 @@ Every integration is off until configured. With GitHub alone you get units, lead
 
 - **Trackers**: none by default. Jira (comments and status only) and Linear go through MCP servers, GitHub Issues
   through `gh` (comments, labels from prefs `sync.github.labels`, close and reopen); the dispatcher agent posts.
-- **Slack**: outbox items are filed by leads and sent by the dispatcher through a Slack MCP server; quiet hours,
-  dedup are enforced by a hook, which also appends prefs `slack.footer` to every top-level message. Without a channel nothing is sent.
+- **Slack**: routine outbox items (review asks, reminders) are filed by leads and sent by the dispatcher through a
+  Slack MCP server; a lead or the foreman given an owner order sends directly. Quiet hours and dedup are enforced by a
+  hook on every send, which also appends prefs `slack.footer` to every top-level message. Without a channel nothing is sent.
 - **Notes**: Obsidian through its MCP server, optional.
-- **MCP server names**: agents name generic servers (`atlassian`, `slack`, `datadog`, `kubernetes-stg|prd`,
-  `obsidian`, `linear`). If yours are named differently, foundry maps the one installed server ending in
-  `-<name>`; set prefs `mcp_servers` (`{"slack": ["my_slack"]}`) otherwise. `foundry mcp map` shows the result.
+- **Tools**: no agent carries a `tools:` allowlist; every foundry role inherits every tool and MCP server you have
+  enabled, whatever its name (0.1.172). A running session keeps the tool list it started with until it is relaunched.
 - **Deploys**: Argo app locks and the deploy-bot approval path apply only to repos and paths you configure.
 - **Notifications**: `FOUNDRY_NOTIFY_CMD`, else `osascript` on macOS or `notify-send` on Linux.
 

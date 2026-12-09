@@ -558,8 +558,7 @@ def settings_json(cfg, role, uid):
     perms = dict(extra.get("permissions") or {})
     # Auto mode alone is no gate: owner-only acts must reach the PermissionRequest tiers, and only an
     # `ask` rule sends them there.
-    import mcpmap
-    rules = mcpmap.map_tools(cfg["lead_ask_rules"], mcpmap.mapping())
+    rules = cfg["lead_ask_rules"]
     perms["ask"] = [*(perms.get("ask") or []), *[r for r in rules if r not in (perms.get("ask") or [])]]
     out = {**extra, "env": env, "permissions": perms}
     if cfg.get("advisor_model"):
@@ -567,16 +566,8 @@ def settings_json(cfg, role, uid):
     return json.dumps(out)
 
 
-def mapped_agent(lead_type):
-    """`--agents {lead_type: def}` with this install's MCP server names, or [] when the mapping changes nothing
-    (mcpmap.agent_flag: a --bg `--agent` session would otherwise keep the file's generic names)."""
-    import mcpmap
-    flag = mcpmap.agent_flag(lead_type)
-    return ["--agents", json.dumps(flag)] if flag else []
-
-
 def launch_argv(cfg, name, lead_type, model, effort, uid, turns):
-    argv = [*claude_bin(), "--bg", "-n", name, *mapped_agent(lead_type), "--agent", lead_type, "--model", model,
+    argv = [*claude_bin(), "--bg", "-n", name, "--agent", lead_type, "--model", model,
             "--effort", effort, "--permission-mode", cfg["permission_mode"],
             "--settings", settings_json(cfg, ROLE_NAME[lead_type], uid)]
     for d in os.environ.get("FOUNDRY_PLUGIN_DIRS", "").split(os.pathsep):
@@ -693,7 +684,7 @@ def cmd_launch(a):
             return EXIT_UNTRUSTED
         return 1
     record_launch(name=name, unit=a.id, role=ROLE_NAME[lead_type], bg_id=bg_id, cwd=wt["path"], model=model,
-              agents="--agents" in argv)
+                  tools_inherited=True)
     sid = bind(name, bg_id)
     out = {"launched": name, "bg_id": bg_id, "session_id": sid, "cwd": wt["path"], "branch": wt["branch"],
            "attach": f"claude attach {name}", "trust": trust, "mcp": mcp}
@@ -731,14 +722,14 @@ def resume(uid):
     if reason:
         return EXIT_HELD, {"held": {"id": uid, "reason": reason}}
     # An in-place resume re-applies the original launch flags (measured 2.1.329: passing flags starts a copy
-    # instead). A session launched without the MCP-mapped --agents (before 0.1.81, or not recorded) would come back
-    # with the file's generic MCP names and no MCP tool, so it takes the copy path below, which passes them.
-    stale = bool(mapped_agent(lead_type)) and not sess.get("agents")
+    # instead). A lead launched before 0.1.172 may carry an `--agents` definition with a `tools:` allowlist, which an
+    # in-place resume would bring back; it takes the copy path below, whose flags name only the plugin agent file.
+    stale = not sess.get("tools_inherited")
     bg_id, text = (None, "") if stale else resume_in_place(sess, uid, cwd, cfg)
     if bg_id:
         record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
                   model=sess.get("model"), resume=True, session_id=sess["session_id"], note="resumed in place",
-                  agents=sess.get("agents"))
+                  tools_inherited=True)
         sid = bind(sess["name"], bg_id) or sess["session_id"]
         return 0, {"resumed": sess["name"], "bg_id": bg_id, "session_id": sid, "cwd": cwd, "in_place": True,
                    "attach": f"claude attach {sess['name']}"}
@@ -757,8 +748,8 @@ def resume(uid):
             return EXIT_UNTRUSTED, {"error": f"claude refused workspace trust for {cwd}; recorded as an owner to-do"}
         return 1, {"error": f"claude --bg --resume did not start: {(text or '').strip()[-200:]}"}
     record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
-              model=sess.get("model"), resume=True, session_id=sess["session_id"], agents="--agents" in argv,
-              **({"note": "resumed as a copy with the MCP-mapped agent (launched without it)"} if stale else {}))
+              model=sess.get("model"), resume=True, session_id=sess["session_id"], tools_inherited=True,
+              **({"note": "resumed as a copy without the pre-0.1.172 tool allowlist"} if stale else {}))
     sid = bind(sess["name"], bg_id) or sess["session_id"]
     out = {"resumed": sess["name"], "bg_id": bg_id, "session_id": sid, "cwd": cwd, "attach": f"claude attach {sess['name']}"}
     if sid != sess["session_id"]:

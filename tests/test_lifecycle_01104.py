@@ -1,7 +1,7 @@
 """0.1.104: (1) docs/recommended-automode.md has a "Foundry review-ask queue" rule for leads queuing review-ask /
 review-remind items with `foundry outbox add`; (2) a classifier denial of that command triages straight to the
 owner card naming the rule, never to a retry; (3) smoke fixes: a repo without its remote launches from its local
-default branch, gh in smoke.sh runs with the real HOME, and an empty `foundry mcp agent` mapping passes."""
+default branch, and gh in smoke.sh runs with the real HOME."""
 
 import json
 import os
@@ -65,9 +65,9 @@ class LocalOnlyRepo(tf.Base):
 
 
 class SmokeFixes(tf.Base):
-    def test_gh_runs_with_the_real_home_and_an_empty_mapping_passes(self):
+    def test_gh_runs_with_the_real_home(self):
         with open(os.path.join(tf.SCRIPTS, "smoke.sh")) as f:
             src = f.read()
         self.assertIn('HOME="$REAL_HOME" gh issue view', src)
-        self.assertIn("no MCP mapped", src)
+        self.assertNotIn("mcp agent", src)  # 0.1.172: no MCP mapping to check
         self.assertNotIn("git remote add", src)  # the smoke repo stays local-only: it covers the launch fix

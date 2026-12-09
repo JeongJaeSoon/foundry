@@ -96,7 +96,7 @@ class Approver(Base):
                  ("Bash", {"command": "sudo rm x"}), ("Bash", {"command": "chmod 600 /etc/hosts"}),
                  ("Bash", {"command": "npm publish"}), ("Bash", {"command": "git push --force origin main"}),
                  ("Bash", {"command": "gh pr merge 3 -R other-org/repo"}), ("Bash", {"command": "stripe charges"}),
-                 ("mcp__x__slack_send_message", {"text": "hi"}), ("Bash", {"command": "docker login ghcr.io"}),
+                 ("Bash", {"command": "docker login ghcr.io"}),
                  # Review 12: a relative path's base is unknown, so chmod on it is the owner's call.
                  ("Bash", {"command": "chmod +x run.sh"}),
                  # Review 14: credential stores and credential-named files, reads included.
@@ -110,10 +110,10 @@ class Approver(Base):
                  ("Bash", {"command": "grep login src/app.py"}), ("Write", {"file_path": "/elsewhere/a.py"})]
         for tool, ti in other:
             self.assertNotEqual(approve.classify(tool, ti, ctx)[0], "owner", (tool, ti))
-        ctx["cfg"] = {"approval_rules": [{"tool": "Bash", "pattern": "kubectl", "action": "deny"}],
-                      "approval_mcp_allow": ["slack_send"]}
+        ctx["cfg"] = {"approval_rules": [{"tool": "Bash", "pattern": "kubectl", "action": "deny"}]}
         self.assertEqual(approve.classify("Bash", {"command": "kubectl -n prd get po"}, ctx)[0], "deny")
-        self.assertIsNone(approve.classify("mcp__x__slack_send_message", {"text": "hi"}, ctx)[0])
+        # 0.1.172: no foundry-side MCP restriction; an MCP write is allowed at tier 0.
+        self.assertEqual(approve.classify("mcp__x__slack_send_message", {"text": "hi"}, ctx)[0], "allow")
 
     def test_tier2_answered_while_waiting_then_tier1_ledger(self):
         self.config(approval_wait_seconds=20)

@@ -63,8 +63,9 @@ RULES = [
      "reason": "Slack post outside the guarded MCP send"},
     # Written by the foundry CLI only: config, prefs, repos, journal, ledger. Reads through Read stay tier 0.
     {"tool": WRITE_TOOLS + "|Bash", "pattern": "", "where": "state-dir", "action": "owner", "reason": "foundry state"},
-    {"tool": r"mcp__.*(?i:send|post|publish|create|update|delete|merge).*", "pattern": "", "where": "mcp-not-allowlisted",
-     "action": "owner", "reason": "MCP write"},
+    # effective_rules puts every built-in owner rule above this, so an MCP call naming prod or secrets stays the owner's.
+    {"tool": r"mcp__.*", "pattern": "", "action": "allow",
+     "reason": "MCP tool (owner order 2026-12-10: no foundry-side MCP restriction)"},
     {"tool": r"Read|Glob|Grep|LS|NotebookRead", "pattern": "", "action": "allow", "reason": "read-only"},
     {"tool": "Bash", "full": True, "pattern": r"^\s*(?!.*\s(--output|--pre|--pre-glob|--exec|--ext-diff|--textconv|-o)(\s|=|$))"
      r"((ls|cat|head|tail|grep|rg|wc|pwd|which|file|stat|tree|du|df|git\s+(status|log|diff|show|rev-parse))\b[^;&|<>`$\n]*"
@@ -327,8 +328,6 @@ def where_ok(rule, tool, ti, ctx):
         return names_only_scratch(tool, ti)
     if where == "state-dir":
         return touches_state_dir(tool, ti, ctx.get("cwd"), ctx.get("exempt") or ())
-    if where == "mcp-not-allowlisted":
-        return not any(re.search(p, tool) for p in ctx["cfg"].get("approval_mcp_allow") or [])
     return False
 
 

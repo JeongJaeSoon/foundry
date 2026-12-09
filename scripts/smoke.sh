@@ -11,8 +11,7 @@
 #
 # Steps: (1) a clean install.sh; (2) `foundry prefs set ui.language en` and a board render with no Hangul;
 # (3) the github tracker on a unit whose ticket is the issue, and `gh issue view` read-only; (4) one lead launched
-# --bg in a temp git repo, its --agents definition checked for a tools list (and which MCP servers mapped), then
-# stopped. Exit 0 only when every step passed.
+# --bg in a temp git repo on the plugin's agent file, then stopped. Exit 0 only when every step passed.
 set -u
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"         # the plugin tree this script belongs to
@@ -94,43 +93,22 @@ else
   bad "gh issue view $ISSUE" "$out"
 fi
 
-# (4) one lead --bg in a temp git repo: its --agents tools, then stop
+# (4) one lead --bg in a temp git repo, then stop
 REPO_DIR="$WORK/repo"
 git init -q -b main "$REPO_DIR" && git -C "$REPO_DIR" -c user.name=smoke -c user.email=smoke@example.invalid \
   commit -q --allow-empty -m init
 if out=$($F repo add smoke-repo --path "$REPO_DIR" --tracker none 2>&1); then ok "repo add (temp git repo)"; else bad "repo add" "$out"; fi
 $F unit new --id smoke-lead --title "Smoke lead: report and stop" --repo smoke-repo >/dev/null 2>&1
-# {} is right for an install whose MCP server names need no mapping: the lead runs on the plugin's own agent
-# file, and the launch passes no --agents. Otherwise the mapped definition must carry a tools list.
-agents=$($F mcp agent foundry:line-lead 2>&1)
-if printf '%s' "$agents" | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-if not d:
-    print('no MCP mapped: the lead uses the plugin agent file')
-    sys.exit(0)
-tools = d.get('foundry:line-lead', {}).get('tools') or []
-mcp = sorted({t.split('__')[1] for t in tools if t.startswith('mcp__')})
-print(str(len(tools)) + ' tools, MCP servers named: ' + (', '.join(mcp) or 'none'))
-sys.exit(0 if tools else 1)" >"$WORK/agents.txt" 2>&1; then
-  ok "--agents for foundry:line-lead: $(cat "$WORK/agents.txt")"
-else
-  bad "--agents definition has no tools list" "$agents
-$(cat "$WORK/agents.txt")"
-fi
-MAPPED=no
-[ "$agents" = "{}" ] || MAPPED=yes
 if out=$($F unit launch smoke-lead 2>&1); then
   LAUNCHED=smoke-lead
   rec=$(python3 -c '
 import json, os, sys
 recs = [json.loads(x) for x in open(os.path.join(os.environ["FOUNDRY_STATE_DIR"], "journal.jsonl")) if "session.launch" in x]
 r = next((x for x in reversed(recs) if x.get("op") == "session.launch" and x.get("unit") == "smoke-lead"), None)
-print(json.dumps({"bg_id": (r or {}).get("bg_id"), "agents": bool((r or {}).get("agents"))}))' 2>&1)
-  case "$MAPPED:$rec" in
-    yes:*'"agents": true'*) ok "lead launched --bg with the mapped --agents: $rec";;
-    no:*'"agents": false'*) ok "lead launched --bg on the plugin agent file (nothing to map): $rec";;
-    *) bad "lead launch record does not match the mapping (mapped: $MAPPED)" "$rec
+print(json.dumps({"bg_id": (r or {}).get("bg_id")}))' 2>&1)
+  case "$rec" in
+    *'"bg_id": "'*) ok "lead launched --bg on the plugin agent file: $rec";;
+    *) bad "lead launch recorded no bg_id" "$rec
 $out";;
   esac
   if claude agents --json 2>/dev/null | grep -q "lead-smoke-lead\|smoke-lead"; then

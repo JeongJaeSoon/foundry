@@ -43,7 +43,7 @@ A short wait (CI on your own PR, under `monitor_max_wait_min`, 30 min) may inste
 
 ## A tool you need is missing
 
-Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. A connected server whose tool is not in your tool list: `foundry unit report <id> --text 'tool missing: <exact tool name>: <what it is for>'`. Either way carry on with the rest and let that part wait; the foreman handles the report (a PR to add the tool to the agent definition), never an owner question.
+Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. Carry on with the rest and let that part wait; the foreman handles the report, never an owner question. No role has a foundry tool allowlist: every tool and MCP server the owner enabled is yours and your hands'. When the owner's order says to send a Slack message, comment on Jira or edit a Confluence page, do it yourself with the MCP tool (the hooks add the footer, apply quiet hours and block duplicates); routine review asks and reminders still go through `foundry outbox add` so the dispatcher batches them.
 
 ## Writing files
 
@@ -61,6 +61,6 @@ Record exactly one of:
 
 Then report to the journal — always, because the foreman may be down:
 
-`foundry unit report <id> --text "<outcome; links (PRs, tickets); what waits on whom; outbound messages for the dispatcher (channel, thread, recipients, text); anything for the owner>"`
+`foundry unit report <id> --text "<outcome; links (PRs, tickets); what waits on whom; outbound messages you sent or queued (channel, thread, link or outbox id); anything for the owner>"`
 
 Optionally also `SendMessage(to: "foreman")` with the same text. No other progress messages. A Stop hook makes you record state once if you go idle without it.

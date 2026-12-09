@@ -20,8 +20,9 @@ Run them with a `PATH` that does not contain an installed `foundry` shim, so the
   `ko` with the same named placeholders; never build a sentence from translated fragments.
 - No organization, people or machine data in the tree: `tests/test_oss_denylist.py` checks it. Fixtures use
   `example-org`; org-like prefs for tests live in `tests/fixtures/prefs-overlay.json`.
-- Agent `tools:` lists name generic MCP servers (`mcp__slack__…`), never an organization's server names;
-  `scripts/mcpmap.py` maps them per install.
+- Agents carry no `tools:` allowlist (owner order, 0.1.172): every role inherits the tools and MCP servers the owner
+  enabled. Guards are about what a call does (production, secrets, quiet hours, dedup), never about which role calls
+  which tool. `tests/test_lifecycle_01172.py` checks it.
 - A new prefs key goes into `defaults/prefs.json` (validation rejects unknown keys) with a neutral default.
 - Each release bumps the version in `foundry/.claude-plugin/plugin.json` and the marketplace manifest, adds a line to
   `CHANGELOG.md`, and adds a test file for what changed.

@@ -32,7 +32,7 @@ class Smoke(unittest.TestCase):
 
     def test_the_four_steps(self):
         for step in ('install.sh"', "prefs set ui.language en", "$F board", "gh issue view", "unit launch smoke-lead",
-                     "mcp agent foundry:line-lead", "unit stop smoke-lead"):
+                     "unit stop smoke-lead"):
             self.assertIn(step, self.src)
 
     def test_the_lead_is_stopped_on_every_exit(self):

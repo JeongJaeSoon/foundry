@@ -65,7 +65,6 @@ class LongReports(SyncBase):
         with open(os.path.join(tf.ROOT, "agents", "dispatcher.md")) as f:
             body = f.read()
         self.assertIn("Never paste a report verbatim, to Jira, Linear or Obsidian alike", body)
-        self.assertIn("getAccessibleAtlassianResources", body.split("---")[1])  # in the tools list
         self.assertIn("call `getAccessibleAtlassianResources` and pass the `cloudId` of the site in prefs `sync.jira.site`", body)
 
 
@@ -246,11 +245,11 @@ class Trackers(SyncBase):
 
 
 class LinearOptIn(tf.unittest.TestCase):
-    def test_dispatcher_keeps_linear_server_wildcards(self):
+    def test_dispatcher_inherits_the_linear_servers(self):
+        # 0.1.172: no tools list, so the dispatcher sees whichever Linear server the owner connected.
         with open(os.path.join(tf.ROOT, "agents", "dispatcher.md")) as f:
-            tools = [t.strip() for t in f.read().split("\ntools:", 1)[1].split("\n", 1)[0].split(",")]
-        self.assertIn("mcp__linear__*", tools)
-        self.assertIn("mcp__claude_ai_Linear__*", tools)
+            head = f.read().split("\n---\n", 1)[0]
+        self.assertNotIn("\ntools:", head)
 
     def test_plugin_and_marketplace_versions_agree(self):
         with open(os.path.join(tf.ROOT, ".claude-plugin", "plugin.json")) as f:
