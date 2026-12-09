@@ -35,5 +35,5 @@ adjust them to your `config.json`.
 
 Rules, in order: Foundry state commands, Foundry launcher, Foundry tier-2 approvals, Foundry housekeeping executor, Foundry unit push, Foundry unit commit, Foundry PR open, Foundry pinned merge, Foundry review-ask queue, Foundry owner-ordered outward writes.
 
-Since 0.1.172 foundry adds no Slack `ask` rule to lead sessions and no agent has a `tools:` allowlist, so in auto mode
+Since 0.1.173 foundry adds no Slack `ask` rule to lead sessions and no agent has a `tools:` allowlist, so in auto mode
 this classifier rule is what lets an owner-ordered send through without a prompt.

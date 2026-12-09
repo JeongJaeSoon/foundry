@@ -93,10 +93,12 @@ def merge_mode(repo, mp=None):
     return mp.get("default") or "owner"
 
 
-def approval_waived(repo, mp=None):
-    """The owner listed this repo in prefs merge.approval_waived_repos: it merges without an approving review."""
+def approval_waived(repo, mp=None, slug=None):
+    """The owner listed this repo in prefs merge.approval_waived_repos: it merges without an approving review. slug:
+    the PR's own owner/repo, matched too (a registry entry found by its name part may have no slug)."""
     mp = _merge_prefs() if mp is None else mp
-    return bool(repo) and any(fnmatch.fnmatch(n, str(g).lower()) for n in _names(repo)
+    names = _names(repo or {}) | ({str(slug).lower()} if slug else set())
+    return bool(repo) and any(fnmatch.fnmatchcase(n, str(g).lower()) for n in names
                               for g in mp.get("approval_waived_repos") or [])
 
 
@@ -639,7 +641,7 @@ def gh_reason(snap, ctx, u, argv, cwd):
                         "(one prod merge per Argo app at a time)")
         return None
 
-    waived = approval_waived(repo, mp) or any(_same_sha(h, sha) for h in owner_order_heads(u, slug, num))
+    waived = approval_waived(repo, mp, slug) or any(_same_sha(h, sha) for h in owner_order_heads(u, slug, num))
     return merge_gate(slug, num, sha, "--auto" in rest, owner_paths(repo, mp), ordered, argv,
                       argo_reason if rules else None, waived=waived)
 

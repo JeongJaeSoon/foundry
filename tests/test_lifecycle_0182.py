@@ -47,7 +47,7 @@ class Drafts(tf.Base):
         self.assertEqual(self.drafted()[-1]["state"], "exists")
 
     def test_the_dispatcher_knows_drafts_and_the_hooks_see_them(self):
-        # 0.1.172: no agent carries a tools list, so which role may draft is no longer asserted here.
+        # 0.1.173: no agent carries a tools list, so which role may draft is no longer asserted here.
         with open(os.path.join(ROOT, "agents", "dispatcher.md")) as f:
             text = f.read()
         self.assertIn("slack_send_message_draft", text)

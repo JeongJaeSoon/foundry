@@ -19,13 +19,13 @@ Arm one Monitor (`timeout_ms` as `foundry up` prints it):
 foundry watch stream --kind all
 ```
 
-It prints every unconsumed journal event once as `event <unit> <kind>: <summary>` (a new stream says the ones still unconsumed again), so each event wakes you. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed). A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
+It prints every unconsumed journal event once per foreman session as `event <unit> <kind>: <summary>`, so each event wakes you once: a re-armed stream does not say it again, a new foreman session (a restart or `/clear`) hears the still-unconsumed ones again. Events nobody acts on (a card foundry closed as moot, `unit.ready` after it while the stream launches or resumes the unit, a report written after its unit was closed (done or cancelled)) go to `watch.log` instead; they still show in `pending_events`, to consume. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed); its `pending_events` lists every unconsumed event whether or not the stream said it, so one you left unhandled is not lost. A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
 
 ## On wake
 
 1. `foundry events pending`, grouped by unit.
 2. Per event kind:
-   - `report`: a lead's report (also in the unit notes). Relay what the owner needs; hand outbound messages to the dispatcher.
+   - `report`: a lead's report (also in the unit notes). Relay what the owner needs; hand queued outbox items to the dispatcher (a lead with an owner order sends directly).
    - watcher events (`pr-review`, `pr-merge`, `ci`, `time`, ...): if the unit's session is live (`foundry unit status <id> --refresh`), SendMessage `lead-<unit>` the summary; otherwise `foundry unit resume <id>` — the lead's SessionStart brief lists the event.
    - `pr-feedback` (review feedback on a unit's own PR) and `pr-rereview` (a PR the owner reviewed changed; the unit is reopened): the unit's inbox holds the brief and the sessions stream resumes the lead. If that resume fails (the worktree is gone), `foundry unit launch <id>`.
    - `respawn`: the lead finished a phase and wants a clean context: `foundry unit stop <id>`, then `foundry unit launch <id>` (a new session from the handoff).

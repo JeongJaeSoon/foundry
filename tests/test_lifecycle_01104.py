@@ -69,5 +69,5 @@ class SmokeFixes(tf.Base):
         with open(os.path.join(tf.SCRIPTS, "smoke.sh")) as f:
             src = f.read()
         self.assertIn('HOME="$REAL_HOME" gh issue view', src)
-        self.assertNotIn("mcp agent", src)  # 0.1.172: no MCP mapping to check
+        self.assertNotIn("mcp agent", src)  # 0.1.173: no MCP mapping to check
         self.assertNotIn("git remote add", src)  # the smoke repo stays local-only: it covers the launch fix

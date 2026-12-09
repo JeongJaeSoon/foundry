@@ -45,7 +45,7 @@ created.
    the owner's GitHub noreply address; the procedure is `docs/publishing.md` (0.1.74).
 4. **Trackers: jira, linear, github or none** (0.1.75). GitHub Issues go through `gh` (comment, labels from prefs
    `sync.github.labels`, close and reopen with the unit); the default stays none.
-5. **MCP gateway tool names: removed from the tree** (0.1.76). Since 0.1.172 no agent carries a `tools:` list at
+5. **MCP gateway tool names: removed from the tree** (0.1.76). Since 0.1.173 no agent carries a `tools:` list at
    all, so no server name needs mapping: every role inherits whatever servers the install has (the 0.1.76 mapping,
    `foundry mcp`, preflight `mcp_names` and the per-install agent re-registration are gone; prefs `mcp_servers` is
    accepted and ignored).

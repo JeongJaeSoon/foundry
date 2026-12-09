@@ -29,7 +29,7 @@ class OssPassOne(unittest.TestCase):
             block = f.read().split("```json\n", 1)[1].split("```", 1)[0]
         rules = json.loads("{" + block.strip() + "}")["autoMode"]["allow"]
         self.assertEqual(rules[0], "$defaults")
-        self.assertEqual(len(rules), 11)  # 0.1.172: + Foundry owner-ordered outward writes
+        self.assertEqual(len(rules), 11)  # 0.1.173: + Foundry owner-ordered outward writes
         self.assertTrue(rules[-1].startswith("Foundry owner-ordered outward writes:"))
         self.assertFalse([r for r in rules if "Orchestration" in r])
 

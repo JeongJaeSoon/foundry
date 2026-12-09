@@ -112,7 +112,7 @@ class Approver(Base):
             self.assertNotEqual(approve.classify(tool, ti, ctx)[0], "owner", (tool, ti))
         ctx["cfg"] = {"approval_rules": [{"tool": "Bash", "pattern": "kubectl", "action": "deny"}]}
         self.assertEqual(approve.classify("Bash", {"command": "kubectl -n prd get po"}, ctx)[0], "deny")
-        # 0.1.172: no foundry-side MCP restriction; an MCP write is allowed at tier 0.
+        # 0.1.173: no foundry-side MCP restriction; an MCP write is allowed at tier 0.
         self.assertEqual(approve.classify("mcp__x__slack_send_message", {"text": "hi"}, ctx)[0], "allow")
 
     def test_tier2_answered_while_waiting_then_tier1_ledger(self):

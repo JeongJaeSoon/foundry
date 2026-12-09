@@ -246,7 +246,7 @@ class Trackers(SyncBase):
 
 class LinearOptIn(tf.unittest.TestCase):
     def test_dispatcher_inherits_the_linear_servers(self):
-        # 0.1.172: no tools list, so the dispatcher sees whichever Linear server the owner connected.
+        # 0.1.173: no tools list, so the dispatcher sees whichever Linear server the owner connected.
         with open(os.path.join(tf.ROOT, "agents", "dispatcher.md")) as f:
             head = f.read().split("\n---\n", 1)[0]
         self.assertNotIn("\ntools:", head)

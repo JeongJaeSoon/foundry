@@ -127,7 +127,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
   hook on every send, which also appends prefs `slack.footer` to every top-level message. Without a channel nothing is sent.
 - **Notes**: Obsidian through its MCP server, optional.
 - **Tools**: no agent carries a `tools:` allowlist; every foundry role inherits every tool and MCP server you have
-  enabled, whatever its name (0.1.172). A running session keeps the tool list it started with until it is relaunched.
+  enabled, whatever its name (0.1.173). A running session keeps the tool list it started with until it is relaunched.
 - **Deploys**: Argo app locks and the deploy-bot approval path apply only to repos and paths you configure.
 - **Notifications**: `FOUNDRY_NOTIFY_CMD`, else `osascript` on macOS or `notify-send` on Linux.
 

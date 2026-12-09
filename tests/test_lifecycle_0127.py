@@ -128,7 +128,7 @@ class SessionScratch(unittest.TestCase):
 
 
 class ExternalReads(unittest.TestCase):
-    # 0.1.172: leads carry no tools list (test_lifecycle_01172 checks it); they inherit every MCP server enabled.
+    # 0.1.173: leads carry no tools list (test_lifecycle_01173 checks it); they inherit every MCP server enabled.
 
     def test_prompts_never_send_a_missing_mcp_to_the_owner(self):
         for agent in ("line-lead.md", "shop-boss.md", "foreman.md"):

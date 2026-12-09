@@ -722,7 +722,7 @@ def resume(uid):
     if reason:
         return EXIT_HELD, {"held": {"id": uid, "reason": reason}}
     # An in-place resume re-applies the original launch flags (measured 2.1.329: passing flags starts a copy
-    # instead). A lead launched before 0.1.172 may carry an `--agents` definition with a `tools:` allowlist, which an
+    # instead). A lead launched before 0.1.173 may carry an `--agents` definition with a `tools:` allowlist, which an
     # in-place resume would bring back; it takes the copy path below, whose flags name only the plugin agent file.
     stale = not sess.get("tools_inherited")
     bg_id, text = (None, "") if stale else resume_in_place(sess, uid, cwd, cfg)
@@ -749,7 +749,7 @@ def resume(uid):
         return 1, {"error": f"claude --bg --resume did not start: {(text or '').strip()[-200:]}"}
     record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
               model=sess.get("model"), resume=True, session_id=sess["session_id"], tools_inherited=True,
-              **({"note": "resumed as a copy without the pre-0.1.172 tool allowlist"} if stale else {}))
+              **({"note": "resumed as a copy without the pre-0.1.173 tool allowlist"} if stale else {}))
     sid = bind(sess["name"], bg_id) or sess["session_id"]
     out = {"resumed": sess["name"], "bg_id": bg_id, "session_id": sid, "cwd": cwd, "attach": f"claude attach {sess['name']}"}
     if sid != sess["session_id"]:
