@@ -716,7 +716,8 @@ def _op_unit_report(s, r, ts):
     text = r["text"]
     short = text if len(text) <= 300 else text[:300].rstrip() + f"… (full report: `foundry unit show {r['id']}`, event {r['eid']})"
     s["events"].append({"eid": r["eid"], "unit": r["id"], "wid": None, "kind": "report", "ref": None,
-                        "summary": short, "text": text, "ts": ts, "consumed": None})
+                        "summary": short, "text": text, "ts": ts, "consumed": None,
+                        "after_close": u.get("status") in ("done", "cancelled")})
 
 
 def _op_launch_held(s, r, ts):
