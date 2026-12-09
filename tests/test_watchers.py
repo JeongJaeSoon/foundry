@@ -240,13 +240,15 @@ class Foreman(Watchers):
         self.assertIn("foundry foreman is down — run `foundry up`", out["hookSpecificOutput"]["additionalContext"])
 
     def test_a_stream_heartbeat_marks_it_alive_for_35_minutes(self):
-        self.stream("sync")  # a one-off run outside the foreman (e2e finding): no heartbeat
-        self.assertEqual(self.ops("foreman.state"), [])
+        self.stream("sync")  # a one-off `--once` run (e2e finding): no heartbeat
         self.env["FOUNDRY_ROLE"] = "foreman"
-        self.stream("sync")
-        self.stream("sync")
-        self.assertEqual(len(self.ops("foreman.state")), 1)  # at most once a minute
+        self.stream("sync")  # not even the foreman's
         del self.env["FOUNDRY_ROLE"]
+        self.assertEqual(self.ops("foreman.state"), [])
+        # A stream that holds its instance beats, whoever started it (a hand-started foreman has no role).
+        self.foundry("watch", "stream", "--kind", "sync", "--max-minutes", "0.01")
+        self.foundry("watch", "stream", "--kind", "sync", "--max-minutes", "0.01")
+        self.assertEqual(len(self.ops("foreman.state")), 1)  # at most once a minute
         m = self.board()
         self.assertTrue(m["foreman"]["alive"])
         self.assertTrue(m["monitor"]["collecting"])
@@ -422,7 +424,6 @@ class Streams(Watchers):
         self.assertEqual(self.stream("sync"), [])  # no unit carries sync state: nothing to say
 
     def test_watch_py_stream_still_works(self):
-        self.env["FOUNDRY_ROLE"] = "foreman"
-        r = self.run_cli("stream", "--kind", "sync", "--once", script="watch.py")
+        r = self.run_cli("stream", "--kind", "sync", "--max-minutes", "0.01", script="watch.py")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.ops("foreman.state")), 1)

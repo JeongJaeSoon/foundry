@@ -4,8 +4,8 @@
 Each stream is a model-free loop the foreman runs under the Monitor tool. It prints one line per event and
 nothing on a quiet cycle, journals what it sees, and exits after --max-minutes so the foreman re-arms it. The `all`
 stream runs every kind in one process, prints each unconsumed journal event once, and logs Info lines to watch.log.
-Every stream also journals a `foreman.state` heartbeat (at most once a minute): the board and the owner's
-SessionStart note read it to tell whether anything is collecting at all.
+Every stream that holds its instance (not `--once`) also journals a `foreman.state` heartbeat (at most once a minute):
+the board and the owner's SessionStart note read it to tell whether anything is collecting at all.
 """
 
 import datetime as dt
@@ -132,11 +132,19 @@ def _p():
     return prefs.load()
 
 
+def all_stream_live():
+    """Whether the process that owns the `all` stream is still running."""
+    v = cl.instances().get(ALL) or {}
+    pid = (v.get("owner") or {}).get("pid")
+    return pid is not None and any(r.get("pid") == pid for r in v.get("running") or [])
+
+
 def foreman_alive(snap, now=None):
-    """True when a foreman stream heartbeat landed within the last 35 minutes."""
+    """True when a foreman stream heartbeat landed within the last 35 minutes, or the `all` stream's owner runs."""
     f = snap.get("foreman") or {}
     ts = cl.parse_ts(f.get("ts"))
-    return bool(f.get("alive")) and ts is not None and (now or cl.now()) - ts <= dt.timedelta(minutes=FOREMAN_ALIVE_MIN)
+    beat = bool(f.get("alive")) and ts is not None and (now or cl.now()) - ts <= dt.timedelta(minutes=FOREMAN_ALIVE_MIN)
+    return beat or all_stream_live()
 
 
 FOREMAN_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "foreman.md")
@@ -1321,12 +1329,12 @@ CYCLES = {"github": cycle_github, "sessions": cycle_sessions, "pressure": cycle_
 AFTER_COMMIT = []  # side-file writes a cycle defers until its records are in the journal
 
 
-def run_cycle(kind, p, quiet=False):
+def run_cycle(kind, p, quiet=False, claimed=False):
     """One cycle of `kind`. quiet (the `all` stream): Info lines go to watch.log only, and `event ...` lines are left
-    to the journal poll, which prints every event the cycles recorded."""
+    to the journal poll, which prints every event the cycles recorded. claimed: the stream holds its instance (not
+    `--once`): it is the heartbeat."""
     now = cl.now()
-    # Only the foreman's own streams are a heartbeat; a one-off run by anyone else proves nothing.
-    beat = heartbeat(now) if os.environ.get("FOUNDRY_ROLE") == "foreman" else False
+    beat = heartbeat(now) if claimed else False  # a one-off `--once` run proves nothing
     AFTER_COMMIT.clear()
     try:
         recs, lines = CYCLES[kind](now, p)
@@ -1388,7 +1396,7 @@ def stream_all(once=False, max_minutes=None):
                 return 0
             for k in KINDS:
                 if once or (time.time() >= due[k] and cl.hold_instance(k)):
-                    run_cycle(k, p, quiet=True)
+                    run_cycle(k, p, quiet=True, claimed=not once)
                     due[k] = time.time() + every[k]
                     poll()
             poll()
@@ -1416,7 +1424,7 @@ def stream(kind, once=False, interval=None, max_minutes=None):
             if not once and not cl.owns_instance(kind):
                 print(f"[foundry {kind}] superseded by a newer {kind} stream: exiting", flush=True)
                 return 0
-            run_cycle(kind, p)
+            run_cycle(kind, p, claimed=not once)
             if once or time.time() + interval > deadline:
                 return 0
             time.sleep(interval)
@@ -1631,7 +1639,8 @@ def stream_health(snap, now=None):
                                      "command": stream_cmd(ALL), "timeout_ms": timeout_ms}]
     beat = cl.parse_ts((snap.get("foreman") or {}).get("ts"))
     gap = int((now - beat).total_seconds() // 60) if beat else None
-    return {"rearm": rearm, "slept_min": gap if gap is not None and gap >= SLEPT_MIN else None}
+    slept = gap is not None and gap >= SLEPT_MIN and not all_stream_live()
+    return {"rearm": rearm, "slept_min": gap if slept else None}
 
 
 def cmd_up(a):
