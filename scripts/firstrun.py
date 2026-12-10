@@ -47,18 +47,16 @@ LIVE_STATES = ("running", "idle")
 
 def _foreman_settings(cfg):
     """--settings for the foreman: advisorModel from config advisor_model (a user-level one may not exist), and the
-    role (plus CLAUDE_CONFIG_DIR when set) in its env."""
-    cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR") or ""
-    env = '"FOUNDRY_ROLE":"foreman"' + (f',"CLAUDE_CONFIG_DIR":"{cfg_dir}"' if cfg_dir else "")
-    return '{"advisorModel":"%s","env":{%s}}' % (cfg.get("advisor_model") or "claude-fable-5-2", env)
+    role in its env. Never CLAUDE_CONFIG_DIR: the foreman runs, and its leads inherit, the default config dir."""
+    return '{"advisorModel":"%s","env":{"FOUNDRY_ROLE":"foreman"}}' % (cfg.get("advisor_model") or "claude-fable-5-2")
 
 
 def foreman_command(cfg):
-    """The foreman's start line, the same one install.sh prints (`foundry foreman line`)."""
+    """The foreman's start line, the same one install.sh prints (`foundry foreman line`); it unsets a
+    CLAUDE_CONFIG_DIR set in this shell instead of carrying it."""
     d = cfg.get("foreman_dir") or cl.load_config()["foreman_dir"]
     eff = cfg.get("foreman_effort") or "medium"
-    cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR") or ""
-    prefix = f'CLAUDE_CONFIG_DIR="{cfg_dir}" ' if cfg_dir else ""
+    prefix = "unset CLAUDE_CONFIG_DIR && " if os.environ.get("CLAUDE_CONFIG_DIR") else ""
     import launcher
     return (f"cd {d} && {prefix}claude --bg -n {launcher.FOREMAN_NAME} --agent foundry:foreman "
             f"--model opus --effort {eff} --permission-mode auto --settings '{_foreman_settings(cfg)}'")
@@ -112,10 +110,11 @@ def cmd_foreman(a):
         return 1
     cwd, argv = foreman_argv(cfg, a.prompt)
     os.makedirs(cwd, exist_ok=True)
-    bg_id, out = launcher.start_bg(argv, cwd)
+    bg_id, out = launcher.start_bg(argv, cwd, "")  # as the start line: under the default dir, the variable unset
     if not bg_id:
         return 1
-    res = {"started": bg_id, "attach": f"claude attach {bg_id}"}
+    unset = "unset CLAUDE_CONFIG_DIR && " if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    res = {"started": bg_id, "attach": f"{unset}claude attach {bg_id}"}
     if not a.prompt:
         res["next"] = "attach, then send `foundry up` as the first prompt: a --bg session waits for one"
     print(json.dumps(res, ensure_ascii=False))

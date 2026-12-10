@@ -66,6 +66,11 @@ Linux.
    cd ~/work/foundry && claude --bg -n foreman --agent foundry:foreman --model opus --effort medium --permission-mode auto --settings '{"advisorModel":"claude-fable-5-2","env":{"FOUNDRY_ROLE":"foreman"}}'
    ```
 
+   In Orca (or any terminal that sets `CLAUDE_CONFIG_DIR` for you), do not set `CLAUDE_CONFIG_DIR` to
+   `$HOME/.claude`; unset it (`unset CLAUDE_CONFIG_DIR`), then start the foreman with `claude --agent foundry:foreman`.
+   Leads inherit the foreman's config dir and `claude agents` lists only one dir's sessions; foundry records each
+   lead's dir and lists, resumes and stops it there, and `foundry up` warns while the variable is set.
+
 4. Open the board with `/foundry-board`.
 
 The foreman's agent file has no `tools:` list, so it gets every tool and MCP server you enabled. A running session

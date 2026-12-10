@@ -14,6 +14,7 @@ class Foreman(tf.Base):
         super().setUp()
         self.env.pop("CLAUDECODE", None)
         self.env.pop("FOUNDRY_ROLE", None)
+        self.env.pop("CLAUDE_CONFIG_DIR", None)  # the start line's shell (0.1.175: a set one is unset, test_lifecycle_01175)
         self.calls = os.path.join(self.dir, "claude-calls.jsonl")
         self.home = os.path.join(self.dir, "fhome")
         with open(os.path.join(self.dir, "config.json"), "w") as f:
