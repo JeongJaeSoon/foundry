@@ -69,16 +69,12 @@ class Install(unittest.TestCase):
         foreman_dir = os.path.realpath(os.path.join(self.home, "work", "foundry"))
         self.assertTrue(self.projects()[foreman_dir]["hasTrustDialogAccepted"])
         self.assertFalse(os.path.exists(os.path.join(self.home, "Library", "LaunchAgents")))
-        # The printed config dir is the one the trust entry went to; the foreman line unsets the variable instead of
-        # carrying it (0.1.175: leads inherit the foreman's dir), and the install says to re-run without it.
+        # The printed config dir and the foreman line use the same CLAUDE_CONFIG_DIR the trust entry went to.
         self.assertIn(f"Claude config used: {self.cfg_dir} (CLAUDE_CONFIG_DIR)", out)
         start = next(l for l in out.splitlines() if "claude --bg -n foreman" in l)
-        self.assertIn("unset CLAUDE_CONFIG_DIR && claude --bg", start)
-        self.assertNotIn(self.cfg_dir, start)
+        self.assertIn(f'CLAUDE_CONFIG_DIR="{self.cfg_dir}" claude --bg', start)
         settings = json.loads(start.split("--settings '", 1)[1].rsplit("'", 1)[0])
-        self.assertEqual(settings["env"], {"FOUNDRY_ROLE": "foreman"})
-        self.assertIn("CLAUDE_CONFIG_DIR is set: the foreman and its leads must share one config dir", out)
-        self.assertNotIn(f'CLAUDE_CONFIG_DIR="{self.cfg_dir}"', out)
+        self.assertEqual(settings["env"], {"FOUNDRY_ROLE": "foreman", "CLAUDE_CONFIG_DIR": self.cfg_dir})
 
         agents = os.path.join(self.home, "Library", "LaunchAgents")
         os.makedirs(agents)
@@ -119,7 +115,6 @@ class InstallWithoutConfigDir(Install):
             self.assertIn(os.path.realpath(os.path.join(self.home, "work", "foundry")), json.load(f)["projects"])
         start = next(l for l in out.splitlines() if "claude --bg -n foreman" in l)
         self.assertNotIn("CLAUDE_CONFIG_DIR", start)
-        self.assertNotIn("CLAUDE_CONFIG_DIR is set", out)
 
 
 if __name__ == "__main__":

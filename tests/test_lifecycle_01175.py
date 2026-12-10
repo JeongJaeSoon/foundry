@@ -210,26 +210,17 @@ class ConfigDir(tf.Base):
         self.hook("SessionStart", session_id="S9", source="startup", **tf.ORCH)
         self.assertEqual(self.snap()["foreman_current"]["config_dir"], self.b)
 
-    def test_the_foreman_start_line_unsets_the_variable_instead_of_carrying_it(self):
+    def test_foreman_start_sees_a_foreman_running_under_the_recorded_dir(self):
+        self.under(self.a)
+        self.hook("SessionStart", session_id="S9", source="startup", **tf.ORCH)  # the foreman runs under A
         self.env.pop("CLAUDECODE", None)
         self.env.pop("FOUNDRY_ROLE", None)
-        self.under(self.a)
-        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "foundry.py"), "foreman", "line"], env=self.env,
-                           capture_output=True, text=True)
-        line = r.stdout.strip()
-        self.assertIn(" && unset CLAUDE_CONFIG_DIR && claude --bg -n foreman ", line)
-        self.assertNotIn(self.a, line)
-        settings = json.loads(line.split("--settings '", 1)[1].rsplit("'", 1)[0])
-        self.assertEqual(settings["env"], {"FOUNDRY_ROLE": "foreman"})
-        self.claude({"bg_id": "fm1", "agents": []})
-        _, out = self.foundry("foreman", "start")
-        self.assertEqual(out["attach"], "unset CLAUDE_CONFIG_DIR && claude attach fm1")
-        (bg,) = self.bg_calls()
-        self.assertIsNone(bg["config_dir"])  # started under the default dir, as the line says
-        self.under("")
-        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "foundry.py"), "foreman", "line"], env=self.env,
-                           capture_output=True, text=True)
-        self.assertNotIn("CLAUDE_CONFIG_DIR", r.stdout)
+        self.under(self.b)  # the owner starts one from another dir
+        self.claude({"bg_id": "fm1", "agents_by_dir": {self.a: [agent("foreman", "S9", "idle", id="fm9")]},
+                     "agents": []})
+        _, out = self.foundry("foreman", "start", ok=(1,))
+        self.assertEqual(out["id"], "fm9")
+        self.assertEqual(self.bg_calls(), [])
 
     def test_sweep_refuses_when_one_dir_cannot_be_listed(self):
         self.under(self.a)

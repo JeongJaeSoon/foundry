@@ -55,13 +55,14 @@ done
 # shim. A refused shim does not stop the install, as before.
 python3 "$P/scripts/foundry.py" setup --shim-only || echo "foundry setup --shim-only failed (exit $?): fix what it printed, then rerun it" >&2
 
-# The foreman runs, and its leads inherit, the default config dir: a set CLAUDE_CONFIG_DIR is not carried.
 if [ -n "$CFG_DIR" ]; then
   CFG_SHOWN="$CFG_DIR (CLAUDE_CONFIG_DIR)"
-  CFG_NOTE="CLAUDE_CONFIG_DIR is set: the foreman and its leads must share one config dir, the default. Unset it (unset CLAUDE_CONFIG_DIR; do not point it at \$HOME/.claude), re-run install.sh from that shell, and start the foreman there."
+  CFG_PREFIX="CLAUDE_CONFIG_DIR=\"$CFG_DIR\" "
+  CFG_ENV=",\"CLAUDE_CONFIG_DIR\":\"$CFG_DIR\""
 else
   CFG_SHOWN="$HOME/.claude.json (CLAUDE_CONFIG_DIR not set)"
-  CFG_NOTE=""
+  CFG_PREFIX=""
+  CFG_ENV=""
 fi
 
 # --effort stays explicit: the CLI ignores a user-settings effortLevel for Opus 5.5. config `foreman_effort` sets it.
@@ -73,12 +74,11 @@ cat <<EOF
 
 foundry installed. Claude config used: $CFG_SHOWN
 Restart open Claude Code sessions (or /reload-plugins) so the plugin's hooks load.
-Start the foreman, then attach and send "foundry up" as its first prompt:
-  foundry foreman start
-  claude attach foreman
+Start the foreman (same config dir), then attach and send "foundry up" as its first prompt:
+  ${CFG_PREFIX}foundry foreman start
+  ${CFG_PREFIX}claude attach foreman
 Fallback, the same start line by hand (\`foundry foreman line\` prints it):
   $FOREMAN_LINE
 foreman effort: $FOREMAN_EFFORT (config foreman_effort; lead_effort and boss_effort set the lead and boss launches)
 EOF
-[ -z "$CFG_NOTE" ] || echo "$CFG_NOTE"
 [ "$#" -ge 2 ] || echo "Owner Slack ids not set: re-run with OWNER_SLACK_USER_ID OWNER_DM_CHANNEL_ID to enable the owner-DM exception."

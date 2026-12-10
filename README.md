@@ -68,7 +68,8 @@ Linux.
 
    In Orca (or any terminal that sets `CLAUDE_CONFIG_DIR` for you), do not set `CLAUDE_CONFIG_DIR` to
    `$HOME/.claude`; unset it (`unset CLAUDE_CONFIG_DIR`), then start the foreman with `claude --agent foundry:foreman`.
-   Leads inherit the foreman's config dir and `claude agents` lists only one dir's sessions; foundry records each
+   If you re-run `install.sh` from that shell, the plugin and the foreman directory's trust go to the default config
+   dir. Leads inherit the foreman's config dir and `claude agents` lists only one dir's sessions; foundry records each
    lead's dir and lists, resumes and stops it there, and `foundry up` warns while the variable is set.
 
 4. Open the board with `/foundry-board`.
