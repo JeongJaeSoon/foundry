@@ -97,7 +97,8 @@ def cmd_foreman(a):
         print(err or "refused: run `foundry foreman start` from a plain terminal, not from inside a Claude Code "
               "session", file=sys.stderr)
         return 2
-    entries = launcher.list_agents()
+    listings = launcher.list_dirs(launcher.known_dirs(cl.load()), all_=False)  # a foreman under another dir counts
+    entries = None if None in listings.values() else launcher.union(listings)
     if entries is None:
         print("refused: `claude agents --json` could not be read, so a running foreman cannot be ruled out; "
               "nothing started", file=sys.stderr)

@@ -645,7 +645,9 @@ def _session(s, name):
 
 def _op_session_launch(s, r, ts):
     x = _session(s, r["name"])
-    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "tools_inherited")})
+    # config_dir: the CLAUDE_CONFIG_DIR the session runs under, "" for the default dir; None (a record before 0.1.175)
+    # is unknown, and the sessions stream backfills it from the dir whose listing shows the session.
+    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "tools_inherited", "config_dir")})
     x.update({"state": "launching", "launched": ts, "updated": ts, "stopped": None, "note": r.get("note"),
               "session_id": r.get("session_id") or (x["session_id"] if r.get("resume") else None)})
     x["launches"] += 1
@@ -679,6 +681,8 @@ def _op_session_bind(s, r, ts):
     for k in ("session_id", "unit", "role", "bg_id", "cwd"):
         if r.get(k):
             x[k] = r[k]
+    if r.get("config_dir") is not None:  # "" (the default dir) is a value; a bind without the key keeps the dir
+        x["config_dir"] = r["config_dir"]
     if x["state"] == "launching":
         x["state"] = "running"
     x["updated"] = ts

@@ -209,18 +209,19 @@ def _side_write(name, data):
 
 # ---------- transcripts ----------
 
-def transcript_root():
+def transcript_root(config_dir=None):
+    """Where transcripts of sessions under config_dir live ("" the default dir, None this process's)."""
     if os.environ.get("FOUNDRY_TRANSCRIPTS"):
         return os.environ["FOUNDRY_TRANSCRIPTS"]
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-    return os.path.join(base, "projects")
+    d = os.environ.get("CLAUDE_CONFIG_DIR") if config_dir is None else config_dir
+    return os.path.join(d or os.path.expanduser("~/.claude"), "projects")
 
 
 def transcript_path(sess):
     sid = sess.get("session_id")
     if not sid:
         return None
-    root = transcript_root()
+    root = transcript_root(sess.get("config_dir"))  # a lead writes under its own config dir
     if sess.get("cwd"):
         p = os.path.join(root, re.sub(r"[^A-Za-z0-9]", "-", sess["cwd"]), sid + ".jsonl")
         if os.path.exists(p):
@@ -1981,6 +1982,9 @@ def cmd_up(a):
     names = launcher.record_gateway_env()  # names only: every spawn re-reads the values
     if names:
         plan["gateway_env"] = names
+    warn = launcher.config_dir_warnings(snap)
+    if warn:
+        plan["config_dir_warnings"] = warn
     cl.append("foundry.up", streams=[s["description"] for s in plan["streams"]], crons=len(plan["crons"]),
               lost=[x["unit"] for x in plan["lost"]], blocked=[x["unit"] for x in plan["blocked"]])
     print(json.dumps(plan, ensure_ascii=False, indent=1))

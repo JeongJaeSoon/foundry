@@ -2,6 +2,8 @@
  "ci_wait_monitor": "Waiting on CI (monitor)",
  "ci_wait_monitor_what": "Waiting on CI (monitor): {what}",
  "command_folded": "(command)",
+ "config_dir_mismatch": "This foreman runs under Claude config dir {here}, but live leads run under {dirs}: foundry lists, resumes and stops each lead under its own dir, but keep a single foreman.",
+ "config_dir_set": "CLAUDE_CONFIG_DIR is set ({dir}): leads inherit it and `claude agents` lists only that dir's sessions. Ask the owner to restart the foreman from a shell with it unset (`unset CLAUDE_CONFIG_DIR`, not $HOME/.claude).",
  "cost_total": "Total ${usd}",
  "h_auto_closed": "Auto-closed",
  "h_cost": "Cost",

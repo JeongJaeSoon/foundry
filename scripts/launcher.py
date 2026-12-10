@@ -33,7 +33,8 @@ def _op_adopted(s, r, ts):
 
 
 def _op_foreman_current(s, r, ts):
-    s["foreman_current"] = {"session": r.get("session"), "source": r.get("source"), "ts": ts}
+    s["foreman_current"] = {"session": r.get("session"), "source": r.get("source"), "ts": ts,
+                            "config_dir": r.get("config_dir")}  # None: recorded before 0.1.175
     if r.get("session"):
         s["foreman_sessions"][r["session"]] = ts
 
@@ -78,10 +79,61 @@ def git_bin():
     return shlex.split(os.environ.get("FOUNDRY_GIT") or "git")
 
 
-def run(argv, cwd=None, timeout=60):
+def current_config_dir():
+    """The CLAUDE_CONFIG_DIR this process runs under, "" when unset (Claude Code's default dir)."""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or ""
+
+
+def config_env(config_dir):
+    """The environment of a claude call under config_dir: None inherits this process's, "" removes the variable (the
+    default dir), a value sets it. A set value is never read as "" even when it names ~/.claude: Claude Code then keeps
+    .claude.json and its keychain entry elsewhere."""
+    if config_dir is None:
+        return None
+    env = dict(os.environ)
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
+    else:
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    return env
+
+
+def session_dir(sess):
+    """The config dir a recorded session runs under; this process's for one recorded before 0.1.175 (unknown)."""
+    d = (sess or {}).get("config_dir")
+    return current_config_dir() if d is None else d
+
+
+def _dir_label(d):
+    return d or "(unset: ~/.claude)"
+
+
+def config_dir_warnings(snap):
+    """Lines for `foundry up` and the foreman's SessionStart: CLAUDE_CONFIG_DIR is set at all, or this process's dir
+    differs from a live lead's recorded one. Never raises: a warning must not cost a start."""
+    try:
+        import i18n
+        here, out = current_config_dir(), []
+        if here:
+            out.append(i18n.t("cli.config_dir_set", dir=here))
+        other = sorted({s["config_dir"] for s in snap["sessions"].values() if s.get("state") in LIVE
+                        and s.get("config_dir") is not None and s["config_dir"] != here})
+        if other:
+            out.append(i18n.t("cli.config_dir_mismatch", here=_dir_label(here), dirs=", ".join(map(_dir_label, other))))
+        return out
+    except Exception:
+        return []
+
+
+def claude(*args, config_dir=None, cwd=None):
+    return run([*claude_bin(), *args], cwd=cwd, env=config_env(config_dir))
+
+
+def run(argv, cwd=None, timeout=60, env=None):
     """(returncode, stdout, stderr); a missing binary or a timeout is a failure, never an exception."""
     try:
-        r = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                           env=env)
         return r.returncode, r.stdout, r.stderr
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, "", str(e)
@@ -361,7 +413,7 @@ def escalate_no_mcp(uid, missing):
 
 def record_launch(**rec):
     """session.launch, and the unit's open `mcp:<unit>` owner to-do closed with it: a session that started has
-    the MCP servers it needs (the plan refuses before starting otherwise)."""
+    the MCP servers it needs (the plan refuses before starting otherwise). `config_dir` is the dir it runs under."""
     tid = f"mcp:{rec['unit']}"
     td = (cl.load().get("owner_todos") or {}).get(tid)
     done = [("owner.todo.done", {"tid": tid, "by": "foundry", "quote": None,
@@ -377,15 +429,16 @@ def escalate_untrusted(uid, path, text):
                                             f"open it once with `claude` there, or check auto_trust_worktrees"})])
 
 
-def trust_status(path, git_root=None):
-    """'path' | 'parent' | 'none': whether Claude Code's workspace trust covers path. Read-only.
+def trust_status(path, git_root=None, config_dir=None):
+    """'path' | 'parent' | 'none': whether Claude Code's workspace trust covers path under config_dir (None: this
+    process's). Read-only.
 
     Claude Code (2.1.326) walks up from the path but stops at the nearest directory holding `.git`: a
     trusted parent above a repository or a worktree does not count. `git_root` forces that bound for a
     worktree that does not exist yet (its root is the path itself)."""
     import trust
     try:
-        with open(trust.config_file()) as fh:
+        with open(trust.config_file(config_dir)) as fh:
             projects = json.load(fh).get("projects") or {}
     except (OSError, json.JSONDecodeError, AttributeError):
         return "none"
@@ -405,11 +458,12 @@ def trust_status(path, git_root=None):
             return "none"
 
 
-def auto_trust(uid, wt, trust):
+def auto_trust(uid, wt, trust, config_dir=None):
     """Trust a worktree foundry made for a registered repo (it has a branch) when prefs auto_trust_worktrees
-    is on; the key is removed with the worktree. Returns the trust status ('registered' once written)."""
+    is on, in config_dir's .claude.json; the key is removed with the worktree. Returns the trust status
+    ('registered' once written)."""
     if trust == "none" and wt.get("branch") and prefs.load().get("auto_trust_worktrees", True):
-        if trust_mod.register(wt["path"], uid) in ("registered", "present"):
+        if trust_mod.register(wt["path"], uid, config_dir) in ("registered", "present"):
             return "registered"
     return trust
 
@@ -526,8 +580,9 @@ def record_gateway_env(env=None):
     return names
 
 
-def _settings_env():
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+def _settings_env(config_dir=None):
+    d = current_config_dir() if config_dir is None else config_dir
+    base = d or os.path.expanduser("~/.claude")
     try:
         with open(os.path.join(base, "settings.json")) as f:
             env = json.load(f).get("env")
@@ -536,25 +591,28 @@ def _settings_env():
     return env if isinstance(env, dict) else {}
 
 
-def gateway_env():
+def gateway_env(config_dir=None):
     """{name: value} for every recorded name with a value now, and the names with none."""
     names = gateway_names()
     if not names:
         return {}, []
-    user = _settings_env()
+    user = _settings_env(config_dir)
     vals = {n: os.environ.get(n) or user.get(n) for n in names}
     return {n: str(v) for n, v in vals.items() if v}, [n for n, v in vals.items() if not v]
 
 
-def settings_json(cfg, role, uid):
+def settings_json(cfg, role, uid, config_dir=None):
+    """The lead's --settings; config_dir is the dir it runs under (None: this process's)."""
+    d = current_config_dir() if config_dir is None else config_dir
     extra = cfg.get("extra_settings") if isinstance(cfg.get("extra_settings"), dict) else {}
-    env = {**gateway_env()[0], **(extra.get("env") or {}), "FOUNDRY_ROLE": role, "FOUNDRY_UNIT": uid}
+    env = {**gateway_env(d)[0], **(extra.get("env") or {}), "FOUNDRY_ROLE": role, "FOUNDRY_UNIT": uid}
     if os.environ.get("FOUNDRY_STATE_DIR"):
         # The shell environment never reaches a --bg session; its hooks must still find this state.
         env["FOUNDRY_STATE_DIR"] = os.environ["FOUNDRY_STATE_DIR"]
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if d:
         # The lead's hooks (trust, transcripts) must read the config the session itself runs under.
-        env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
+        env["CLAUDE_CONFIG_DIR"] = d
     perms = dict(extra.get("permissions") or {})
     # Auto mode alone is no gate: owner-only acts must reach the PermissionRequest tiers, and only an
     # `ask` rule sends them there.
@@ -566,19 +624,20 @@ def settings_json(cfg, role, uid):
     return json.dumps(out)
 
 
-def launch_argv(cfg, name, lead_type, model, effort, uid, turns):
+def launch_argv(cfg, name, lead_type, model, effort, uid, turns, config_dir=None):
     argv = [*claude_bin(), "--bg", "-n", name, "--agent", lead_type, "--model", model,
             "--effort", effort, "--permission-mode", cfg["permission_mode"],
-            "--settings", settings_json(cfg, ROLE_NAME[lead_type], uid)]
+            "--settings", settings_json(cfg, ROLE_NAME[lead_type], uid, config_dir)]
     for d in os.environ.get("FOUNDRY_PLUGIN_DIRS", "").split(os.pathsep):
         if d:
             argv += ["--plugin-dir", d]
     return argv + [goal_prompt(uid, turns)]
 
 
-def list_agents(all_=False):
-    """`claude agents --json` entries, or None when the listing failed (never read as 'all gone')."""
-    rc, out, _ = run([*claude_bin(), "agents", "--json", *(["--all"] if all_ else [])])
+def list_agents(all_=False, config_dir=None):
+    """`claude agents --json` entries under config_dir (None: this process's), or None when the listing failed
+    (never read as 'all gone'). Claude Code lists only the sessions of the config dir it runs under."""
+    rc, out, _ = claude("agents", "--json", *(["--all"] if all_ else []), config_dir=config_dir)
     if rc:
         return None
     try:
@@ -588,6 +647,60 @@ def list_agents(all_=False):
     if isinstance(data, dict):
         data = data.get("agents") or data.get("sessions") or []
     return [e for e in data if isinstance(e, dict)]
+
+
+DIR_KEY = "_config_dir"  # the config dir a listed entry came from (list_dirs); never journaled
+
+
+def known_dirs(snap, live_only=True):
+    """This process's config dir, then each recorded dir of a lead session (live ones only with live_only) and of the
+    current foreman: every dir whose `claude agents` may show a session foundry acts on."""
+    ds = [current_config_dir()]
+    ds += [s.get("config_dir") for s in snap["sessions"].values()
+           if s.get("config_dir") is not None and not (live_only and s.get("state") in ("stopped", "lost"))]
+    ds.append((snap.get("foreman_current") or {}).get("config_dir"))
+    if any(s.get("config_dir") is None and s.get("state") not in ("stopped", "lost") for s in snap["sessions"].values()):
+        # A lead recorded before 0.1.175 has no dir: the dirs foundry wrote launch trust into are where it may run.
+        for f in ((x or {}).get("file") for x in (snap.get("trust") or {}).values()):
+            if f and os.path.basename(f) == ".claude.json":
+                ds.append("" if f == os.path.expanduser("~/.claude.json") else os.path.dirname(f))
+    return [d for d in dict.fromkeys(ds) if d is not None]
+
+
+def foreman_dirs(snap):
+    """This process's config dir and the current foreman's recorded one."""
+    return [d for d in dict.fromkeys([current_config_dir(), (snap.get("foreman_current") or {}).get("config_dir")])
+            if d is not None]
+
+
+def foreman_entries(snap):
+    """`claude agents --all` rows of this process's config dir and the current foreman's (a foreman restarted under
+    another dir must still see the recorded one), or None when no listing could be read."""
+    return union(list_dirs(foreman_dirs(snap)))
+
+
+def list_dirs(dirs, all_=True):
+    """{config dir: entries, or None when that listing failed}, one listing per distinct dir; each entry is a copy
+    tagged with its dir (DIR_KEY), so a call on it runs under the same dir."""
+    out = {}
+    for d in dict.fromkeys(dirs):
+        entries = list_agents(all_=all_, config_dir=d)
+        out[d] = None if entries is None else [{**e, DIR_KEY: d} for e in entries]
+    return out
+
+
+def union(listings):
+    """The entries of every listing that succeeded, each row once (by its ids); None when every listing failed."""
+    ok = [v for v in listings.values() if v is not None]
+    if not ok:
+        return None
+    seen, out = set(), []
+    for e in (e for entries in ok for e in entries):
+        key = frozenset(entry_ids(e)) or id(e)
+        if key not in seen:
+            seen.add(key)
+            out.append(e)
+    return out
 
 
 def entry_ids(e):
@@ -600,8 +713,8 @@ def find_entry(entries, sess):
     return (named or [e for e in entries if entry_ids(e) & keys] or [None])[-1]
 
 
-def bind(name, bg_id):
-    entries = list_agents() or []
+def bind(name, bg_id, config_dir=None):
+    entries = list_agents(config_dir=config_dir) or []
     e = find_entry(entries, {"name": name, "bg_id": bg_id})
     if e and e.get("sessionId"):
         cl.append("session.bind", name=name, session_id=e["sessionId"])
@@ -609,8 +722,8 @@ def bind(name, bg_id):
     return None
 
 
-def start_bg(argv, cwd):
-    rc, out, err = run(argv, cwd=cwd)
+def start_bg(argv, cwd, config_dir=None):
+    rc, out, err = run(argv, cwd=cwd, env=config_env(config_dir))
     m = BG_RE.search(out) or BG_RE.search(err)
     if rc or not m:
         sys.stderr.write(f"claude --bg failed (exit {rc}):\n{err}{out}")
@@ -676,7 +789,8 @@ def cmd_launch(a):
         escalate_untrusted(a.id, wt["path"], "not trusted before launch")
         return fail(f"workspace trust does not cover {where}: {wt['path']} (auto trust applies only to worktrees "
                     f"foundry creates for a registered repo). Recorded as an owner to-do.", EXIT_UNTRUSTED)
-    bg_id, text = start_bg(argv, wt["path"])
+    d = current_config_dir()  # the lead runs under the foreman's dir; recorded so it is listed and resumed there
+    bg_id, text = start_bg(argv, wt["path"], d)
     if not bg_id:
         release(name, "claude --bg did not start")
         if UNTRUSTED_RE.search(text or ""):
@@ -684,8 +798,8 @@ def cmd_launch(a):
             return EXIT_UNTRUSTED
         return 1
     record_launch(name=name, unit=a.id, role=ROLE_NAME[lead_type], bg_id=bg_id, cwd=wt["path"], model=model,
-                  tools_inherited=True)
-    sid = bind(name, bg_id)
+                  tools_inherited=True, config_dir=d)
+    sid = bind(name, bg_id, d)
     out = {"launched": name, "bg_id": bg_id, "session_id": sid, "cwd": wt["path"], "branch": wt["branch"],
            "attach": f"claude attach {name}", "trust": trust, "mcp": mcp}
     return emit(out) or 0
@@ -712,12 +826,13 @@ def resume(uid):
         what = escalate_no_mcp(uid, mcp_missing)
         return EXIT_NO_MCP, {"error": f"refused: unit {uid} needs MCP servers this machine does not provide ({what}); "
                                       "recorded as an owner to-do"}
-    # Trust lives in the config dir's .claude.json: a foreman restarted under another CLAUDE_CONFIG_DIR finds the
-    # worktree untrusted there, so the launch's auto trust is applied again before every resume.
+    # Trust lives in the config dir's .claude.json: the session's own dir is where the resumed session reads it, and
+    # the launch's auto trust is applied there again before every resume (the dir may have been reset since).
+    d = session_dir(sess)
     wt = u.get("worktree") or {}
     own = wt.get("path") == cwd
     if own and wt.get("branch"):
-        auto_trust(uid, wt, trust_status(cwd))  # anything else is left to claude: a refusal is escalated below
+        auto_trust(uid, wt, trust_status(cwd, config_dir=d), d)  # else left to claude: a refusal is escalated below
     reason = hold(uid, cfg, sess["name"], ROLE_NAME[lead_type])
     if reason:
         return EXIT_HELD, {"held": {"id": uid, "reason": reason}}
@@ -725,22 +840,22 @@ def resume(uid):
     # instead). A lead launched before 0.1.173 may carry an `--agents` definition with a `tools:` allowlist, which an
     # in-place resume would bring back; it takes the copy path below, whose flags name only the plugin agent file.
     stale = not sess.get("tools_inherited")
-    bg_id, text = (None, "") if stale else resume_in_place(sess, uid, cwd, cfg)
+    bg_id, text = (None, "") if stale else resume_in_place(sess, uid, cwd, cfg, d)
     if bg_id:
         record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
                   model=sess.get("model"), resume=True, session_id=sess["session_id"], note="resumed in place",
-                  tools_inherited=True)
-        sid = bind(sess["name"], bg_id) or sess["session_id"]
+                  tools_inherited=True, config_dir=d)
+        sid = bind(sess["name"], bg_id, d) or sess["session_id"]
         return 0, {"resumed": sess["name"], "bg_id": bg_id, "session_id": sid, "cwd": cwd, "in_place": True,
                    "attach": f"claude attach {sess['name']}"}
     # Fallback: with the launch flags claude starts a copy that carries the whole conversation under a new id
     # (measured 2.1.326); the copy is what we record.
     argv = launch_argv(cfg, sess["name"], lead_type, sess.get("model") or cfg[f"{prefix}_model"], cfg[f"{prefix}_effort"],
-                       uid, cfg["goal_max_turns"])
+                       uid, cfg["goal_max_turns"], d)
     argv[argv.index("--bg") + 1:argv.index("--bg") + 1] = ["--resume", sess["session_id"]]
     if mcp_add:
         argv[-1:-1] = ["--mcp-config", json.dumps({"mcpServers": mcp_add})]
-    bg_id, text = start_bg(argv, cwd)
+    bg_id, text = start_bg(argv, cwd, d)
     if not bg_id:
         release(sess["name"], "claude --bg --resume did not start")
         if UNTRUSTED_RE.search(text or ""):
@@ -748,48 +863,49 @@ def resume(uid):
             return EXIT_UNTRUSTED, {"error": f"claude refused workspace trust for {cwd}; recorded as an owner to-do"}
         return 1, {"error": f"claude --bg --resume did not start: {(text or '').strip()[-200:]}"}
     record_launch(name=sess["name"], unit=uid, role=sess.get("role"), bg_id=bg_id, cwd=cwd,
-              model=sess.get("model"), resume=True, session_id=sess["session_id"], tools_inherited=True,
+              model=sess.get("model"), resume=True, session_id=sess["session_id"], tools_inherited=True, config_dir=d,
               **({"note": "resumed as a copy without the pre-0.1.173 tool allowlist"} if stale else {}))
-    sid = bind(sess["name"], bg_id) or sess["session_id"]
+    sid = bind(sess["name"], bg_id, d) or sess["session_id"]
     out = {"resumed": sess["name"], "bg_id": bg_id, "session_id": sid, "cwd": cwd, "attach": f"claude attach {sess['name']}"}
     if sid != sess["session_id"]:
         out["note"] = "resumed as a copy carrying the conversation; the new session id is recorded"
-    pruned = prune_copies(sess["name"], cwd, {bg_id, sid})
+    pruned = prune_copies(sess["name"], cwd, {bg_id, sid}, d)
     if pruned:
         out["pruned"] = pruned
     return 0, out
 
 
-def resume_in_place(sess, uid, cwd, cfg):
+def resume_in_place(sess, uid, cwd, cfg, config_dir=None):
     """Continue the recorded --bg session under its own id, so finished copies do not pile up in `claude agents`.
 
     Measured on 2.1.328: once the old process is stopped, a bare `claude --bg --resume <session id> <prompt>`
     continues under the same id and re-applies the original launch's flags and env (FOUNDRY_ROLE/UNIT,
     permission mode). While the old process is still alive it starts a copy without that env instead. Returns
-    (bg id, output) when the same id came back; on a copy, stops and removes it and returns (None, output)."""
+    (bg id, output) when the same id came back; on a copy, stops and removes it and returns (None, output).
+    Every call runs under config_dir, the session's own."""
     old = sess.get("bg_id")
     if not old:
         return None, ""
-    entry = next((e for e in list_agents(all_=True) or [] if old in entry_ids(e)), None)
+    entry = next((e for e in list_agents(all_=True, config_dir=config_dir) or [] if old in entry_ids(e)), None)
     if entry is None:
         return None, ""
-    if classify(entry)[0] != "stopped" and run([*claude_bin(), "stop", old])[0]:
+    if classify(entry)[0] != "stopped" and claude("stop", old, config_dir=config_dir)[0]:
         return None, ""
     bg_id, text = start_bg([*claude_bin(), "--bg", "--resume", sess["session_id"], goal_prompt(uid, cfg["goal_max_turns"])],
-                           cwd)
+                           cwd, config_dir)
     if bg_id == old:
         return bg_id, text
     if bg_id:
-        run([*claude_bin(), "stop", bg_id])
-        run([*claude_bin(), "rm", bg_id])
+        claude("stop", bg_id, config_dir=config_dir)
+        claude("rm", bg_id, config_dir=config_dir)
     return None, text
 
 
-def prune_copies(name, cwd, keep):
+def prune_copies(name, cwd, keep, config_dir=None):
     """Remove the unit's earlier, finished --bg entries once its resumed copy is confirmed running. Only entries
     with the lead's name AND the unit's worktree as cwd (foundry's), state done/stopped (never working or waiting
     for input), no worktree of claude's own, and not the copy just started. Returns the removed ids."""
-    entries = list_agents(all_=True) or []
+    entries = list_agents(all_=True, config_dir=config_dir) or []
     keep = {str(k) for k in keep if k}
     cur = [e for e in entries if entry_ids(e) & keep]
     if not cur or classify(cur[-1])[0] not in ("running", "idle"):
@@ -802,7 +918,7 @@ def prune_copies(name, cwd, keep):
         if e.get("worktree") or e.get("worktreePath") or classify(e)[0] not in ("done", "stopped"):
             continue
         rid = e.get("id") or e.get("bgId") or e.get("shortId")
-        if rid and run([*claude_bin(), "rm", str(rid)])[0] == 0:
+        if rid and claude("rm", str(rid), config_dir=config_dir)[0] == 0:
             removed.append(str(rid))
     if removed:
         cl.append("session.pruned", name=name, ids=removed)
@@ -925,7 +1041,7 @@ def stop_session(name, reason=None):
     sess = cl.load()["sessions"].get(name)
     if not sess or not sess.get("bg_id"):
         return {"error": f"no session {name} with a background id"}
-    rc, out, err = run([*claude_bin(), "stop", sess["bg_id"]])
+    rc, out, err = claude("stop", sess["bg_id"], config_dir=session_dir(sess))
     if rc and not already_gone(out, err):
         return {"error": f"claude stop {sess['bg_id']} failed (exit {rc}): {(err or out).strip()}"}
     cl.append("session.state", name=name, state="stopped", note=GONE_NOTE if rc else reason)
@@ -1030,11 +1146,12 @@ def prune_foremen(dry_run=False, by="foundry", stop=True):
     `claude stop` is journaled once (stop_failed: session -> when) and not tried again for STOP_RETRY; a check that
     changes nothing journals nothing. When the recorded current foreman is not listed as live and exactly one
     foreman foundry started is, that one is recorded as current first (foreman.current, source "reclaimed")."""
-    entries = list_agents(all_=True)
     snap = cl.load()
+    entries = foreman_entries(snap)
     back = None if dry_run else reclaim_current(snap, entries)
     if back:
-        snap = cl.append("foreman.current", session=back, source="reclaimed")
+        snap = cl.append("foreman.current", session=back, source="reclaimed",
+                         config_dir=next(e.get(DIR_KEY) for e in entries if e.get("sessionId") == back))
     cands = stale_foremen(snap, entries)
     if cands is None:
         why = ("`claude agents --json` could not be read" if entries is None
@@ -1046,6 +1163,7 @@ def prune_foremen(dry_run=False, by="foundry", stop=True):
         return {"skipped": f"nothing stopped: {why}"}
     rows = [{"session": e["sessionId"], "id": e.get("id") or e["sessionId"], "state": classify(e)[1], "action": act}
             for e, act in cands]
+    dir_of = {e["sessionId"]: e.get(DIR_KEY) for e, _ in cands}  # each stop runs under the dir that listed it
     if dry_run:
         return {"dry_run": True, "stale": rows}
     prev = snap.get("foreman_prune") or {}
@@ -1060,7 +1178,7 @@ def prune_foremen(dry_run=False, by="foundry", stop=True):
         elif x["action"] == "stop" and not stop:
             left.append(x)
         elif x["action"] == "stop":
-            rc, out, err = run([*claude_bin(), "stop", x["id"]])
+            rc, out, err = claude("stop", x["id"], config_dir=dir_of.get(sid))
             if rc == 0 or already_gone(out, err):
                 stopped.append(dict(x, note=GONE_NOTE) if rc else x)
             else:
@@ -1082,7 +1200,30 @@ def classify(entry):
     return STATE_OF.get(str(raw or "").lower()), raw
 
 
-def changes_for(snap, entries):
+def _locate(sess, listings):
+    """(entry or None, the dir to backfill or None, whether absence can be told) for one recorded session.
+
+    A session with a recorded dir is read against that dir's listing only: absent there is lost, a failed (or
+    missing) listing tells nothing. One recorded before 0.1.175 (no dir) is looked up in every listing, and absent
+    only when every listing succeeded."""
+    if None in listings:  # one listing for every session (callers without dirs)
+        return (find_entry(listings[None], sess), None, True) if listings[None] is not None else (None, None, False)
+    d = sess.get("config_dir")
+    if d is not None:
+        entries = listings.get(d)
+        return (find_entry(entries, sess), None, True) if entries is not None else (None, None, False)
+    for k, entries in listings.items():
+        e = find_entry(entries, sess) if entries is not None else None
+        if e is not None:
+            return e, k, True
+    return None, None, all(v is not None for v in listings.values())
+
+
+def changes_for(snap, listings):
+    """Session state changes from `claude agents --all`: listings is {config dir: entries, or None when that listing
+    failed}; a plain list is one listing every session is read against."""
+    if not isinstance(listings, dict):
+        listings = {None: listings}
     recs, changes = [], []
     for name, sess in snap["sessions"].items():
         if sess.get("state") in ("stopped", "lost"):
@@ -1093,7 +1234,9 @@ def changes_for(snap, entries):
                 recs.append(("session.state", {"name": name, "state": "lost", "note": note}))
                 changes.append({"name": name, "unit": sess.get("unit"), "from": "launching", "to": "lost", "note": note})
             continue  # otherwise reserved by a launch still starting; `release` or `session.launch` settles it
-        e = find_entry(entries, sess)
+        e, found_in, told = _locate(sess, listings)
+        if not told:
+            continue
         if e is None:
             if sess.get("state") == "done":
                 continue
@@ -1103,6 +1246,8 @@ def changes_for(snap, entries):
             note = f"status={raw}"
             if e.get("sessionId") and not sess.get("session_id"):
                 recs.append(("session.bind", {"name": name, "session_id": e["sessionId"]}))
+            if found_in is not None:  # a session recorded before 0.1.175: its dir is the one that lists it
+                recs.append(("session.bind", {"name": name, "config_dir": found_in}))
             if state is None:
                 continue
         if state != sess.get("state"):
@@ -1112,16 +1257,17 @@ def changes_for(snap, entries):
 
 
 def refresh(snap=None):
-    """Map `claude agents --json --all` onto recorded sessions; record and return the state changes."""
-    entries = list_agents(all_=True)
-    if entries is None:
+    """Map `claude agents --json --all` onto recorded sessions, listed once per config dir they run under (plus this
+    process's); record and return the state changes."""
+    listings = list_dirs(known_dirs(snap if snap is not None else cl.load()))
+    if all(v is None for v in listings.values()):
         return []
     if snap is not None:
-        changes, recs = changes_for(snap, entries)
+        changes, recs = changes_for(snap, listings)
         if recs:
             cl.append_many(recs)
         return changes
-    return cl.transact(lambda fresh: changes_for(fresh, entries))[0]
+    return cl.transact(lambda fresh: changes_for(fresh, listings))[0]
 
 
 def cmd_status(a):
@@ -1151,10 +1297,10 @@ def cmd_adopt(a):
     err = cl.require_owner("foundry adopt")
     if err:
         return fail(err)
-    entries = list_agents(all_=True)
+    snap = cl.load()
+    entries = union(list_dirs(known_dirs(snap)))  # foundry's own rows are told by id, whichever dir lists them
     if entries is None:
         return fail("refused: `claude agents --json` could not be read; nothing adopted")
-    snap = cl.load()
     free = adoptable(entries, snap)
     if not a.session:
         return emit({"adoptable": [{"name": e.get("name"), "session_id": e.get("sessionId"), "id": e.get("id") or e.get("bgId"),
