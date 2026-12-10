@@ -883,6 +883,8 @@ def feedback_sig(pr):
                      for r in pr.get("latestReviews") or []
                      if (r.get("author") or {}).get("login") and r["author"]["login"].lower() != me)
     th = pr.get("reviewThreads")
+    if th is None and pr.get("known_threads") is not None:  # carry_threads: the fallback read keeps the record's
+        return reviews, sorted(pr["known_threads"])
     if th is None or not me:
         return reviews, None
     return reviews, sorted(f"{t.get('id')}:{t.get('last')}:{'o' if str(t.get('starter') or '').lower() == me else '-'}"
@@ -1075,10 +1077,14 @@ def refresh_pr(ref):
         pr = watch.gh_pr(ref)
     except Exception as ex:
         return 1, {"error": f"{ref}: {ex}"}
+    repo, num = ref.split("#", 1)
+    pr = carry_threads(pr, _pr_record(snap, uid, repo, int(num)))
     rec = pr_state_record(uid, ref, pr)
     fb_recs, _ = feedback_records(snap, uid, ref, pr, prefs.load())
     cl.append_many([("pr.state", rec)] + fb_recs)
     graph.apply_resolve()  # a merged PR satisfies pr: refs, as after a stream cycle
+    import pollplan
+    pollplan.force(ref)  # the stream reads it next cycle too and keeps it fast for fast_window_min
     return 0, {"refreshed": ref, "unit": uid, "state": rec["state"], "draft": bool(rec["draft"]),
                "review": rec["review"], "ci": rec["ci"], "head": (rec["head"] or "")[:7] or None}
 
@@ -1111,23 +1117,51 @@ def _pr_real_changes(old_fp, new_fp):
     return out
 
 
+def carry_threads(pr, rec):
+    """A read without review threads (the `gh pr view` fallback) keeps the threads recorded before: otherwise the
+    fingerprint flips on every fallback and the next full read finds no baseline to compare new comments against."""
+    if pr.get("reviewThreads") is None and (rec or {}).get("threads") is not None:
+        return {**pr, "known_threads": rec["threads"]}
+    return pr
+
+
+def budget_lines(tiers, b, level, c):
+    """One stream line per reset window when the API budget runs low (the slow tier stretches; fast is untouched)."""
+    note = tiers.setdefault("_budget", {})
+    if level == "ok" or not b or note.get("warned") == b["reset"]:
+        return []
+    note["warned"] = b["reset"]
+    slow = (f"slow PR checks stretched to {c['budget_low_max_min']} min" if level == "low"
+            else "slow and merged/closed PR checks paused")
+    return [f"github: API budget low (core {b['core']}, graphql {b['graphql']} left until {b['reset']}): {slow}; "
+            "PRs with waits, release units and live leads still read every cycle"]
+
+
 def cycle_github(now, p, quiet=False, claimed=False):
+    import pollplan
     import watch
     recs, lines = [], []
     seen = _side("watch-github.json", {})
+    tiers = _side(pollplan.TIERS, {})
+    marks = _side(pollplan.FORCE, {})
     snap = cl.load()
     viewed = {}
     refs = _pr_refs(snap)
     watch.PR_CACHE.clear()
     paused = watch.rate_paused()
+    plan = {}
     if paused:
         refs = {}
         if watch.RATE.get("said") != paused:  # a stream line wakes the foreman: once per pause
             watch.RATE["said"] = paused
             lines.append(f"github: rate limit, PR reads paused until {cl.iso(paused)}")
     else:  # the waits' PRs too: poll_waits below reads them from the same cache
-        watch.gh_prs(list(refs) + [w["ref"] for u in snap["units"].values() if u.get("status") not in watch.graph.CLOSED
-                                   for w in u.get("waits") or [] if w.get("kind") in watch.PR_WAITS and w.get("ref")])
+        b = pollplan.budget()
+        level = pollplan.budget_level(b, pollplan.conf(p))
+        lines += budget_lines(tiers, b, level, pollplan.conf(p))
+        plan = pollplan.plan(snap, refs, seen, tiers, marks, now, p, level)
+        refs = {r: u for r, u in refs.items() if r in plan}
+        watch.gh_prs(list(refs) + sorted(pollplan.waited(snap)))
     for ref, uid in refs.items():
         try:
             pr = watch.gh_pr(ref)
@@ -1137,8 +1171,10 @@ def cycle_github(now, p, quiet=False, claimed=False):
         viewed[ref] = (uid, pr)
         repo, num = ref.split("#", 1)
         rec = _pr_record(snap, uid, repo, int(num))
+        pr = carry_threads(pr, rec)
         bare = bool(pr.get("title")) and not (rec or {}).get("title")
         fp = _pr_facts(pr)[0]
+        pollplan.after_read(tiers, ref, seen.get(ref), fp, now, plan.get(ref), marks)
         if seen.get(ref) == fp and not bare:
             continue
         new = pr_state_record(uid, ref, pr)
@@ -1176,6 +1212,9 @@ def cycle_github(now, p, quiet=False, claimed=False):
         cl.append_log("watch.log", {"stream": "github", "error": f"conflicts: {ex}"})
     # Written only after run_cycle appended the pr.state records: a stream killed in between re-emits them.
     AFTER_COMMIT.append(lambda: _side_write("watch-github.json", seen))
+    if not paused:
+        kept_tiers = pollplan.prune(tiers, _pr_refs(snap))
+        AFTER_COMMIT.append(lambda: _side_write(pollplan.TIERS, kept_tiers))
     if any(op == "pr.state" for op, _ in recs):  # a merged PR satisfies pr: refs: resolve right after it lands
         import graph
         AFTER_COMMIT.append(graph.apply_resolve)
