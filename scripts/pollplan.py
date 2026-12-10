@@ -1,7 +1,7 @@
 """Which tracked PRs the github stream reads in a cycle (prefs github_poll), so the shared GitHub token lasts.
 
-fast   read every cycle: an open unit waits on the PR (review, CI, merge), the PR's unit is an open release unit or
-       has a live lead, the PR changed within fast_window_min, it was never read, or `foundry pr refresh` marked it.
+fast   read every cycle: an open unit waits on the PR (review, CI, merge), the PR is approved (the owner merges it
+       next), its unit waits on the owner, is an open release unit or has a live lead, the PR changed within fast_window_min, it was never read, or `foundry pr refresh` marked it.
 slow   an open PR with none of those: read after slow_steps_min[n] minutes, n = reads in a row with no change
        (reset to fast by any change). Quiet hours (prefs slack_quiet) stretch it to quiet_max_min, a low API budget to
        budget_low_max_min; the fast tier is never stretched.
@@ -90,10 +90,14 @@ def waited(snap):
             for w in u.get("waits") or [] if w.get("kind") in watch.PR_WAITS and w.get("ref")}
 
 
-def fast_reason(snap, uid, ent, now, c, waits, ref):
+def fast_reason(snap, uid, ent, now, c, waits, ref, fp=""):
     if ref in waits:
         return "wait"
+    if (str(fp).split("|") + ["", ""])[1].upper() == "APPROVED":  # approved and open: the owner merges it next
+        return "approved"
     u = snap["units"].get(uid) or {}
+    if u.get("status") == "waiting_owner":
+        return "owner"
     if u.get("status") not in graph.CLOSED:
         import release
         if release.is_release_unit(u):
@@ -132,7 +136,7 @@ def plan(snap, refs, seen, tiers, marks, now, p, level="ok"):
         if not seen.get(ref) or not ent.get("read"):
             out[ref] = "new"
             continue
-        why = fast_reason(snap, uid, ent, now, c, waits, ref)
+        why = fast_reason(snap, uid, ent, now, c, waits, ref, seen[ref])
         state = str(seen[ref]).split("|", 1)[0].upper()
         if why == "wait" or (why and state not in DONE):
             out[ref] = why

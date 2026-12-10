@@ -180,8 +180,7 @@ def auto_requested(events, owner=None):
 def read_auto(ref):
     """auto_requested for one PR from its timeline (read-only), or None when GitHub could not be read."""
     repo, num = ref.split("#", 1)
-    import factory
-    ev = factory.gh_etag(f"repos/{repo}/issues/{num}/timeline?per_page=100")
+    ev = _gh("api", f"repos/{repo}/issues/{num}/timeline?per_page=100")
     return auto_requested(ev, owner_login()) if isinstance(ev, list) else None
 
 

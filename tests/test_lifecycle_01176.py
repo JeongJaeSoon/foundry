@@ -56,6 +56,14 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(snap(u={"status": "in_progress", "session": "lead-u"}), {"read": ago(NOON, 1)}),
                          "lead")
 
+    def test_an_approved_pr_and_a_unit_waiting_on_the_owner_stay_fast(self):
+        idle = {"read": ago(NOON, 1), "changed": ago(NOON, 600), "idle": 2}
+        approved = OPEN_FP.replace("REVIEW_REQUIRED", "APPROVED")
+        self.assertEqual(self.plan(snap(u={}), idle, fp=approved), "approved")
+        self.assertEqual(self.plan(snap(u={}), idle, fp=approved, now=NIGHT), "approved")
+        self.assertEqual(self.plan(snap(u={"status": "waiting_owner"}), idle), "owner")
+        self.assertIsNone(self.plan(snap(u={}), idle))
+
     def test_a_change_within_the_window_keeps_it_fast(self):
         ent = {"read": ago(NOON, 1), "changed": ago(NOON, 119), "idle": 0}
         self.assertEqual(self.plan(snap(u={}), ent), "recent")
