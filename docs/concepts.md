@@ -80,7 +80,7 @@ Owner-only (tier 3; neither the foreman nor the advisor answers for the owner):
 | settings and permissions | `~/.claude/`, `settings*.json`, `.claude.json`, `sudo`, chmod outside the worktree |
 | payments | billing, purchases |
 | external publishing | `gh release create`, `npm publish`, force-push to the default branch |
-| other | merges in other organizations' repos, MCP writes outside the allowlist |
+| other | merges in other organizations' repos |
 
 Foreman and advisor answers go into the ledger, so the next identical request ends at tier 1. A guard that reacted
 to wording rather than danger is a false positive: proceed once with a permitted tool, record it, and fix the

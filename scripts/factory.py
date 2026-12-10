@@ -530,13 +530,13 @@ def _check_mcp(p):
     return bool(found), ", ".join(found) or "none of " + ", ".join(paths)
 
 
-# The dispatcher's tools line grants these Linear servers (mcp__<name>__*): a self-added `linear` server and the
+# The Linear server names foundry recognizes (tools mcp__<name>__*): a self-added `linear` server and the
 # claude.ai Linear connector. Turning Linear on is settings-only; the server just has to be one of these names.
 LINEAR_SERVERS = ("linear", "claude_ai_Linear")
 
 
 def _check_trackers(p):
-    """Linear only when enabled: then a Linear MCP server the dispatcher may use must be configured or connected."""
+    """Linear only when enabled: then a Linear MCP server under a recognized name must be configured or connected."""
     enabled = p.get("trackers") or []
     try:
         with open(cl.path("repos.json")) as f:
@@ -590,8 +590,8 @@ def _check_linear(p, enabled):
         hit, how = sorted(s for s in connected if s in LINEAR_SERVERS), "connected"
         if not hit:
             near = sorted(s for s in connected | _mcp_servers(p) if "linear" in s.lower())
-            return False, ("linear enabled, but no Linear MCP server is configured or connected under a name the "
-                           f"dispatcher may use ({', '.join(LINEAR_SERVERS)})"
+            return False, ("linear enabled, but no Linear MCP server is configured or connected under a name "
+                           f"foundry recognizes ({', '.join(LINEAR_SERVERS)})"
                            + (f"; found {', '.join(near)}, rename it to `linear`" if near else
                               ": connect one (`claude mcp add` as `linear`, or the claude.ai Linear connector)"))
     return True, f"{', '.join(enabled)}; linear via {', '.join(hit)} ({how})"
@@ -662,7 +662,7 @@ def _check_version():
 def preflight_checks(snap, p):
     """{name: {ok, detail}}. FOUNDRY_PREFLIGHT_FAKE (JSON {name: bool | {ok, detail}}) replaces every check."""
     fake = os.environ.get("FOUNDRY_PREFLIGHT_FAKE")
-    names = ("gh_auth", "vpn", "mcp_config", "mcp_names", "trackers", "docker", "disk", "foreman", "plugin_version")
+    names = ("gh_auth", "vpn", "mcp_config", "trackers", "docker", "disk", "foreman", "plugin_version")
     if fake:
         data = json.loads(fake)
         out = {}
@@ -674,7 +674,6 @@ def preflight_checks(snap, p):
         "gh_auth": lambda: (_run_ok("FOUNDRY_GH", "gh", "auth", "status"), "gh auth status"),
         "vpn": lambda: _check_vpn(p),
         "mcp_config": lambda: _check_mcp(p),
-        "mcp_names": lambda: __import__("mcpmap").check(p),
         "trackers": lambda: _check_trackers(p),
         "docker": lambda: (_run_ok("FOUNDRY_DOCKER", "docker", "info"), "docker info"),
         "disk": lambda: _check_disk(p),

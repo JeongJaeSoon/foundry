@@ -87,19 +87,15 @@ class Launcher(Base):
         self.assertEqual(os.path.realpath(call["cwd"]), os.path.realpath(path))
         argv = call["argv"]
         settings = json.loads(argv[argv.index("--settings") + 1])
-        if "--agents" in argv:  # 0.1.81: the MCP-mapped definition of the lead, when the mapping changes it
-            i = argv.index("--agents")
-            self.assertIn("foundry:line-lead", json.loads(argv[i + 1]))
-            argv = argv[:i] + argv[i + 2:]
         self.assertEqual(argv[:argv.index("--settings")], ["--bg", "-n", "lead-alpha", "--agent", "foundry:line-lead",
                                                            "--model", "opus", "--effort", "medium", "--permission-mode", "auto"])
         self.assertEqual(argv[argv.index("--settings") + 2:], ["--plugin-dir", self.plugin, GOAL.format(u="alpha", n=200)])
         self.assertEqual(settings["env"], {"FOUNDRY_ROLE": "line-lead", "FOUNDRY_UNIT": "alpha", "FOUNDRY_STATE_DIR": self.dir,
                                            "CLAUDE_CONFIG_DIR": self.dir})
         self.assertEqual(settings["advisorModel"], "claude-fable-5-2")
-        for rule in ("Bash(gh pr merge:*)", "Edit(~/.claude/**)", "Read(~/.ssh/**)",
-                     "mcp__plugin_acme_acme-slack__slack_send_message"):
+        for rule in ("Bash(gh pr merge:*)", "Edit(~/.claude/**)", "Read(~/.ssh/**)"):
             self.assertIn(rule, settings["permissions"]["ask"])
+        self.assertFalse([r for r in settings["permissions"]["ask"] if r.startswith("mcp__")])
         self.assertEqual(self.git("-C", path, "rev-parse", "--abbrev-ref", "HEAD"), "foundry/alpha")
         snap = self.snap()
         self.assertEqual(snap["units"]["alpha"]["worktree"], {"repo": "app", "path": path, "branch": "foundry/alpha"})

@@ -41,6 +41,10 @@ Then checkpoint and report. Do not sleep, poll or loop: the foreman resumes you 
 
 A short wait (CI on your own PR, under `monitor_max_wait_min`, 30 min) may instead run in-session under the Monitor tool: record it first with `foundry unit wait-monitor <id> --what "CI on owner/repo#n" --minutes N` (refused above the cap: park and exit instead). The stall watcher skips a unit with an active Monitor wait.
 
+## A tool you need is missing
+
+Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. Carry on with the rest and let that part wait; the foreman handles the report, never an owner question. No role has a foundry tool allowlist: every tool and MCP server the owner enabled is yours and your hands'. When the owner's order says to send a Slack message, comment on Jira or edit a Confluence page, do it yourself with the MCP tool (the hooks add the footer, apply quiet hours and block duplicates); routine review asks and reminders still go through `foundry outbox add` so the dispatcher batches them.
+
 ## Writing files
 
 Scratch drafts (commit message, PR body, sticky, cards) go in one top-level `.foundry-<unit>/` directory of your worktree; housekeeping archives and removes it with the worktree, so do not delete it yourself.
@@ -57,6 +61,6 @@ Record exactly one of:
 
 Then report to the journal — always, because the foreman may be down:
 
-`foundry unit report <id> --text "<outcome; links (PRs, tickets); what waits on whom; outbound messages for the dispatcher (channel, thread, recipients, text); anything for the owner>"`
+`foundry unit report <id> --text "<outcome; links (PRs, tickets); what waits on whom; outbound messages you sent or queued (channel, thread, link or outbox id); anything for the owner>"`
 
 Optionally also `SendMessage(to: "foreman")` with the same text. No other progress messages. A Stop hook makes you record state once if you go idle without it.

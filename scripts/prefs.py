@@ -99,7 +99,7 @@ def validate(p):
         if not (isinstance(e, dict) and e.get("repo") and e.get("app")
                 and isinstance(e.get("paths", []), list)):
             errs.append(f"merge.argo_apps: each entry needs repo, app and an optional paths list: {e!r}")
-    for k in ("deploy_pr_authors", "deploy_tag_files", "bump_pr_authors", "bump_files"):
+    for k in ("deploy_pr_authors", "deploy_tag_files", "bump_pr_authors", "bump_files", "approval_waived_repos"):
         if k in mg and not (isinstance(mg[k], list) and all(isinstance(x, str) and x for x in mg[k])):
             errs.append(f"merge.{k}: a list of non-empty strings")
     if "bump_branch_glob" in mg and not (isinstance(mg["bump_branch_glob"], str) and "*" in mg["bump_branch_glob"]):
@@ -127,11 +127,6 @@ def validate(p):
     lg = (p.get("review") or {}).get("languages", {}) if isinstance(p.get("review"), dict) else {}
     if not (isinstance(lg, dict) and all(isinstance(v, str) and v.strip() for v in lg.values())):
         errs.append("review.languages: {repo glob: language} for review drafts, e.g. {\"my-org/*\": \"ja\"}")
-    ms = p.get("mcp_servers", {})
-    if not (isinstance(ms, dict) and all(isinstance(v, list) and v and all(isinstance(x, str) and re.fullmatch(
-            r"[A-Za-z0-9_-]+", x) and "__" not in x for x in v) for v in ms.values())):
-        errs.append("mcp_servers: {generic: [server, ...]}, plain server names as their tools are prefixed "
-                    "(no `__`, no `*`), e.g. {\"slack\": [\"plugin_x_slack\"]}")
     tr = p.get("trackers", base["trackers"])
     if not isinstance(tr, list) or any(t not in TRACKERS for t in tr):
         errs.append(f"trackers: a list of {', '.join(TRACKERS)} (empty: no tracker)")

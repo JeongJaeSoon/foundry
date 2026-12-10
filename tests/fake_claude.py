@@ -1,7 +1,9 @@
-"""A stand-in for `claude`: logs argv and cwd to FAKE_CLAUDE_LOG, answers from the JSON in FAKE_CLAUDE_DATA.
+"""A stand-in for `claude`: logs argv, cwd and CLAUDE_CONFIG_DIR (config_dir, null when absent) to FAKE_CLAUDE_LOG,
+answers from the JSON in FAKE_CLAUDE_DATA.
 
 Data keys: bg_id (default "bg1"), resume_id (the id a bare `--bg --resume` answers; default bg_id), bg_out
-(overrides the whole --bg stdout), bg_fail, agents (list), rm_rc, stop_rc, stop_gone
+(overrides the whole --bg stdout), bg_fail, agents (list), agents_by_dir ({config dir or "" when unset: list}, over
+agents), agents_fail_dirs (config dirs, "" when unset, whose `agents` listing exits 1), rm_rc, stop_rc, stop_gone
 (stop answers "No session matching <id>", exit 1).
 """
 
@@ -10,8 +12,9 @@ import os
 import sys
 
 args = sys.argv[1:]
+cfg = os.environ.get("CLAUDE_CONFIG_DIR")
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
-    f.write(json.dumps({"argv": args, "cwd": os.getcwd()}) + "\n")
+    f.write(json.dumps({"argv": args, "cwd": os.getcwd(), "config_dir": cfg}) + "\n")
 try:
     with open(os.environ["FAKE_CLAUDE_DATA"]) as f:
         data = json.load(f)
@@ -19,7 +22,11 @@ except OSError:
     data = {}
 
 if args[:1] == ["agents"]:
-    print(json.dumps(data.get("agents", [])))
+    if (cfg or "") in (data.get("agents_fail_dirs") or []):
+        print("error: simulated listing failure", file=sys.stderr)
+        sys.exit(1)
+    by_dir = data.get("agents_by_dir") or {}
+    print(json.dumps(by_dir[cfg or ""] if (cfg or "") in by_dir else data.get("agents", [])))
 elif args[:1] == ["rm"]:
     print("removed " + args[1])
     sys.exit(data.get("rm_rc", 0))

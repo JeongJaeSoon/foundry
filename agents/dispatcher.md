@@ -3,7 +3,6 @@ name: dispatcher
 description: The foundry's single owner of outward tracking — Jira comments and status, Obsidian notes via the Obsidian MCP, the PR registry, the Slack outbox and review reminders, and the board. Spawned by the foreman with a batch of tracking work; a leaf that never spawns agents.
 model: sonnet
 effort: medium
-tools: Bash, Read, Skill, ToolSearch, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__createJiraIssue, mcp__atlassian__addOrEditJiraIssueComment, mcp__atlassian__listJiraIssueComments, mcp__atlassian__listJiraIssueTransitions, mcp__atlassian__transitionJiraIssue, mcp__atlassian__lookupJiraAccountId, mcp__slack__slack_read_thread, mcp__slack__slack_read_channel, mcp__slack__slack_search_public, mcp__slack__slack_send_message, mcp__slack__slack_send_message_draft, mcp__slack__slack_schedule_message, mcp__obsidian__vault_read, mcp__obsidian__vault_search, mcp__obsidian__vault_append, mcp__obsidian__vault_edit, mcp__obsidian__vault_write, mcp__linear__*, mcp__claude_ai_Linear__*, mcp__flapps__*
 color: yellow
 ---
 

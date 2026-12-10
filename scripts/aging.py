@@ -272,6 +272,16 @@ def _ask_thread(snap, ref):
     return (o.get("channel"), thread, list(o.get("to") or [])) if thread else None
 
 
+def late_asks(snap, t):
+    """Review asks scheduled in Slack whose post time passed with no message ts recorded."""
+    import outbox
+    return [o for o in (snap.get("outbox") or {}).values() if o.get("kind") == "review-ask"
+            and outbox.scheduled_pending(o) and (cl.parse_ts(o.get("post_at")) or t) < t]
+
+
+LATE_SAID = "watch-late-asks.json"
+
+
 def ask_pending(snap, ref):
     """A review ask about ref is filed or scheduled but not out in Slack yet: nothing to remind about."""
     import outbox
@@ -340,13 +350,20 @@ OWNER_SEARCH_EVERY = 600
 _LAST_SEARCH = [float("-inf")]
 
 
-def pr_cycle(p=None, now=None):
-    """One pass: file due reminders, open due owner cards, apply answered drop cards. Returns stream lines."""
+def pr_cycle(p=None, now=None, dedupe=False):
+    """One pass: file due reminders, open due owner cards, apply answered drop cards. Returns stream lines; those
+    already applied (drops, withdrawn merge requests, closed cards, a filed reminder: its outbox event wakes the
+    foreman) are watchers.Info. dedupe (the claimed `all`
+    stream): a late scheduled ask is said once per foreman session (watch-late-asks.json)."""
     import decide
     import factory
     import outbox
     import watch
+    import watchers
+    Info = watchers.Info
     p = p or _p()
+    said_side = watchers._side(LATE_SAID, {}) if dedupe else {}
+    told = {}
     paused = watch.rate_paused()
     owned = None
     if not paused and time.monotonic() - _LAST_SEARCH[0] >= OWNER_SEARCH_EVERY:
@@ -375,6 +392,9 @@ def pr_cycle(p=None, now=None):
         inv = factory.inventory(snap, t, p)
         rows = {r["ref"]: r for rs in inv["repos"].values() for r in rs if r["kind"] == "pr"}
         recs, lines, opened = [], [], []
+        key = (snap.get("foreman_current") or {}).get("session")
+        said = set(said_side.get("oids") or []) if dedupe and said_side.get("session") == key else set()
+        told.update(session=key, oids=[])
         for ref, act in sorted(actions(snap, t, p, inv).items()):
             r = rows[ref]
             uid = r.get("unit")
@@ -386,14 +406,17 @@ def pr_cycle(p=None, now=None):
                                     [w for w in to if w])
                 if rec["oid"] not in (snap.get("outbox") or {}):
                     recs.append(("outbox.add", rec))
-                    lines.append(f"pr {ref} ({uid}): no review for {p['review'].get('remind_business_days', 1)} "
-                                 "business day(s): reminder filed in the ask thread")
+                    lines.append(Info(f"pr {ref} ({uid}): no review for {p['review'].get('remind_business_days', 1)} "
+                                      "business day(s): reminder filed in the ask thread"))  # its outbox event says it
             elif act == "ask-pending":
-                late = [o for o in _asks(snap, ref, ("review-ask",)) if outbox.scheduled_pending(o)
-                        and (cl.parse_ts(o.get("post_at")) or t) < t]
-                for o in late:
-                    lines.append(f"pr {ref} ({uid}): scheduled ask {o['oid']} should be out since {o.get('post_at')}: "
-                                 f"find its message ts and run `foundry outbox posted {o['oid']} --ts <ts>`")
+                for o in late_asks(snap, t):
+                    if ref not in (o.get("prs") or []):
+                        continue
+                    told["oids"] = sorted({*told["oids"], o["oid"]})
+                    if o["oid"] not in said:
+                        lines.append(f"pr {ref} ({uid}): scheduled ask {o['oid']} should be out since "
+                                     f"{o.get('post_at')}: find its message ts and run `foundry outbox posted "
+                                     f"{o['oid']} --ts <ts>`")
             elif act == "owner-decision" and not _card(snap, f"pr-aging:{ref}"):
                 rec = _card_rec(snap.get("cards") or {}, opened, key=f"pr-aging:{ref}", unit=None, repo=r.get("repo"),
                                 question=(f"{ref} ({uid}) 가 영업일 {p['review'].get('escalate_business_days', 5)}일 "
@@ -420,21 +443,23 @@ def pr_cycle(p=None, now=None):
                     lines.append(f"pr {ref}: no live unit: owner card {rec['id']} (adopt / drop)")
         for ref, cid in card_drops(snap):
             recs.append(("pr.dropped", {"ref": ref, "reason": f"owner answered {cid}: drop", "by": "owner"}))
-            lines.append(f"pr {ref}: owner answered {cid}: drop: off the board")
+            lines.append(Info(f"pr {ref}: owner answered {cid}: drop: off the board"))
         for rid, ref, st in moot_merges(snap):
             recs.append(("approval.answer", {"rid": rid, "behavior": "deny", "by": "github",
                                              "reason": f"{ref} 는 이미 {'머지됨' if st == 'MERGED' else '닫힘'}: merge 요청 자동 철회"}))
-            lines.append(f"approval {rid}: {ref} is {st}: merge request withdrawn")
+            lines.append(Info(f"approval {rid}: {ref} is {st}: merge request withdrawn"))
         import approve
         for op_, r in approve.stale_records(snap, p, t):
             recs.append((op_, r))
             lines.append(f"approval {r['rid']}: stale ({r['reason']}): off the board")
         for op_, r in decide.moot_records(snap, live):  # settled cards close as foundry, never the owner's chore
             recs.append((op_, r))
-            lines.append(f"card {r.get('id') or r.get('key')}: 자동 종료 ({r['moot']})")
+            lines.append(Info(f"card {r.get('id') or r.get('key')}: 자동 종료 ({r['moot']})"))
         return lines, recs
 
     lines, _ = cl.transact(decide_)
+    if dedupe and told != said_side:
+        watchers.AFTER_PRINT.append(lambda: watchers._side_write(LATE_SAID, told))
     if any(x.startswith("card ") for x in lines):
         import graph
         graph.apply_resolve()

@@ -377,19 +377,18 @@ def pre_tool_use(inp):
         def decide(fresh):
             # Check and pending-record in one lock: two concurrent sends cannot both pass.
             ov = sg.broadcast_override(ti, fresh["send_overrides"], t)
-            quiet = sg.quiet_decision(tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
-            why = (None if ov else sg.broadcast_decision(ti)) or quiet
-            why = why or sg.dedup_decision(keys, fresh["sends"], t, cfg, sg.post_time(tool, ti, t))
+            why = (None if ov else sg.broadcast_decision(ti)) or sg.quiet_decision(
+                tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
+            # A marker whose call another hook refused never gets a settling event: free it on the transcript's word.
+            stale = [k for k in keys if (fresh["sends"].get(k) or {}).get("state") == "pending"
+                     and sg.refused_unrun(fresh["sends"][k])]
+            freed = send_records(stale, kind, "released", ti, tool)
+            sends = {k: v for k, v in fresh["sends"].items() if k not in stale}
+            why = why or sg.dedup_decision(keys, sends, t, cfg, sg.post_time(tool, ti, t))
             if why:
-                # An immediate retry refused for quiet hours means the earlier attempt of this message never
-                # reached Slack (it passed just before the window and was dropped): free its marker, or the
-                # schedule that follows is refused as "being sent right now".
-                stale = [k for k in keys if (fresh["sends"].get(k) or {}).get("state") == "pending"]
-                if why is quiet and not tool.endswith("schedule_message") and stale:
-                    return why, send_records(stale, kind, "released", ti, tool)
-                return why, []
+                return why, freed
             used = [("send.override.use", {"id": ov})] if ov and sg.broadcast_decision(ti) else []
-            return why, send_records(keys, kind, "pending", ti, tool) + used
+            return why, freed + send_records(keys, kind, "pending", ti, tool, sg.call_origin(inp)) + used
 
         why, _ = cl.transact(decide)
         for w in warnings:
@@ -439,12 +438,13 @@ def signed(ti):
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 
 
-def send_records(keys, kind, state, ti, tool):
+def send_records(keys, kind, state, ti, tool, origin=None):
     text = ti.get("message") or ti.get("text") or ti.get("initial_comment") or ""
     post = sg.post_time(tool, ti, cl.now()) if str(tool).endswith("schedule_message") else None
     return [("send.record", {"key": k, "state": state, "channel": ti.get("channel_id"), "thread": ti.get("thread_ts"),
                              "kind": sg.key_kind(k, kind), "tool": tool, "prs": cl.norm_pr(text),
-                             "tickets": cl.tickets(text), **({"post_at": post.isoformat()} if post else {})})
+                             "tickets": cl.tickets(text), **({"post_at": post.isoformat()} if post else {}),
+                             **(origin or {})})
             for k in keys]
 
 
@@ -559,7 +559,7 @@ def session_start(inp):
     side = False
     if caller == roles.FOREMAN and source == "resume":
         try:
-            side = launcher.keeps_current(snap, sid, launcher.list_agents(all_=True))
+            side = launcher.keeps_current(snap, sid, launcher.foreman_entries(snap))
         except Exception as e:  # cannot tell: it becomes current, as every foreman start did before
             log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
     if side:
@@ -567,7 +567,8 @@ def session_start(inp):
     if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
     if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
-        records.append(("foreman.current", {"session": sid, "source": source}))
+        records.append(("foreman.current", {"session": sid, "source": source,
+                                            "config_dir": launcher.current_config_dir()}))
     if unit:
         lead_type = "foundry:line-lead" if caller == roles.LEAD else "foundry:shop-boss"
         records.append(("session.bind", {"name": roles.session_name(lead_type, unit), "session_id": sid,
@@ -583,6 +584,8 @@ def session_start(inp):
     if caller in (roles.LEAD, roles.BOSS):
         return lead_session_start(snap, unit, role)
     parts = [recovery_brief(snap)]
+    if caller == roles.FOREMAN:
+        parts += ["[foundry] " + w for w in launcher.config_dir_warnings(snap)]
     if source in ("clear", "compact", "resume"):
         # The reload half of handoff -> /clear -> restart: state, not the old transcript, is the context.
         parts.append(handoff.render(snap, handoff.ORCH))
@@ -721,7 +724,8 @@ def recovery_brief(snap):
         lines.append("Subagents still running (a compaction does not stop them: wait for their result, do not "
                      "re-dispatch): " + "; ".join(f"{a.get('name') or a.get('type')} {a['agent_id']}" for a in running[:BRIEF_MAX])
                      + more(running, "not listed here; treat them as running too"))
-    lines.append("Re-arm the event waiter: `foundry events wait` in the background (foundry-resume skill).")
+    lines.append("Re-arm the stream: run `foundry up --check` and arm what it lists under rearm (foundry-resume "
+                 "skill); events arrive on it as `event ...` lines.")
     return "\n".join(lines)
 
 

@@ -1,8 +1,8 @@
 """Model-free watcher: poll every open wait once, record an event for each change.
 
-The foreman runs it as Monitor streams (`watch.py stream --kind ...`, same as `foundry watch stream`;
-see watchers.py). `poll` is the one-shot form: the waits plus the sweep domain watchers (sweep.cycle).
-It never spawns a model; the foreman's `foundry events wait` wakes on the events it writes.
+The foreman runs it in its Monitor stream (`foundry watch stream --kind all`; see watchers.py). `poll` is the
+one-shot form: the waits plus the sweep domain watchers (sweep.cycle). It never spawns a model; the stream prints
+the events it writes as `event ...` lines, which wake the foreman.
 """
 
 import argparse

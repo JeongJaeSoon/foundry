@@ -22,7 +22,7 @@ plugin (inventory taken at 0.1.59) and where each assumption lives now.
 | `install.sh` registered three fixed repos | `FOUNDRY_INSTALL_REPOS` / `foundry init --repo NAME=PATH` (0.1.60, 0.1.67) |
 | Jira project key, which work gets a ticket, and the Atlassian site in dispatcher instructions | prefs `sync.jira.project`, `sync.jira.scope`, `sync.jira.site` (0.1.65) |
 | Agent prompts named the org's repos, project and site | prompts point at the prefs keys (0.1.67) |
-| Agent `tools:` lists and lead ask rules name the organization's MCP gateway tools | generic server names, mapped per install by prefs `mcp_servers` or a unique suffix match (0.1.76) |
+| Agent `tools:` lists and lead ask rules name the organization's MCP gateway tools | generic server names, mapped per install (0.1.76); since 0.1.173 no `tools:` lists and no MCP ask rules at all, so nothing names a server |
 
 ### 3. One machine
 

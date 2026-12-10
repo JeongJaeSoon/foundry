@@ -22,7 +22,7 @@ description: How the foundry foreman creates a unit and launches its line-lead o
    - creates the worktree `~/work/wt/<repo>/<unit>` on branch `foundry/<unit>` (one unit = one worktree = one branch; it refuses a branch or path another unit holds);
    - starts `claude --bg -n lead-<unit> --agent foundry:line-lead --model opus --effort medium --permission-mode auto --settings '{"env":{"FOUNDRY_ROLE":"line-lead","FOUNDRY_UNIT":"<unit>"}}' '/goal <unit recorded done or waiting, and reported; or stop after N turns>'` in the worktree (a shop-boss is `boss-<unit>` on Sonnet) and records the session in the journal. The lead's SessionStart hook hands it the unit's handoff and queued inbox.
 5. Queued units (`foundry next`) are launched the same way, in that order, whenever a slot is free (prefs `auto_launch`); no owner start order.
-6. Do not wait on it. Its reports land in the journal and wake `foundry events wait`. The owner can watch it with `claude attach lead-<unit>`.
+6. Do not wait on it. Its reports land in the journal and reach the foreman as `event ...` lines on its stream. The owner can watch it with `claude attach lead-<unit>`.
 
 ## Foreman: later
 

@@ -1,6 +1,6 @@
-"""0.1.92: `foundry up --check` (no --crons) lists the streams and the events wait with no live process, each with
-its re-arm command, leaves running ones out, and flags a heartbeat gap as a sleep; with --crons it adds them to the
-cron check. foreman.md runs it every time the events wait returns."""
+"""0.1.92: `foundry up --check` (no --crons) lists the stream with no live process, with its re-arm command, leaves
+a running one out, and flags a heartbeat gap as a sleep; with --crons it adds it to the cron check. foreman.md runs it
+every time the stream returns. 0.1.167: the one stream is `all`; per-kind and events-wait records do not count."""
 
 import json
 import os
@@ -27,19 +27,16 @@ class StreamHealth(tf.Base):
             with open(os.path.join(d, name), "w") as f:
                 json.dump(rec, f)
 
-    def test_dead_streams_are_listed_and_live_ones_left_alone(self):
+    def test_a_dead_all_stream_is_listed_whatever_per_kind_streams_run(self):
         self.claim("github")
         self.claim("events-wait")
         rc, out = self.check()
         self.assertEqual(rc, 1)
-        kinds = [x["kind"] for x in out["rearm"]]
-        self.assertEqual(kinds, ["sessions", "pressure", "sync", "stalls"])
-        self.assertEqual(out["rearm"][0]["line"], "re-arm: sessions")
-        self.assertEqual(out["rearm"][0]["command"], "foundry watch stream --kind sessions")
+        self.assertEqual(out["rearm"], [{"kind": "all", "line": "re-arm: all", "tool": "Monitor",
+                                         "command": "foundry watch stream --kind all", "timeout_ms": 1800000}])
 
     def test_all_running_is_quiet(self):
-        for k in ("github", "sessions", "pressure", "sync", "stalls", "events-wait"):
-            self.claim(k)
+        self.claim("all")
         rc, out = self.check()
         self.assertEqual((rc, out["rearm"]), (0, []))
 

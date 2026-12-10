@@ -1,16 +1,10 @@
 """0.1.78: a worktree a live process uses as its directory is never removed: every removal goes through one function
 that re-checks the cwd users right before it (hk.refused with pid and command), the scan skips such a worktree
-instead of proposing it, foundry sessions cannot `git worktree remove` or `rm -r` a worktree directly, and the MCP
-check reports servers under their generic name as installed, wherever the Claude config lives."""
+instead of proposing it, and foundry sessions cannot `git worktree remove` or `rm -r` a worktree directly."""
 
-import json
 import os
-import sys
 
 import test_foundry as tf
-
-sys.path.insert(0, tf.SCRIPTS)
-import mcpmap  # noqa: E402
 
 
 class CwdGuard(tf.Housekeeping):
@@ -77,30 +71,3 @@ class DirectRemovalDenied(tf.Base):
         out = self.hook("PreToolUse", tool_name="Bash", tool_input={"command": f"rm -rf {wt}/build"}, cwd=base,
                         **tf.ORCH)
         self.assertFalse(self.denied(out))  # a directory inside a worktree is fine
-
-
-class McpSameName(tf.Base):
-    def test_a_server_with_the_generic_name_is_reported_installed(self):
-        self.env["FOUNDRY_MCP_SERVERS"] = json.dumps(["obsidian", "plugin_acme_acme-slack"])
-        _, out = self.foundry("mcp", "map")
-        self.assertIn("installed (same name): obsidian", out["detail"])
-        self.assertNotIn("obsidian", out["detail"].split("not installed:")[-1] if "not installed" in out["detail"] else "")
-
-    def test_home_config_is_read_under_another_config_dir(self):
-        home = os.path.join(self.dir, "home")
-        cdir = os.path.join(self.dir, "profile")
-        os.makedirs(cdir)
-        os.makedirs(os.path.join(home, ".claude"))
-        with open(os.path.join(home, ".claude.json"), "w") as f:
-            json.dump({"mcpServers": {"obsidian": {}}}, f)
-        saved = {k: os.environ.get(k) for k in ("HOME", "CLAUDE_CONFIG_DIR", "FOUNDRY_MCP_SERVERS")}
-        os.environ.update({"HOME": home, "CLAUDE_CONFIG_DIR": cdir})
-        os.environ.pop("FOUNDRY_MCP_SERVERS")
-        try:
-            self.assertIn("obsidian", mcpmap.installed_servers())
-        finally:
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v

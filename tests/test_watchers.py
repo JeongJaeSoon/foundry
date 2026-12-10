@@ -240,13 +240,15 @@ class Foreman(Watchers):
         self.assertIn("foundry foreman is down — run `foundry up`", out["hookSpecificOutput"]["additionalContext"])
 
     def test_a_stream_heartbeat_marks_it_alive_for_35_minutes(self):
-        self.stream("sync")  # a one-off run outside the foreman (e2e finding): no heartbeat
-        self.assertEqual(self.ops("foreman.state"), [])
+        self.stream("sync")  # a one-off `--once` run (e2e finding): no heartbeat
         self.env["FOUNDRY_ROLE"] = "foreman"
-        self.stream("sync")
-        self.stream("sync")
-        self.assertEqual(len(self.ops("foreman.state")), 1)  # at most once a minute
+        self.stream("sync")  # not even the foreman's
         del self.env["FOUNDRY_ROLE"]
+        self.assertEqual(self.ops("foreman.state"), [])
+        # A stream that holds its instance beats, whoever started it (a hand-started foreman has no role).
+        self.foundry("watch", "stream", "--kind", "sync", "--max-minutes", "0.01")
+        self.foundry("watch", "stream", "--kind", "sync", "--max-minutes", "0.01")
+        self.assertEqual(len(self.ops("foreman.state")), 1)  # at most once a minute
         m = self.board()
         self.assertTrue(m["foreman"]["alive"])
         self.assertTrue(m["monitor"]["collecting"])
@@ -257,9 +259,9 @@ class Foreman(Watchers):
     def test_up_prints_streams_crons_and_lost_units(self):
         self.record("session.state", name="lead-alpha", state="lost")
         _, plan = self.foundry("up")
-        self.assertEqual(len(plan["streams"]), 5)
+        self.assertEqual(len(plan["streams"]), 1)  # 0.1.167: one `all` stream
         self.assertTrue(all(s["tool"] == "Monitor" and s["timeout_ms"] <= 1800000 for s in plan["streams"]))
-        self.assertIn("watch stream --kind stalls", plan["streams"][-1]["command"])
+        self.assertEqual(plan["streams"][0]["command"], "foundry watch stream --kind all")
         self.assertEqual({c["name"] for c in plan["crons"]},
                          {"handover", "handover-refresh", "preflight-night", "preflight-morning", "kaizen", "daily-report",
                           "review-remind", "intake-scan"})
@@ -276,7 +278,7 @@ class Foreman(Watchers):
             self.assertTrue(st["command"].startswith("foundry watch stream --kind "), st)
         # The command works in a plain shell that has the plugin's bin/ on PATH, as the Bash tool does.
         env = dict(self.env, PATH=os.path.join(ROOT, "bin") + os.pathsep + os.environ["PATH"])
-        r = subprocess.run(["sh", "-c", plan["streams"][1]["command"] + " --once"], env=env,
+        r = subprocess.run(["sh", "-c", plan["streams"][0]["command"] + " --once"], env=env,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         crons = {c["name"]: (c["pref_cron"], c["cron"], c["prompt"]) for c in plan["crons"]}
@@ -422,7 +424,6 @@ class Streams(Watchers):
         self.assertEqual(self.stream("sync"), [])  # no unit carries sync state: nothing to say
 
     def test_watch_py_stream_still_works(self):
-        self.env["FOUNDRY_ROLE"] = "foreman"
-        r = self.run_cli("stream", "--kind", "sync", "--once", script="watch.py")
+        r = self.run_cli("stream", "--kind", "sync", "--max-minutes", "0.01", script="watch.py")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.ops("foreman.state")), 1)

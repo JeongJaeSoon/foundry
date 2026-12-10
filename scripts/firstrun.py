@@ -59,23 +59,15 @@ def foreman_command(cfg):
     eff = cfg.get("foreman_effort") or "medium"
     cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR") or ""
     prefix = f'CLAUDE_CONFIG_DIR="{cfg_dir}" ' if cfg_dir else ""
-    agents = "foundry mcp agent foundry:foreman 2>/dev/null || echo {}"  # the ~/.local/bin shim: no versioned path
     import launcher
-    return (f"cd {d} && {prefix}claude --bg -n {launcher.FOREMAN_NAME} --agents \"$({prefix}{agents})\" --agent foundry:foreman "
+    return (f"cd {d} && {prefix}claude --bg -n {launcher.FOREMAN_NAME} --agent foundry:foreman "
             f"--model opus --effort {eff} --permission-mode auto --settings '{_foreman_settings(cfg)}'")
 
 
 def foreman_argv(cfg, prompt=None):
-    """(cwd, argv) of the same start line, for running without a shell: the --agents JSON from the same
-    `foundry mcp agent` mapping (none when it maps nothing), the prompt last when given."""
+    """(cwd, argv) of the same start line, for running without a shell, the prompt last when given."""
     import launcher
-    import mcpmap
-    try:
-        flag = mcpmap.agent_flag("foundry:foreman")
-    except Exception:  # the file agent stays, as `|| echo {}` does in the line
-        flag = {}
-    argv = [*launcher.claude_bin(), "--bg", "-n", launcher.FOREMAN_NAME, *(["--agents", json.dumps(flag)] if flag else []),
-            "--agent", "foundry:foreman", "--model", "opus", "--effort", cfg.get("foreman_effort") or "medium",
+    argv = [*launcher.claude_bin(), "--bg", "-n", launcher.FOREMAN_NAME, "--agent", "foundry:foreman", "--model", "opus", "--effort", cfg.get("foreman_effort") or "medium",
             "--permission-mode", "auto", "--settings", _foreman_settings(cfg)]
     cwd = os.path.expanduser(cfg.get("foreman_dir") or cl.load_config()["foreman_dir"])
     return cwd, argv + ([prompt] if prompt else [])
@@ -105,7 +97,8 @@ def cmd_foreman(a):
         print(err or "refused: run `foundry foreman start` from a plain terminal, not from inside a Claude Code "
               "session", file=sys.stderr)
         return 2
-    entries = launcher.list_agents()
+    listings = launcher.list_dirs(launcher.known_dirs(cl.load()), all_=False)  # a foreman under another dir counts
+    entries = None if None in listings.values() else launcher.union(listings)
     if entries is None:
         print("refused: `claude agents --json` could not be read, so a running foreman cannot be ruled out; "
               "nothing started", file=sys.stderr)

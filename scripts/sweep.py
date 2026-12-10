@@ -150,16 +150,19 @@ def prune_agent_sessions(dry_run=False, now=None):
     otherwise pile up in `claude agents`: lead/boss rows of a done or cancelled unit and older duplicates of an open
     unit's (_lead_rows), and stopped foreman rows that are not the current one (_foreman_rows). Never a row of another
     name, a working or waiting row with a live process, one with a worktree of Claude's own (rm would delete it), or
-    one started less than prefs `sweep.agent_session_ttl_minutes` ago. A failed listing removes nothing. Each removal
-    is journaled as `session.pruned`; a failed rm once as `session.rm_failed`, and not tried again for RM_RETRY."""
+    one started less than prefs `sweep.agent_session_ttl_minutes` ago. Rows are listed under every config dir a
+    recorded session ran under; one failed listing removes nothing. Each removal is journaled as `session.pruned`; a
+    failed rm once as `session.rm_failed`, and not tried again for RM_RETRY."""
     import launcher
     import prefs
     ttl = float(((prefs.load().get("sweep") or {}).get("agent_session_ttl_minutes", 30))) * 60
     now = cl.now().timestamp() if now is None else now
-    entries = launcher.list_agents(all_=True)
-    if entries is None:
-        return {"error": "claude agents --json --all failed; nothing removed"}
     snap = cl.load()
+    listings = launcher.list_dirs(launcher.known_dirs(snap, live_only=False))
+    failed_dirs = [d or "(default)" for d, v in listings.items() if v is None]
+    if failed_dirs:
+        return {"error": f"claude agents --json --all failed under {', '.join(failed_dirs)}; nothing removed"}
+    entries = launcher.union(listings)
     failed = snap.get("agent_rm_failed") or {}
     out, backing = [], []
     for e, name, unit, reason in _lead_rows(snap, entries) + _foreman_rows(snap, entries):
@@ -172,7 +175,7 @@ def prune_agent_sessions(dry_run=False, now=None):
             continue
         rec = {"name": name, "unit": unit, "id": rid, "reason": reason}
         if not dry_run:
-            rc, out_, err = launcher.run([*launcher.claude_bin(), "rm", rid])
+            rc, out_, err = launcher.claude("rm", rid, config_dir=e.get(launcher.DIR_KEY))
             if rc:
                 rec["error"] = (err or out_ or "").strip()[-200:] or f"exit {rc}"
                 cl.append("session.rm_failed", id=rid, name=name, error=rec["error"])

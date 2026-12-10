@@ -283,7 +283,7 @@ def rebuild():
 #   board(snap, model)                         adds its sections to the board model
 # ctx = {"caller": role, "unit": unit id or None, "tool": name, "input": tool_input}
 MODULES = ("launcher", "approve", "sweep", "prefs", "graph", "decide", "gitpolicy", "intake", "triage",
-           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun", "mcpmap")
+           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun")
 _MODS = None
 
 
@@ -489,6 +489,8 @@ def _apply(s, r):
                 u["status"] = "waiting_others" if u["waits"] else "in_progress"
     elif op == "send.record":
         s["sends"][r["key"]] = {k: r.get(k) for k in ("key", "state", "channel", "thread", "kind", "tool", "post_at")} | {"ts": ts}
+        if r.get("tool_use_id"):
+            s["sends"][r["key"]] |= {"tool_use_id": r["tool_use_id"], "transcripts": r.get("transcripts") or []}
     elif op == "send.override":
         s["send_overrides"].append({k: r.get(k) for k in ("channel", "until", "reason", "kind", "thread", "id") if k in r})
     elif op == "send.override.use":
@@ -645,7 +647,9 @@ def _session(s, name):
 
 def _op_session_launch(s, r, ts):
     x = _session(s, r["name"])
-    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "agents")})
+    # config_dir: the CLAUDE_CONFIG_DIR the session runs under, "" for the default dir; None (a record before 0.1.175)
+    # is unknown, and the sessions stream backfills it from the dir whose listing shows the session.
+    x.update({k: r.get(k) for k in ("unit", "role", "bg_id", "cwd", "model", "tools_inherited", "config_dir")})
     x.update({"state": "launching", "launched": ts, "updated": ts, "stopped": None, "note": r.get("note"),
               "session_id": r.get("session_id") or (x["session_id"] if r.get("resume") else None)})
     x["launches"] += 1
@@ -679,6 +683,8 @@ def _op_session_bind(s, r, ts):
     for k in ("session_id", "unit", "role", "bg_id", "cwd"):
         if r.get(k):
             x[k] = r[k]
+    if r.get("config_dir") is not None:  # "" (the default dir) is a value; a bind without the key keeps the dir
+        x["config_dir"] = r["config_dir"]
     if x["state"] == "launching":
         x["state"] = "running"
     x["updated"] = ts
@@ -716,7 +722,8 @@ def _op_unit_report(s, r, ts):
     text = r["text"]
     short = text if len(text) <= 300 else text[:300].rstrip() + f"… (full report: `foundry unit show {r['id']}`, event {r['eid']})"
     s["events"].append({"eid": r["eid"], "unit": r["id"], "wid": None, "kind": "report", "ref": None,
-                        "summary": short, "text": text, "ts": ts, "consumed": None})
+                        "summary": short, "text": text, "ts": ts, "consumed": None,
+                        "after_close": u.get("status") in ("done", "cancelled")})
 
 
 def _op_launch_held(s, r, ts):
@@ -994,7 +1001,8 @@ def plugin_version():
 # ---------- single-instance streams ----------
 # One running instance per stream kind (and `events wait`) per machine. A starting instance takes the kind over:
 # streams/<kind>.json names the owner; every running one checks it each loop and exits once another pid owns it,
-# so an upgrade or a restart never leaves an older copy running beside the new one.
+# so an upgrade or a restart never leaves an older copy running beside the new one. The `all` stream claims every
+# kind at its start, then skips a kind a live per-kind stream took over instead of exiting (hold_instance).
 
 def _streams_dir():
     d = path("streams")
@@ -1032,6 +1040,23 @@ def owns_instance(kind):
             return json.load(f).get("pid") == os.getpid()
     except (OSError, ValueError):
         return True  # no record (cleaned up by hand): keep running rather than leave the kind empty
+
+
+def hold_instance(kind):
+    """Whether this process runs `kind` now: it owns it, or takes it back when the owner record is gone or names a
+    dead process. While another live process owns it, this one's running record is dropped."""
+    try:
+        with open(os.path.join(_streams_dir(), f"{kind}.json")) as f:
+            pid = json.load(f).get("pid")
+    except (OSError, ValueError):
+        pid = None
+    if pid == os.getpid():
+        return True
+    if pid is not None and _alive(pid):
+        release_instance(kind)
+        return False
+    claim_instance(kind)
+    return True
 
 
 def release_instance(kind):
@@ -1183,7 +1208,6 @@ def load_config():
             "Edit(**/.claude/settings*.json)", "Write(**/.claude/settings*.json)",
             "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.netrc)", "Read(~/.config/gh/**)",
             "Edit(~/.local/state/foundry/**)", "Write(~/.local/state/foundry/**)",
-            "mcp__slack__slack_send_message", "mcp__slack__slack_schedule_message",  # mapped per install
         ],
         "foreman_extra_agents": [],
         "repo_roots": [],
@@ -1204,7 +1228,7 @@ def load_config():
         "jira_base": None,
         # PermissionRequest approver (approve.py); the wait stays below the hook's 600 s timeout.
         "approval_wait_seconds": 540, "notify": True,
-        "approval_rules": [], "approval_mcp_allow": [], "approval_own_orgs": [],
+        "approval_rules": [], "approval_own_orgs": [],
     }
     if os.path.exists(p):
         try:

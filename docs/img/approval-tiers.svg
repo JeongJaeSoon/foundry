@@ -70,7 +70,7 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <text x="800" y="248" class="t-s">② one retry with evidence</text><text x="800" y="266" class="t-xs">→ foreman or lead decides</text>
   <rect class="k-acc" x="792" y="304" width="186" height="80" rx="6"/>
   <text x="800" y="324" class="t-s">③ same goal, other form</text><text x="800" y="342" class="t-xs">→ owner decision card</text><text x="800" y="358" class="t-xs">  + autoMode rule draft</text><text x="800" y="374" class="t-xs">agents never turn deny into allow</text>
-  <text x="40" y="610" class="t-xs">Owner-only: production · secrets and logins · settings and permissions · payments · external publishing · merges in other orgs · MCP writes outside the allowlist.</text>
+  <text x="40" y="610" class="t-xs">Owner-only: production · secrets and logins · settings and permissions · payments · external publishing · merges in other orgs.</text>
   <text x="40" y="630" class="t-xs">Foreman and advisor answers go into the approval ledger, so the next identical request ends at tier 1.</text>
   <text x="40" y="650" class="t-xs">A guard that reacted to wording only: proceed once with a permitted tool; still blocked → decision card; fix the pattern separately.</text>
 </svg>
