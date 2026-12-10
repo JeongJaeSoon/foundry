@@ -60,6 +60,15 @@
   "batch_quiet_min": 60,
   "batch_max_wait_h": 24
  },
+ "github_poll": {
+  "fast_window_min": 120,
+  "slow_steps_min": [4, 8, 15],
+  "quiet_max_min": 30,
+  "merged_check_min": 360,
+  "closed_check_min": 60,
+  "budget_low": 1000,
+  "budget_low_max_min": 60
+ },
  "merge": {
   "default": "self",
   "owner_repos": [],

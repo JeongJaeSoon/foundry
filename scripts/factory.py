@@ -2,7 +2,7 @@
 the weekly kaizen report (near-misses, rework), cost display and unit traceability.
 
 Everything here reads state (plus read-only `gh`, injectable through FOUNDRY_GH); the only writes are its
-own report ops and the repo_tags.json cache. Cost is display only: no budgets, nothing is parked on it.
+own report ops, the repo_tags.json cache and the gh-etag.json conditional-request cache. Cost is display only: no budgets, nothing is parked on it.
 """
 
 import datetime as dt
@@ -128,6 +128,46 @@ def gh(*args):
 
 
 TAG_PAGES = 20
+ETAGS = "gh-etag.json"
+ETAG_KEEP = 300
+
+
+def gh_etag(path):
+    """A read-only `gh api <path>` sent with the ETag of the last answer: GitHub's 304 does not count against the
+    rate limit, and the stored body stands in for it. Parsed JSON, or None on any failure."""
+    cache = {}
+    try:
+        with open(cl.path(ETAGS)) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        pass
+    hit = cache.get(path) if isinstance(cache, dict) else None
+    cmd = shlex.split(os.environ.get("FOUNDRY_GH", "gh")) + ["api", path, "-i"]
+    if hit and hit.get("etag"):
+        cmd += ["-H", f"If-None-Match: {hit['etag']}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return hit["body"] if hit and "HTTP 304" in (r.stderr or "") else None
+    out = r.stdout or ""
+    etag = None
+    if out.startswith("HTTP/"):  # -i: status line and headers, a blank line, then the body
+        head, _, out = out.replace("\r\n", "\n").partition("\n\n")
+        etag = next((x.split(":", 1)[1].strip() for x in head.splitlines() if x.lower().startswith("etag:")), None)
+    try:
+        body = json.loads(out) if out.strip() else None
+    except json.JSONDecodeError:
+        return None
+    if etag and isinstance(cache, dict):
+        cache.pop(path, None)
+        cache[path] = {"etag": etag, "body": body}
+        try:
+            cl.write_atomic(cl.path(ETAGS), json.dumps(dict(list(cache.items())[-ETAG_KEEP:]), ensure_ascii=False))
+        except OSError:
+            pass
+    return body
 
 
 def repo_tags(repo):
@@ -135,7 +175,7 @@ def repo_tags(repo):
     that releases several apps holds only the last-named families; None when the first page could not be read."""
     out = []
     for page in range(1, TAG_PAGES + 1):
-        rows = gh("api", f"repos/{repo}/tags?per_page=100" + (f"&page={page}" if page > 1 else ""))
+        rows = gh_etag(f"repos/{repo}/tags?per_page=100" + (f"&page={page}" if page > 1 else ""))
         if not isinstance(rows, list):
             return out if page > 1 else None
         out += rows

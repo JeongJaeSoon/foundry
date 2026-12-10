@@ -110,7 +110,9 @@ def unwatched(snap, u, apps=None):
 PR_CACHE = {}
 PR_CACHE_TTL = 90
 BATCH_SIZE = 25
-RATE_FLOOR = 300  # GraphQL points left below which the stream stops reading until the reset (leads share the token)
+# GraphQL points left below which the stream stops reading until the reset (leads share the token). Above it and
+# under pollplan.BUDGET_FLOOR only the fast tier (waits, release units, live leads) is read.
+RATE_FLOOR = 50
 RATE = {"until": None}
 ZERO_TIME = "0001-01-01T00:00:00Z"  # what gh prints for a check run not started or not finished
 PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus author { login }
@@ -282,6 +284,7 @@ def gh_pr(ref):
         raise RuntimeError(r.stderr.strip()[:300])
     out = json.loads(r.stdout)
     PR_STATE[ref] = out.get("state")
+    PR_CACHE[ref] = (time.monotonic(), out)  # poll_waits reads the same PR in this cycle: one process, not two
     return out
 
 
