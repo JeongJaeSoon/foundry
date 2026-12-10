@@ -60,6 +60,7 @@
  "reply_sep": "--- スレッド返信 ---",
  "no_slack_id": "Slack id なし",
  "already_reminded": "リマインド済み",
+ "ask_not_due": "レビュー依頼が予約中または送信して間もない",
  "draft_question": "{title} ({date}) の下書きを投稿しますか?",
  "opt_post": "投稿",
  "opt_post_desc": "承認すると dispatcher が送る (22:00–08:00 は 08:00 に予約)",

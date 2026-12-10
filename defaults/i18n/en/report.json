@@ -60,6 +60,7 @@
  "reply_sep": "--- Thread reply ---",
  "no_slack_id": "no Slack id",
  "already_reminded": "already reminded",
+ "ask_not_due": "review ask scheduled or posted recently",
  "draft_question": "Post the {title} ({date}) draft?",
  "opt_post": "Post",
  "opt_post_desc": "On approval the dispatcher sends it (22:00–08:00: scheduled for 08:00)",

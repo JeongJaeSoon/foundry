@@ -1082,6 +1082,34 @@ def refresh_pr(ref):
                "review": rec["review"], "ci": rec["ci"], "head": (rec["head"] or "")[:7] or None}
 
 
+def _pr_waited(snap, ref, kinds):
+    """Whether an open unit has a wait of one of these kinds on this PR that will fire on the change (a pr-review or
+    pr-merge wait's first look files no event: watch.poll_waits)."""
+    return any(w.get("kind") in kinds and w.get("ref") == ref
+               and (w.get("fingerprint") is not None or w.get("kind") not in ("pr-review", "pr-merge"))
+               for u in snap["units"].values() if u.get("status") not in graph.CLOSED for w in u.get("waits") or [])
+
+
+def _pr_real_changes(old_fp, new_fp):
+    """[(change, wait kinds whose own event says it)] for a PR change the `all` stream prints when nothing else will:
+    merged or closed (a pr-review or pr-merge wait fingerprints the state), CI turned failure or failed again on a
+    new head (a ci wait), changes requested (a pr-review wait; a feedback wake too). CI pending or green, review_gate
+    and workflow_approval (a human's turn) are none. Merge conflicts wake the lead through their own pr-conflict
+    event."""
+    old, new = (old_fp or "").split("|"), (new_fp or "").split("|")
+    if len(old) < 4 or len(new) < 4:
+        return []
+    (o_state, o_review, o_ci, o_head), (state, review, ci, head) = old[:4], new[:4]
+    out = []
+    if state != o_state and state.upper() in ("MERGED", "CLOSED"):
+        out.append(("state", ("pr-review", "pr-merge")))
+    if ci == "failure" and (o_ci != "failure" or head != o_head):
+        out.append(("ci", ("ci",)))
+    if review == "CHANGES_REQUESTED" and o_review != "CHANGES_REQUESTED":
+        out.append(("review", ("pr-review",)))
+    return out
+
+
 def cycle_github(now, p, quiet=False, claimed=False):
     import watch
     recs, lines = [], []
@@ -1114,6 +1142,7 @@ def cycle_github(now, p, quiet=False, claimed=False):
             continue
         new = pr_state_record(uid, ref, pr)
         recs.append(("pr.state", new))
+        f_recs = []
         try:
             f_recs, f_lines = feedback_records(snap, uid, ref, pr, p)
             recs += f_recs
@@ -1123,8 +1152,13 @@ def cycle_github(now, p, quiet=False, claimed=False):
         if ref in seen and _fp_core(seen[ref]) != _fp_core(fp):
             line = (f"pr {ref} ({uid}): {pr.get('state')}{' draft' if new['draft'] else ''} "
                     f"review={pr.get('reviewDecision') or '-'} ci={new['ci']}")
-            quiet = _fp_gate(seen[ref]) == _fp_gate(fp) and new["ci"] in ("pending", "none")
-            lines.append(Info(line) if quiet else line)
+            if quiet:  # printed only for a change no wait's or feedback wake's own event will carry
+                woke = any(op == "event" for op, _ in f_recs)
+                say = any(not (_pr_waited(snap, ref, kinds) or what == "review" and woke)
+                          for what, kinds in _pr_real_changes(seen[ref], fp))
+            else:
+                say = not (_fp_gate(seen[ref]) == _fp_gate(fp) and new["ci"] in ("pending", "none"))
+            lines.append(line if say else Info(line))
         seen[ref] = fp
     try:  # waits that drifted from the PR: a missing review wait, a CI wait pinned to an old head
         import aging
@@ -1271,7 +1305,7 @@ def cycle_sessions(now, p, quiet=False, claimed=False):
         lines.append(drift)
     lines += park_lines(p)
     lines += launch_lines(now, p)
-    lines += stuck_lines(p)
+    lines += stuck_lines(p, quiet=quiet)
     try:  # sessions ending leave worktrees and containers: announce new cleanup candidates here
         import housekeep
         import sweep
@@ -1340,13 +1374,33 @@ def resume_after_moot(snap, u, card):
     return out.get("resumed") or name, None
 
 
-def stuck_lines(p=None):
+STUCK_QUIET_MIN = 30  # a report or a merge this recent: the unit is settling, not stuck
+
+
+def stuck_defer(snap, u, now):
+    """Why the `all` stream holds a unit's stuck line for now, or None: its lead session is live (it may still set
+    the status itself), or it reported or had a PR merge within STUCK_QUIET_MIN."""
+    sess = (snap.get("sessions") or {}).get(u.get("session") or "")
+    if cl.session_live(sess, now):
+        return f"lead {u['session']} is {sess.get('state')}"
+    if any(str(n.get("text") or "").startswith("[report] ") and _since_min(now, n.get("ts")) < STUCK_QUIET_MIN
+           for n in u.get("notes") or []):
+        return f"reported within {STUCK_QUIET_MIN} min"
+    if any(str(x.get("state") or "").upper() == "MERGED" and _since_min(now, x.get("merged")) < STUCK_QUIET_MIN
+           for x in u.get("prs") or []):
+        return f"a PR merged within {STUCK_QUIET_MIN} min"
+    return None
+
+
+def stuck_lines(p=None, quiet=False):
     """Once per unit and reason: a waiting unit nothing will move (watch.unwatched: no wait a watcher resolves, or no
     open question for the owner). One that waits on the owner only because foundry closed its card as moot gets its
-    lead resumed here (Info); otherwise, or when that fails, the foreman resumes its lead or sets the real status."""
+    lead resumed here (Info); otherwise, or when that fails, the foreman resumes its lead or sets the real status.
+    quiet (the `all` stream): while stuck_defer holds, the line is Info and not marked said, so it prints later."""
     import watch
     p = p or _p()
     snap = cl.load()
+    now = cl.now()
     seen = set(_side("watch-stuck.json", []))
     apps = watch.known_apps(snap)
     lines, current = [], set()
@@ -1363,9 +1417,15 @@ def stuck_lines(p=None):
         if name:
             lines.append(Info(f"unit {u['id']} waiting_owner: card {card['id']} closed moot: resumed {name}"))
             continue
-        lines.append(f"unit {u['id']} {u['status']} waits on nothing that will move it ({why}): resume its lead "
-                     f"(`foundry unit resume {u['id']}`) or set its real status"
-                     + (f" (card {card['id']} closed moot; resume not done: {failed})" if failed else ""))
+        line = (f"unit {u['id']} {u['status']} waits on nothing that will move it ({why}): resume its lead "
+                f"(`foundry unit resume {u['id']}`) or set its real status"
+                + (f" (card {card['id']} closed moot; resume not done: {failed})" if failed else ""))
+        held = stuck_defer(snap, u, now) if quiet else None
+        if held:
+            current.discard(key)
+            lines.append(Info(f"{line} [held: {held}]"))
+            continue
+        lines.append(line)
     _side_write("watch-stuck.json", sorted(current))
     return lines
 
@@ -1389,6 +1449,7 @@ def target_lag_sets(snap, now, p):
 
 SYNC_REPEAT_MIN = 15  # a target's line again, for units that started lagging since it was said
 SYNC_PROBE_MIN = 45  # with its mcp-reconnect to-do open: a probe line at most this often
+SYNC_PRINT_MIN = 120  # the `all` stream prints a target's lag only past this; below it goes to watch.log
 
 
 def _since_min(now, ts):
@@ -1397,7 +1458,8 @@ def _since_min(now, ts):
 
 
 def target_sync_lines(now, p, claimed):
-    """The `all` stream's sync lines: one per target per lag episode, listing its units and the max lag. While the
+    """The `all` stream's sync lines: one per target per lag episode, listing its units and the max lag, once that
+    max is past SYNC_PRINT_MIN (below it an Info line at most every SYNC_REPEAT_MIN, and no episode yet). While the
     target's mcp-reconnect to-do is open only a probe line (one drain tells whether the server is back; silence would
     leave the to-do open for good). An episode lasts until the target's queue is empty, so a drain that puts items in
     flight and fails does not start a new one; state in watch-sync-targets.json (written by a claimed stream only)."""
@@ -1424,7 +1486,11 @@ def target_sync_lines(now, p, claimed):
                 lines.append(f"sync {target}: {what}; owner to-do mcp-reconnect:{target} is open: drain once to probe "
                              "the connection (a success closes the to-do)")
                 ent.update(probe=cl.iso(now), said=cl.iso(now), units=sorted(grown | set(ent.get("units") or [])))
-        elif not ent or (grown and _since_min(now, ent.get("said")) >= SYNC_REPEAT_MIN):
+        elif max(units.values()) <= SYNC_PRINT_MIN:  # logged only; an episode starts once the lag is past it
+            if _since_min(now, ent.get("logged")) >= SYNC_REPEAT_MIN:
+                lines.append(Info(f"sync {target}: {what}"))
+                ent.update(logged=cl.iso(now))
+        elif not ent.get("said") or (grown and _since_min(now, ent.get("said")) >= SYNC_REPEAT_MIN):
             lines.append(f"sync {target}: {what}")
             ent.update(said=cl.iso(now), units=sorted(grown | set(ent.get("units") or [])))
         new[target] = ent
@@ -1520,9 +1586,20 @@ def quiet_event(snap, e, p):
     as moot; `unit.ready` after such a close with auto_launch on while the stream launches the unit (queue: a `launch`
     line follows) or resumes its lead (waiting_owner: stuck_lines, which prints when it cannot); a report written
     after its unit was closed (done or cancelled; `after_close`, set when the report is journaled), which only confirms
-    it, while the unit stays closed. The event stays unconsumed (a parked lead wakes on it and reads it at start)."""
+    it, while the unit stays closed; an `outbox` item already sent, scheduled, dropped or unsent, or a review ask held
+    in a batch that is not due (its `outbox review-ask due` line comes when it is). A failed send, any other pending
+    item and an ask in a due batch print. The event stays unconsumed (a parked lead wakes on it and reads it at
+    start)."""
     import graph
     u = snap["units"].get(e.get("unit") or "") or {}
+    if e["kind"] == "outbox":
+        o = (snap.get("outbox") or {}).get(e.get("ref") or "")
+        if not o or o.get("state") not in ("pending", "failed"):
+            return True
+        if o["state"] == "failed" or o.get("kind") != "review-ask":
+            return False
+        import outbox
+        return not any(b["due"] for b in outbox.batches(snap, cl.now(), p) if o["oid"] in b["oids"])
     if e["kind"] == "decision.answered":
         return moot_card(snap, e.get("ref")) is not None
     if e["kind"] == "unit.ready":
@@ -1530,6 +1607,19 @@ def quiet_event(snap, e, p):
         return bool(p.get("auto_launch")) and u.get("status") in ("queue", "waiting_owner") \
             and moot_cleared(snap, u) is not None and bool(res) and str(e.get("ts") or "") >= str(res[-1].get("ts") or "")
     return e["kind"] == "report" and bool(e.get("after_close")) and u.get("status") in graph.CLOSED
+
+
+REPORT_LINE_MAX = 160
+
+
+def report_line(e):
+    """A report event as one stream line: the summary's first non-empty line, at most REPORT_LINE_MAX characters;
+    when anything is left out it ends with "…" and where the whole report is."""
+    summary = str(e.get("summary") or "").strip()
+    first = " ".join(next((x for x in summary.splitlines() if x.strip()), "").split())
+    if first == " ".join(summary.split()) and len(first) <= REPORT_LINE_MAX:
+        return first
+    return first[:REPORT_LINE_MAX - 1].rstrip() + f"… (foundry unit show {e['unit']})"
 
 
 def announce_events(said, persist=False, p=None):
@@ -1553,6 +1643,8 @@ def announce_events(said, persist=False, p=None):
             if quiet_event(snap, e, p):
                 cl.append_log("watch.log", {"stream": ALL, "info": line})
             else:
+                if e["kind"] == "report":
+                    line = f"event {e['unit']} report: {report_line(e)}"
                 print(f"[foundry {ALL}] {line}", flush=True)
     keep = {"session": key, "eids": sorted(said & {e["eid"] for e in open_})}
     if persist and keep != side:
