@@ -133,6 +133,60 @@ def _file_where(path, name, refs):
     return None
 
 
+def _real_dir(p):
+    return os.path.isdir(p) and not os.path.islink(p)
+
+
+def nested_repos(path, names):
+    """The git repositories under the untracked directories among names ("dir/sub/", relative to path).
+    git status lists one such repo as a single entry with a trailing slash; its contents are never listed."""
+    found = []
+    for name in names:
+        top = os.path.join(path, name.rstrip("/"))
+        if not _real_dir(top):
+            continue
+        for d, subs, files in os.walk(top):
+            if ".git" in subs or ".git" in files:
+                found.append(os.path.relpath(d, path) + "/")
+            subs[:] = [s for s in subs if s != ".git"]
+    return found
+
+
+def nested_pending(d):
+    """What the git repository at d holds that no remote has, as short reasons; [] when it is in sync with its
+    remote. Local remote-tracking refs are trusted (no fetch). Fails closed: a git call that fails is a reason."""
+    rc, st = git(d, "status", "--porcelain")
+    if rc:
+        return ["git status failed"]
+    out = [f"{len(st.splitlines())} uncommitted"] if st.strip() else []
+    rc, stash = git(d, "stash", "list")
+    out += ["git stash list failed"] if rc else [f"{len(stash.splitlines())} stash"] if stash.strip() else []
+    rc, remotes = git(d, "remote")
+    if rc or not remotes.strip():
+        out.append("no remote")
+    else:
+        rc, refs = git(d, "for-each-ref", "--format=%(refname:short)%09%(upstream)", "refs/heads")
+        lone = [ln.split("\t")[0] for ln in refs.splitlines() if not ln.partition("\t")[2]]
+        out += ["git for-each-ref failed"] if rc else ["no upstream: " + ", ".join(lone[:3])] if lone else []
+    rc, n = git(d, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes")
+    out += ["git rev-list failed"] if rc else [f"{n.strip()} unpushed"] if n.strip() not in ("", "0") else []
+    return out
+
+
+def _dir_summary(path, name):
+    """(summary, pending) for an untracked directory entry: the nested repos in it and what they hold."""
+    repos = nested_repos(path, [name])
+    if not repos:
+        return "new directory", False
+    parts, pending = [], False
+    for r in repos:
+        why = nested_pending(os.path.join(path, r))
+        pending = pending or bool(why)
+        label = "nested git repo" if r == name.rstrip("/") + "/" else f"nested git repo {r}"
+        parts.append(f"{label}: {', '.join(why)}" if why else f"{label}, in sync with its remote")
+    return "; ".join(parts), pending
+
+
 def _file_summary(path, xy, name):
     if xy == "??":
         try:
@@ -162,6 +216,10 @@ def proof(path, pr_url=None, pr_head=None):
     for xy, name in ents:
         if xy == "??" and is_memo(name):
             out["memo"].append(name)
+        elif xy == "??" and _real_dir(os.path.join(path, name.rstrip("/"))):
+            summary, pending = _dir_summary(path, name)
+            out["files"].append({"path": name, "status": "??", "where": None, "summary": summary,
+                                 "pending": pending})
         else:
             out["files"].append({"path": name, "status": xy.strip(), "where": _file_where(path, name, refs),
                                  "summary": _file_summary(path, xy, name)})
@@ -188,7 +246,8 @@ def proof(path, pr_url=None, pr_head=None):
 
 def nowhere(p):
     """One line for the owner's proposal: the changes found nowhere else, else None."""
-    files = [f"{f['path']} {f['summary']}" for f in p.get("files") or [] if not f.get("where")]
+    lost = sorted((f for f in p.get("files") or [] if not f.get("where")), key=lambda f: not f.get("pending"))
+    files = [f"{f['path']} {f['summary']}" for f in lost]  # nested repos with pending work first: the cut is 8
     commits = [f"{c['sha'][:8]} {c['subject']}" for c in p.get("commits") or [] if not c.get("where")]
     if p.get("error"):
         return p["error"]
@@ -199,13 +258,20 @@ def nowhere(p):
 
 
 def archive(path, p):
-    """Back up what removal would drop: the memo files (tar), the unique commits (format-patch) and the proof."""
+    """Back up what removal would drop: the memo files (tar), untracked directories copied whole under tree/
+    (a nested repo's .git included), the unique commits (format-patch) and the proof. Raises OSError or
+    tarfile.TarError when a copy fails, before anything is deleted."""
+    import shutil
     repo = os.path.basename(os.path.dirname(os.path.realpath(path)))
     d = cl.path(os.path.join("archive", f"{repo}-{os.path.basename(path)}-{cl.now().strftime('%Y%m%d%H%M%S')}"))
     os.makedirs(d, exist_ok=True)
     with tarfile.open(os.path.join(d, "files.tar"), "w") as t:
         for name in p.get("memo") or []:
-            t.add(os.path.join(path, name), arcname=name)
+            src = os.path.join(path, name.rstrip("/"))
+            if _real_dir(src):
+                shutil.copytree(src, os.path.join(d, "tree", name.rstrip("/")), symlinks=True)
+            else:
+                t.add(src, arcname=name)
     for i, c in enumerate(p.get("commits") or [], 1):
         git(path, "format-patch", "-1", c["sha"], "-o", os.path.join(d, "patches"), "--start-number", str(i))
     with open(os.path.join(d, "proof.json"), "w") as f:
