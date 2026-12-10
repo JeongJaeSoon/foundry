@@ -1,4 +1,4 @@
-"""0.1.176: the github stream reads PRs by tier (fast for what a lead or the owner waits on, backed off when idle,
+"""0.1.177: the github stream reads PRs by tier (fast for what a lead or the owner waits on, backed off when idle,
 rare once merged or closed), keeps review threads across a fallback read, and spends conditional requests."""
 
 import datetime as dt
