@@ -60,6 +60,7 @@
  "reply_sep": "--- 스레드 답글 ---",
  "no_slack_id": "Slack id 없음",
  "already_reminded": "이미 리마인드",
+ "ask_not_due": "리뷰 의뢰가 예약 중이거나 보낸 지 얼마 안 됨",
  "draft_question": "{title} ({date}) 초안을 게시할까요?",
  "opt_post": "게시",
  "opt_post_desc": "승인하면 dispatcher 가 보낸다 (22:00–08:00 은 08:00 예약)",

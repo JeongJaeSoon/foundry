@@ -235,6 +235,32 @@ class ReviewGaps(Base):
         self.assertEqual(again["reminders"], [])
         self.assertIn("alice: example-org/app#7 (이미 리마인드)", again["skipped"])
 
+    NOT_DUE = "alice: example-org/app#7 (리뷰 의뢰가 예약 중이거나 보낸 지 얼마 안 됨)"
+
+    def ask(self):
+        self.foundry("unit", "new", "--id", "alpha", "--title", "Alpha")
+        _, ask = self.foundry("outbox", "add", "alpha", "--channel", CH, "--kind", "review-ask", "--pr",
+                              "example-org/app#7", "--to", ALICE, "--text",
+                              f"<@{ALICE}> example-org/app#7 のレビューをお願いします")
+        return ask["oid"]
+
+    def test_0174_a_scheduled_ask_gets_no_reminder_draft(self):
+        self.foundry("outbox", "done", self.ask(), "--ts", "Q123SCHEDULED", "--post-at", "2026-11-19T09:00:00+09:00")
+        _, out = self.foundry("report", "review-gaps", "--remind", "--json")
+        self.assertEqual(out["reminders"], [])
+        self.assertIn(self.NOT_DUE, out["skipped"])
+        # its real ts never recorded: from a day past the post time on, it stops holding the reminder back
+        _, later = self.at("2026-11-20T10:00:00+09:00", "report", "review-gaps", "--remind", "--json")
+        self.assertEqual([i["login"] for i in later["reminders"]], ["alice"])
+
+    def test_0174_a_recently_posted_ask_gets_its_reminder_after_the_interval(self):
+        self.foundry("outbox", "done", self.ask(), "--ts", "1731891600.123456")
+        _, out = self.foundry("report", "review-gaps", "--remind", "--json")
+        self.assertEqual(out["reminders"], [])
+        self.assertIn(self.NOT_DUE, out["skipped"])
+        _, later = self.at("2026-11-20T10:00:00+09:00", "report", "review-gaps", "--remind", "--json")
+        self.assertEqual([i["login"] for i in later["reminders"]], ["alice"])
+
 
 class ReleaseGaps(Base):
     def test_unreleased_and_dev_only_with_age(self):

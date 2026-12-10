@@ -117,13 +117,14 @@ class SyncTargets(InProc):
         self.at(minutes)
         return self.cycle("sync", quiet=quiet)
 
+    # 0.1.174: the `all` stream prints a target's lag only past watchers.SYNC_PRINT_MIN (120), so these run later.
     def test_five_units_behind_on_one_target_are_one_line(self):
-        self.assertEqual(self.sync_at(40), ["[foundry sync] sync obs: 5 unit(s) behind, max 40 min (> 30): "
-                                            "u1, u2, u3, u4, u5"])
-        self.assertEqual(self.sync_at(41), [])
-        self.assertEqual(self.sync_at(90), [])
+        self.assertEqual(self.sync_at(121), ["[foundry sync] sync obs: 5 unit(s) behind, max 121 min (> 30): "
+                                             "u1, u2, u3, u4, u5"])
+        self.assertEqual(self.sync_at(122), [])
+        self.assertEqual(self.sync_at(190), [])
         out = self.up_check()
-        self.assertEqual(out["sync_lags"], {"obs": {"units": list(self.UNITS), "max_min": 90}})
+        self.assertEqual(out["sync_lags"], {"obs": {"units": list(self.UNITS), "max_min": 190}})
 
     def test_with_the_reconnect_todo_open_only_a_probe_line_every_45_minutes(self):
         self.todo()
@@ -142,21 +143,21 @@ class SyncTargets(InProc):
             self.assertEqual(json.load(f), {})
 
     def test_a_failed_drain_is_the_same_episode_and_more_units_are_said_again_rate_limited(self):
-        self.assertEqual(len(self.sync_at(40)), 1)
-        self.at(45)
+        self.assertEqual(len(self.sync_at(125)), 1)
+        self.at(130)
         with self.env_on():
             batches = sync.drain()
-        self.assertEqual(self.sync_at(46), [])  # in flight: not lagging, still queued
+        self.assertEqual(self.sync_at(131), [])  # in flight: not lagging, still queued
         with self.env_on():
             for b in batches:
                 sync.fail(b["batch"], "cloud id not granted")  # an argument error: no to-do
-        self.assertEqual(self.sync_at(50), [])  # the lag is back with the same units
+        self.assertEqual(self.sync_at(135), [])  # the lag is back with the same units
         self.foundry("unit", "new", "--id", "u6", "--title", "U6")
         self.queue("u6", at=21)
-        self.assertEqual(self.sync_at(51), [])  # u6 is new, but the target was said 11 min ago
-        self.assertEqual(self.sync_at(56), ["[foundry sync] sync obs: 6 unit(s) behind, max 56 min (> 30): "
-                                            "u1, u2, u3, u4, u5, u6"])
-        self.assertEqual(self.sync_at(80), [])
+        self.assertEqual(self.sync_at(136), [])  # u6 is new, but the target was said 11 min ago
+        self.assertEqual(self.sync_at(141), ["[foundry sync] sync obs: 6 unit(s) behind, max 141 min (> 30): "
+                                             "u1, u2, u3, u4, u5, u6"])
+        self.assertEqual(self.sync_at(165), [])
 
     def test_the_per_kind_sync_stream_says_each_unit(self):
         lines = self.sync_at(40, quiet=False)
@@ -352,14 +353,17 @@ class MootQuiet(t167.AllStream):
         lines, _, _ = self.flow(auto_launch=False)
         self.assertEqual(lines, ["[foundry all] event alpha unit.ready: unit alpha is ready: its last blocker resolved"])
 
-    def test_a_running_lead_or_a_failed_resume_is_said(self):
+    def test_a_running_lead_is_not_resumed_and_its_line_waits_for_it(self):
+        # 0.1.174: while the lead session is live the `all` stream logs the line instead (test_lifecycle_01174).
         self.record("session.bind", name="lead-alpha", session_id="sid-1")
         self.record("session.state", name="lead-alpha", state="running")
         lines, res, _ = self.flow()
         res.assert_not_called()
-        self.assertEqual(len(lines), 1)
-        self.assertIn("unit alpha waiting_owner waits on nothing that will move it", lines[0])
-        self.assertIn("(card d-1 closed moot; resume not done: its lead lead-alpha is running: message it)", lines[0])
+        self.assertEqual(lines, [])
+        held = [x for x in self.logged() if "waits on nothing that will move it" in x]
+        self.assertTrue(held, self.logged())
+        self.assertIn("(card d-1 closed moot; resume not done: its lead lead-alpha is running: message it)", held[0])
+        self.assertIn("[held: lead lead-alpha is running]", held[0])
 
     def test_without_park_waiting_leads_the_lead_is_not_resumed(self):
         lines, res, stop = self.flow(park=False)

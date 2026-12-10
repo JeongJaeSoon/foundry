@@ -352,7 +352,8 @@ _LAST_SEARCH = [float("-inf")]
 
 def pr_cycle(p=None, now=None, dedupe=False):
     """One pass: file due reminders, open due owner cards, apply answered drop cards. Returns stream lines; those
-    already applied (drops, withdrawn merge requests, closed cards) are watchers.Info. dedupe (the claimed `all`
+    already applied (drops, withdrawn merge requests, closed cards, a filed reminder: its outbox event wakes the
+    foreman) are watchers.Info. dedupe (the claimed `all`
     stream): a late scheduled ask is said once per foreman session (watch-late-asks.json)."""
     import decide
     import factory
@@ -405,8 +406,8 @@ def pr_cycle(p=None, now=None, dedupe=False):
                                     [w for w in to if w])
                 if rec["oid"] not in (snap.get("outbox") or {}):
                     recs.append(("outbox.add", rec))
-                    lines.append(f"pr {ref} ({uid}): no review for {p['review'].get('remind_business_days', 1)} "
-                                 "business day(s): reminder filed in the ask thread")
+                    lines.append(Info(f"pr {ref} ({uid}): no review for {p['review'].get('remind_business_days', 1)} "
+                                      "business day(s): reminder filed in the ask thread"))  # its outbox event says it
             elif act == "ask-pending":
                 for o in late_asks(snap, t):
                     if ref not in (o.get("prs") or []):

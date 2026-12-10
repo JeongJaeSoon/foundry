@@ -134,7 +134,7 @@ class AllStream(tf.Base):
     def test_an_unconsumed_event_is_printed_once_per_foreman_session(self):
         self.record("event", eid="ev-r1", unit="alpha", wid=None, kind="report", ref=None,
                     summary="lead done:\n  PR opened")
-        want = ["[foundry all] event alpha report: lead done: PR opened"]
+        want = ["[foundry all] event alpha report: lead done:… (foundry unit show alpha)"]  # 0.1.174: one line
         self.assertEqual(self.run_all()[0], want)  # five ticks, one line
         self.assertEqual(self.run_all()[0], [])  # 0.1.172: a re-armed stream does not repeat it to the same foreman
         self.record("foreman.current", session="S2", source="clear")

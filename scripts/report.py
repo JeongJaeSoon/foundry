@@ -1143,9 +1143,28 @@ def on_answer(cid):
 
 # ---------- review reminders ----------
 
+def ask_not_due(snap, ref, now, p):
+    """A review ask about ref was posted, or is scheduled in Slack with no real ts yet, less than
+    review.remind_business_days before now (a scheduled one counts from its post time, else from when it was filed,
+    so one whose ts never got recorded stops blocking): too early for a reminder. A still-queued ask is not: the
+    reminder replaces it."""
+    import aging
+    import factory
+    import outbox
+    days = (p.get("review") or {}).get("remind_business_days", 1)
+    zone = factory._zone(p)
+    for o in aging._asks(snap, ref, ("review-ask",)):
+        at = outbox.posted_at(o) or (outbox.scheduled_pending(o)
+                                     and (cl.parse_ts(o.get("post_at")) or cl.parse_ts(o.get("closed"))))
+        if at and (at > now or factory.business_hours(at, now, zone) / 24 < days):
+            return True
+    return False
+
+
 def remind_items(groups, p, snap, now=None):
     """One reminder per reviewer with a Slack id: their unanswered requests and stale approvals, skipping a PR at
-    a head this reviewer was already reminded about and any PR reminded to them in the last 24 hours."""
+    a head this reviewer was already reminded about, any PR reminded to them in the last 24 hours, and a PR whose
+    review ask is not due for a reminder yet (ask_not_due)."""
     now = now or cl.now()
     people = {x.get("login"): x for x in (p.get("review") or {}).get("people") or []}
     sent = []
@@ -1165,6 +1184,9 @@ def remind_items(groups, p, snap, now=None):
             continue
         keep = []
         for g in xs:
+            if ask_not_due(snap, g["ref"], now, p):
+                skipped.append(f"{login}: {g['ref']} ({T('ask_not_due')})")
+                continue
             again = [t for who, heads, t in sent if who == login and g["ref"] in heads
                      and (heads[g["ref"]] == g.get("head") or (t and (now - t).total_seconds() < 24 * 3600))]
             (skipped.append(f"{login}: {g['ref']} ({T('already_reminded')})") if again else keep.append(g))
