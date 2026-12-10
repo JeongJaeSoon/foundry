@@ -379,11 +379,16 @@ def pre_tool_use(inp):
             ov = sg.broadcast_override(ti, fresh["send_overrides"], t)
             why = (None if ov else sg.broadcast_decision(ti)) or sg.quiet_decision(
                 tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
-            why = why or sg.dedup_decision(keys, fresh["sends"], t, cfg, sg.post_time(tool, ti, t))
+            # A marker whose call another hook refused never gets a settling event: free it on the transcript's word.
+            stale = [k for k in keys if (fresh["sends"].get(k) or {}).get("state") == "pending"
+                     and sg.refused_unrun(fresh["sends"][k])]
+            freed = send_records(stale, kind, "released", ti, tool)
+            sends = {k: v for k, v in fresh["sends"].items() if k not in stale}
+            why = why or sg.dedup_decision(keys, sends, t, cfg, sg.post_time(tool, ti, t))
             if why:
-                return why, []
+                return why, freed
             used = [("send.override.use", {"id": ov})] if ov and sg.broadcast_decision(ti) else []
-            return why, send_records(keys, kind, "pending", ti, tool) + used
+            return why, freed + send_records(keys, kind, "pending", ti, tool, sg.call_origin(inp)) + used
 
         why, _ = cl.transact(decide)
         for w in warnings:
@@ -433,12 +438,13 @@ def signed(ti):
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 
 
-def send_records(keys, kind, state, ti, tool):
+def send_records(keys, kind, state, ti, tool, origin=None):
     text = ti.get("message") or ti.get("text") or ti.get("initial_comment") or ""
     post = sg.post_time(tool, ti, cl.now()) if str(tool).endswith("schedule_message") else None
     return [("send.record", {"key": k, "state": state, "channel": ti.get("channel_id"), "thread": ti.get("thread_ts"),
                              "kind": sg.key_kind(k, kind), "tool": tool, "prs": cl.norm_pr(text),
-                             "tickets": cl.tickets(text), **({"post_at": post.isoformat()} if post else {})})
+                             "tickets": cl.tickets(text), **({"post_at": post.isoformat()} if post else {}),
+                             **(origin or {})})
             for k in keys]
 
 

@@ -3,6 +3,7 @@
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 
 from foundrylib import norm_pr, parse_ts, send_window, zone
@@ -282,6 +283,43 @@ def dedup_decision(keys, sends, t, cfg, post=None):
                     "result could not be read. Check the channel first; a retry is allowed after a few minutes.")
         return f"Duplicate Slack send blocked: the same message (key {key}) is being sent right now."
     return None
+
+
+def call_origin(inp):
+    """Where a send call's outcome is written: its tool_use_id and the transcripts that may hold its tool_result (a
+    subagent's own file next to the session's, as Claude Code lays them out)."""
+    tid, path = inp.get("tool_use_id"), inp.get("transcript_path")
+    if not tid or not path:
+        return {}
+    paths = [path]
+    if inp.get("agent_id") and inp.get("session_id"):
+        paths.append(os.path.join(os.path.dirname(path), inp["session_id"], "subagents",
+                                  f"agent-{inp['agent_id']}.jsonl"))
+    return {"tool_use_id": tid, "transcripts": paths}
+
+
+def refused_unrun(rec):
+    """True only when the transcript of the call behind a pending send shows that call refused before it ran (another
+    PreToolUse hook denied it: no foundry event ever settles that marker). No transcript entry, a result that ran, or
+    an unreadable file keep it pending."""
+    tid = rec.get("tool_use_id")
+    for p in (rec.get("transcripts") or []) if tid else []:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if tid not in line or '"tool_result"' not in line:
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    content = ((e.get("message") or {}).get("content") if isinstance(e, dict) else None) or []
+                    if any(isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") == tid
+                           for c in content if isinstance(content, list)):
+                        return (e.get("permissionDecision") or {}).get("decision") == "reject"
+        except OSError:
+            continue
+    return False
 
 
 def _text_of(resp):
