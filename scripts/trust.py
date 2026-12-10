@@ -22,8 +22,10 @@ import foundrylib as cl  # noqa: E402
 KEEP_BACKUPS = 20
 
 
-def config_file():
-    d = os.environ.get("CLAUDE_CONFIG_DIR")
+def config_file(config_dir=None):
+    """The .claude.json Claude Code reads under config_dir: "" the default (~/.claude.json), None this process's
+    CLAUDE_CONFIG_DIR."""
+    d = os.environ.get("CLAUDE_CONFIG_DIR") if config_dir is None else config_dir
     return os.path.join(d, ".claude.json") if d else os.path.expanduser("~/.claude.json")
 
 
@@ -54,13 +56,12 @@ def _read(f):
     return data
 
 
-def _rewrite(change, holds):
-    """Apply change(projects) -> bool to the config file; (wrote, backup).
+def _rewrite(change, holds, f):
+    """Apply change(projects) -> bool to the config file f; (wrote, backup).
 
     Claude Code writes the same file without our lock: the stamp (mtime, size) read with the data is
     re-checked just before the replace, and holds(projects) is re-read after it. Either check failing
     starts over from a fresh read, up to ATTEMPTS times; then RuntimeError."""
-    f = config_file()
     if not os.path.exists(f):
         return False, None
     with open(cl.path("trust.lock"), "a") as lk:
@@ -90,9 +91,11 @@ def _rewrite(change, holds):
         raise RuntimeError(f"{f} kept changing under the trust write ({ATTEMPTS} attempts)")
 
 
-def register(path, unit):
-    """Trust exactly this worktree. Returns 'registered' | 'present' | 'no-config' | 'failed'."""
+def register(path, unit, config_dir=None):
+    """Trust exactly this worktree in config_dir's .claude.json (None: this process's). Returns 'registered' |
+    'present' | 'no-config' | 'failed'."""
     key = os.path.realpath(path)
+    f = config_file(config_dir)
 
     def trusted(projects):
         entry = projects.get(key)
@@ -105,15 +108,15 @@ def register(path, unit):
         projects[key] = {**(entry if isinstance(entry, dict) else {}), "hasTrustDialogAccepted": True}
         return True
 
-    if not os.path.exists(config_file()):
+    if not os.path.exists(f):
         return "no-config"
     try:
-        wrote, backup = _rewrite(change, trusted)
+        wrote, backup = _rewrite(change, trusted, f)
     except (OSError, ValueError, RuntimeError) as e:
         cl.append_log("trust.log", {"op": "register", "path": key, "error": str(e)[:300]})
         return "failed"
     if wrote:
-        cl.append("trust.register", unit=unit, path=key, file=config_file(), backup=backup)
+        cl.append("trust.register", unit=unit, path=key, file=f, backup=backup)
         return "registered"
     return "present"
 
@@ -124,20 +127,23 @@ def registered_by_us(key):
 
 
 def unregister(path, unit=None):
-    """Remove the key only when foundry added it (an owner's own entry stays). Returns True when removed."""
+    """Remove the key only when foundry added it (an owner's own entry stays), from the file it was written to (a
+    lead's config dir may differ from this process's). Returns True when removed."""
     key = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))
-    if not registered_by_us(key) or not os.path.exists(config_file()):
+    rec = (cl.load().get("trust") or {}).get(key)
+    f = (rec or {}).get("file") or config_file()
+    if rec is None or not os.path.exists(f):
         return False
     try:
         wrote, backup = _rewrite(lambda projects: projects.pop(key, None) is not None,
-                                 lambda projects: key not in projects)
+                                 lambda projects: key not in projects, f)
     except (OSError, ValueError, RuntimeError) as e:
         cl.append_log("trust.log", {"op": "unregister", "path": key, "error": str(e)[:300]})
         return False
     if wrote:
-        cl.append("trust.unregister", unit=unit, path=key, file=config_file(), backup=backup)
+        cl.append("trust.unregister", unit=unit, path=key, file=f, backup=backup)
     else:  # already gone from the file: forget it so the rollback stops retrying it
-        cl.append("trust.unregister", unit=unit, path=key, file=config_file(), backup=None, note="absent")
+        cl.append("trust.unregister", unit=unit, path=key, file=f, backup=None, note="absent")
     return wrote
 
 

@@ -553,7 +553,7 @@ def session_start(inp):
     side = False
     if caller == roles.FOREMAN and source == "resume":
         try:
-            side = launcher.keeps_current(snap, sid, launcher.list_agents(all_=True))
+            side = launcher.keeps_current(snap, sid, launcher.foreman_entries(snap))
         except Exception as e:  # cannot tell: it becomes current, as every foreman start did before
             log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
     if side:
@@ -561,7 +561,8 @@ def session_start(inp):
     if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
     if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
-        records.append(("foreman.current", {"session": sid, "source": source}))
+        records.append(("foreman.current", {"session": sid, "source": source,
+                                            "config_dir": launcher.current_config_dir()}))
     if unit:
         lead_type = "foundry:line-lead" if caller == roles.LEAD else "foundry:shop-boss"
         records.append(("session.bind", {"name": roles.session_name(lead_type, unit), "session_id": sid,
@@ -577,6 +578,8 @@ def session_start(inp):
     if caller in (roles.LEAD, roles.BOSS):
         return lead_session_start(snap, unit, role)
     parts = [recovery_brief(snap)]
+    if caller == roles.FOREMAN:
+        parts += ["[foundry] " + w for w in launcher.config_dir_warnings(snap)]
     if source in ("clear", "compact", "resume"):
         # The reload half of handoff -> /clear -> restart: state, not the old transcript, is the context.
         parts.append(handoff.render(snap, handoff.ORCH))

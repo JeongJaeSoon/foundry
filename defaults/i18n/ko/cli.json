@@ -2,6 +2,8 @@
  "ci_wait_monitor": "CI 대기 (monitor)",
  "ci_wait_monitor_what": "CI 대기 (monitor): {what}",
  "command_folded": "(명령)",
+ "config_dir_mismatch": "이 foreman 의 Claude 설정 디렉터리는 {here} 이지만, 실행 중인 lead 는 {dirs} 에서 돌고 있습니다. foundry 는 각 lead 를 자기 디렉터리에서 조회·재개·정지하지만, foreman 은 하나만 두세요.",
+ "config_dir_set": "CLAUDE_CONFIG_DIR 이 설정되어 있습니다 ({dir}). lead 가 이를 물려받고, `claude agents` 는 이 디렉터리의 세션만 보여 줍니다. owner 에게 이 변수를 해제한 셸 (`unset CLAUDE_CONFIG_DIR`, $HOME/.claude 지정 아님) 에서 foreman 을 다시 시작해 달라고 요청하세요.",
  "cost_total": "누적 ${usd}",
  "h_auto_closed": "자동 종료",
  "h_cost": "비용",

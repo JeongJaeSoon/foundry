@@ -2,6 +2,8 @@
  "ci_wait_monitor": "CI 待ち (monitor)",
  "ci_wait_monitor_what": "CI 待ち (monitor): {what}",
  "command_folded": "(コマンド)",
+ "config_dir_mismatch": "この foreman の Claude 設定ディレクトリは {here} ですが、稼働中の lead は {dirs} で動いています。foundry は各 lead を自分のディレクトリで一覧・再開・停止しますが、foreman は 1 つにしてください。",
+ "config_dir_set": "CLAUDE_CONFIG_DIR が設定されています ({dir})。lead はこれを引き継ぎ、`claude agents` はこのディレクトリのセッションしか表示しません。owner に、未設定のシェル (`unset CLAUDE_CONFIG_DIR`。$HOME/.claude を指定しない) から foreman を再起動するよう依頼してください。",
  "cost_total": "累計 ${usd}",
  "h_auto_closed": "自動クローズ",
  "h_cost": "コスト",
