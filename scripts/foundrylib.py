@@ -489,6 +489,8 @@ def _apply(s, r):
                 u["status"] = "waiting_others" if u["waits"] else "in_progress"
     elif op == "send.record":
         s["sends"][r["key"]] = {k: r.get(k) for k in ("key", "state", "channel", "thread", "kind", "tool", "post_at")} | {"ts": ts}
+        if r.get("tool_use_id"):
+            s["sends"][r["key"]] |= {"tool_use_id": r["tool_use_id"], "transcripts": r.get("transcripts") or []}
     elif op == "send.override":
         s["send_overrides"].append({k: r.get(k) for k in ("channel", "until", "reason", "kind", "thread", "id") if k in r})
     elif op == "send.override.use":
