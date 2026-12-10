@@ -21,8 +21,10 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tarfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -478,15 +480,40 @@ def remove_proven(path, by, reason):
         return remove_worktree(path, by, reason)
     if not worktree_safe(f):
         return "refused: re-check failed"
-    d = wtproof.archive(path, p)
-    _drop(path, p["memo"])
+    d, why = _backup_and_drop(path, p, by, reason)
+    if why:
+        return f"refused: {why}"
     res = remove_worktree(path, by, reason)
     return f"{res} (backup {d})"
 
 
+def _backup_and_drop(path, p, by, reason, quote=None):
+    """Archive p's leftovers, then delete them; (backup dir, None), or (dir or None, why) after journaling hk.refused.
+    A failed copy deletes nothing; a failed delete names the backup that already holds everything."""
+    try:
+        d = wtproof.archive(path, p)
+    except (OSError, tarfile.TarError) as ex:
+        why = f"backup failed: {ex}"
+        cl.append("hk.refused", target=path, by=by, reason=reason, why=why, procs=[])
+        return None, why
+    if quote is not None:
+        cl.append("hk.discarded", target=path, by=by, reason=reason, quote=quote, files=p["memo"], backup=d)
+    try:
+        _drop(path, p["memo"])
+    except OSError as ex:
+        why = f"delete failed after backup {d}: {ex}"
+        cl.append("hk.refused", target=path, by=by, reason=reason, why=why, procs=[], backup=d)
+        return d, why
+    return d, None
+
+
 def _drop(path, names):
     for name in names:
-        os.remove(os.path.join(path, name))
+        full = os.path.join(path, name.rstrip("/"))
+        if os.path.isdir(full) and not os.path.islink(full):
+            shutil.rmtree(full)  # an untracked nested repo or directory: os.remove would fail on it
+        else:
+            os.remove(full)
     for top in sorted({n.split("/", 1)[0] for n in names if "/" in n}):
         for sub, _, _ in sorted(os.walk(os.path.join(path, top)), reverse=True):  # directories left empty
             try:
@@ -498,8 +525,9 @@ def _drop(path, names):
 def discard_untracked(path, by, reason, quote):
     """remove_worktree for a worktree whose only leftovers are untracked files, on the owner's quoted words: refused
     while a process uses it, and on any tracked change or a git status failure; the untracked files are backed up
-    under archive/ and journaled (hk.discarded with the quote) before they are deleted. Gitignored files are left to
-    `git worktree remove` as before; nothing is forced."""
+    under archive/ and journaled (hk.discarded with the quote) before they are deleted. An untracked nested git repo
+    holding work no remote has (uncommitted, unpushed, stashed, no upstream) refuses the whole removal; one in sync is
+    copied whole and deleted. Gitignored files are left to `git worktree remove` as before; nothing is forced."""
     procs = users(path, fresh=True)
     if procs is None or procs:
         return remove_worktree(path, by, reason)  # refuses and journals hk.refused
@@ -512,9 +540,19 @@ def discard_untracked(path, by, reason, quote):
     names = [n for _, n in ent]
     if not names:
         return remove_worktree(path, by, reason)
-    d = wtproof.archive(path, {"memo": names, "commits": [], "quote": quote})
-    cl.append("hk.discarded", target=path, by=by, reason=reason, quote=quote, files=names, backup=d)
-    _drop(path, names)
+    pending = {}
+    for r in wtproof.nested_repos(path, names):
+        why = wtproof.nested_pending(os.path.join(path, r))
+        if why:
+            pending[r] = why
+    if pending:
+        why = "nested git repo with work no remote has: " + "; ".join(f"{r} ({', '.join(w)})"
+                                                                     for r, w in pending.items())
+        cl.append("hk.refused", target=path, by=by, reason=reason, why=why, procs=[], nested=pending)
+        return f"refused: {why}"
+    d, why = _backup_and_drop(path, {"memo": names, "commits": [], "quote": quote}, by, reason, quote)
+    if why:
+        return f"refused: {why}"
     res = remove_worktree(path, by, reason)
     return f"{res} (backup {d})"
 
