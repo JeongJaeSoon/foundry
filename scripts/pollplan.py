@@ -152,7 +152,7 @@ def plan(snap, refs, seen, tiers, marks, now, p, level="ok"):
 def after_read(tiers, ref, old_fp, new_fp, now, tier, marks):
     """Record one read: a change (or a refresh mark) resets the PR to fast, no change backs it off a step."""
     ent = tiers.setdefault(ref, {})
-    if tier == "forced" or (old_fp and core(old_fp) != core(new_fp)):
+    if tier == "forced" or not old_fp or core(old_fp) != core(new_fp):  # a first look counts as a change
         ent["changed"] = cl.iso(now)
         ent["idle"] = 0
     elif tier in ("slow", "done"):
