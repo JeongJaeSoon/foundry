@@ -100,6 +100,10 @@ class StateDirGlob(unittest.TestCase):
     def test_doubled_slashes_do_not_hide_a_glob(self):
         self.assertTrue(self.hit("cat /Users//s*/.l*//state/f*/x"))
 
+    def test_recursive_and_slash_brace_globs_stay_refused(self):
+        self.assertTrue(self.hit("rm /Users/*/.local/**/prefs.json"))
+        self.assertTrue(self.hit("rm /Users/someone/{.local/state/foundry,tmp}/prefs.json"))
+
     def test_regex_word_is_not_a_state_write(self):
         self.assertFalse(self.hit("grep -E '/[a-z]+/' /tmp/x/log.txt"))
         self.assertFalse(self.hit("sed -n '/[a-z]+/p' /tmp/x/log.txt"))
@@ -154,6 +158,19 @@ class DenyThenSimilar(Base):
         self.assertTrue(triage.file_form("foundry unit report alpha --text-file r.md", d))
         self.assertFalse(triage.file_form("foundry unit checkpoint alpha --note-file r.md", d))
         self.assertFalse(triage.file_form("foundry unit report alpha --text 'y'", d))
+
+    def test_file_form_on_a_denial_cut_inside_its_quote(self):
+        d = {"command": 'foundry unit report alpha --text "a long report that was cut mid', "reason": "no"}
+        self.assertTrue(triage.file_form("foundry unit report alpha --text-file r.md", d))
+
+    def test_gate_tag_after_a_foundry_prefix_is_skipped(self):
+        self.deny(f"curl -X POST {self.URL}", "[foundry] [head pin] precondition not met yet")
+        self.assertIsNone(self.bash(f"curl -s -d a {self.URL}"))
+        self.assertEqual(self.nearmisses(), [])
+
+    def test_guarded_programs_keep_warning_across_verbs(self):
+        self.assertFalse(triage._subcommands_differ("gh api repos/o/r/pulls/5/merge", "gh pr merge 5", "gh"))
+        self.assertTrue(triage._subcommands_differ("orca tab close", "orca mouse down", "orca"))
 
 
 class FalsePositiveLabels(unittest.TestCase):

@@ -247,6 +247,9 @@ def _glob_reaches(p, prefix, root):
     or awk fragment that merely starts with `/` and a glob character does not count."""
     if prefix.startswith(root + "/") or prefix == root:
         return True
+    if "**" in p or re.search(r"\{[^{}]*/[^{}]*\}", p):
+        # `**` and a brace group spanning a `/` shift components: keep the plain prefix rule for them
+        return root.startswith(prefix)
     pat = [c for i, c in enumerate(p.lower().split("/")) if c or i == 0]  # `//` names the same dir as `/`
     parts = root.lower().split("/")
     n = min(len(pat), len(parts))

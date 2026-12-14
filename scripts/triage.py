@@ -82,7 +82,11 @@ def signature(cmd):
 
 
 def _subcommands_differ(cmd, denied, prog):
-    """Both commands run `prog` with a known subcommand and share none: a different act, not a retry."""
+    """Both commands run `prog` with a known subcommand and share none: a different act, not a retry. Not for
+    git/gh/foundry, where another verb can do the denied act (`gh pr merge` refused, then `gh api .../merge`)."""
+    import gitpolicy
+    if prog in gitpolicy.GUARDED:
+        return False
     subs = []
     for c in (cmd, denied):
         acts = _acts(c or "")
@@ -247,9 +251,13 @@ STATE_GATE_TAGS = ("[owner order]", "[head pin]", "[review]", "[author]", "[tag-
 def file_form(cmd, denial):
     """The denied command passed prose inline (--text ...) and this one is the same act with the file form."""
     try:
-        mine, theirs = shlex.split(cmd), shlex.split(denial.get("command") or "")
+        mine = shlex.split(cmd)
     except ValueError:
         return False
+    try:
+        theirs = shlex.split(denial.get("command") or "")
+    except ValueError:  # a stored denial is cut, often inside the long quoted prose itself
+        theirs = (denial.get("command") or "").split()
     flags = [f for f in PROSE_FLAGS if f in theirs and f + "-file" in mine]
     if not flags:
         return False
@@ -263,7 +271,10 @@ def pre_tool_use(inp, snap, ctx):
         return None
     cmd = (ctx.get("input") or {}).get("command") or ""
     for d in reversed(recent_denials(snap, ctx["unit"])):
-        if (d.get("reason") or "").lstrip().startswith(STATE_GATE_TAGS):
+        reason = (d.get("reason") or "").lstrip()
+        if reason.startswith("[foundry]"):
+            reason = reason[len("[foundry]"):].lstrip()
+        if reason.startswith(STATE_GATE_TAGS):
             continue
         if d.get("tool") == "Bash" and similar(cmd, d.get("command")) and not follows_correction(cmd, d) \
                 and not fixes_shape(cmd, d) and not file_form(cmd, d):
