@@ -10,6 +10,7 @@ A lead or shop-boss session (`claude --bg`) never blocks on tier 3: the request 
 lead (launcher.unparkable) and the same command then runs once on the recorded answer (`late`).
 """
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -231,6 +232,27 @@ def _relative_hits(words, cwd, roots, exempt):
     return False
 
 
+BRACE_EXPANSION_RE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+
+
+def _glob_component(comp):
+    """An fnmatch pattern for one path component: a real brace expansion is a wildcard, other braces are literal."""
+    if BRACE_EXPANSION_RE.search(comp):
+        return "*"
+    return comp.replace("{", "[{]").replace("}", "[}]")
+
+
+def _glob_reaches(p, prefix, root):
+    """Could the glob word `p` name `root` or something under it? Compared component by component, so a regex
+    or awk fragment that merely starts with `/` and a glob character does not count."""
+    if prefix.startswith(root + "/") or prefix == root:
+        return True
+    pat = [c for i, c in enumerate(p.lower().split("/")) if c or i == 0]  # `//` names the same dir as `/`
+    parts = root.lower().split("/")
+    n = min(len(pat), len(parts))
+    return n > 0 and all(fnmatch.fnmatch(parts[i], _glob_component(pat[i])) for i in range(n))
+
+
 def touches_state_dir(tool, ti, cwd, exempt=()):
     """A write (Write/Edit) under the state dir, or a Bash command naming it (globs included) that is not the
     foundry CLI. Matched on the directory, not on file names."""
@@ -259,8 +281,7 @@ def touches_state_dir(tool, ti, cwd, exempt=()):
                 prefix = p[:glob_at.start()]
                 in_exempt = any(prefix.startswith(os.path.realpath(e).rstrip("/") + "/") or
                                 prefix.startswith(e.rstrip("/") + "/") for e in exempt)
-                if not in_exempt and any(r.startswith(prefix) or prefix.startswith(r + "/") or prefix == r
-                                         for r in roots):
+                if not in_exempt and any(_glob_reaches(p, prefix, r) for r in roots):
                     return not is_foundry_cli(words)
             elif any(inside(p, r) for r in roots) and not any(inside(p, e) for e in exempt):
                 return not is_foundry_cli(words)

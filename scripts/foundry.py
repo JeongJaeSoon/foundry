@@ -131,6 +131,13 @@ def cmd_unit(a):
         return graph.set_status(a.id, a.status, a.by, a.note, quote=a.quote)
     if a.sub == "report":
         # A lead's report must survive a dead foreman: the foreman's stream prints the journal event when it runs.
+        if a.text_file:
+            import decide
+            try:
+                a.text = decide.read_text(a.text_file, "--text-file")
+            except ValueError as e:
+                print(f"refused: {e}", file=sys.stderr)
+                return 2
         if a.id not in snap["units"]:
             print(cl.unknown_unit(a.id, snap), file=sys.stderr)
             return 2
@@ -148,6 +155,13 @@ def cmd_unit(a):
         cl.append("unit.tracker", id=a.id, tracker=a.tracker)
         return 0
     if a.sub == "checkpoint":
+        if a.note_file:
+            import decide
+            try:
+                a.note = decide.read_text(a.note_file, "--note-file")
+            except ValueError as e:
+                print(f"refused: {e}", file=sys.stderr)
+                return 2
         cl.append("unit.checkpoint", id=a.id, note=a.note)
         return 0
     if a.sub == "find":
@@ -468,7 +482,9 @@ def parser():
     n.add_argument("--status", choices=cl.STATUSES); n.add_argument("--note")
     im = u.add_parser("import"); im.add_argument("file"); im.add_argument("--source", default="import")
     im.add_argument("--dry-run", action="store_true")
-    rp = u.add_parser("report"); rp.add_argument("id"); rp.add_argument("--text", required=True)
+    rp = u.add_parser("report"); rp.add_argument("id")
+    rpg = rp.add_mutually_exclusive_group(required=True)
+    rpg.add_argument("--text"); rpg.add_argument("--text-file", help="the report text as written in a file")
     tr = u.add_parser("tracker"); tr.add_argument("id"); tr.add_argument("tracker", choices=["jira", "linear", "github", "none"])
     k = u.add_parser("keys"); k.add_argument("id")
     k.add_argument("--ticket", action="append", default=[]); k.add_argument("--pr", action="append", default=[])
@@ -478,7 +494,9 @@ def parser():
     s.add_argument("--refresh", action="store_true")
     s.add_argument("--by", choices=graph_roles())
     s.add_argument("--quote", help="the foreman acting on the owner's word: the owner's exact chat words")
-    c = u.add_parser("checkpoint"); c.add_argument("id"); c.add_argument("--note", required=True)
+    c = u.add_parser("checkpoint"); c.add_argument("id")
+    cg = c.add_mutually_exclusive_group(required=True)
+    cg.add_argument("--note"); cg.add_argument("--note-file", help="the note as written in a file")
     f = u.add_parser("find"); f.add_argument("--text"); f.add_argument("--topic")
     f.add_argument("--ticket", action="append", default=[]); f.add_argument("--pr", action="append", default=[])
     for name in ("show", "brief"):

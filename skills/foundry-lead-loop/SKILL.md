@@ -25,6 +25,7 @@ description: The run procedure for a foundry line-lead or shop-boss background s
 - A release unit: once its gate passes (PRs in a release tag, the dev deploy recorded) close it yourself with `foundry unit status <id> done`; the inbox line `rel-<id>` resumes you for it.
 - Messages from the foreman arrive as new turns; apply them.
 - If your context has compacted, finish the current step and do the phase-end handoff (foundry-handoff).
+- Text guards match the command line, not files. Free text that quotes commands, paths, env names or code goes through the file form (`foundry unit report --text-file`, `checkpoint --note-file`, `triage false-positive --detail-file`, `unit deployed --evidence-file`; `--body-file`, `commit -F`). A filter or regex goes in a file in `.foundry-<unit>/` (`yq --from-file`, `jq -f`, `awk -f`, `grep -f`). Never read pod or container environment or key settings to get around a guard; use other evidence (the kubectl MCP for pod state).
 
 ## Waiting on something external
 
