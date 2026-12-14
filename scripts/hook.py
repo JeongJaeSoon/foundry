@@ -10,6 +10,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import foundrylib as cl  # noqa: E402
+import maskguard  # noqa: E402
 import roles  # noqa: E402
 import slackguard as sg  # noqa: E402
 
@@ -298,6 +299,10 @@ def pre_tool_use(inp):
     caller = caller_of(inp, snap)
     base = {"session": inp.get("session_id"), "caller": caller, "caller_type": inp.get("agent_type"),
             "agent_id": inp.get("agent_id"), "tool": tool}
+    masked = maskguard.decision(tool, ti)
+    if masked:
+        log_decision(**base, decision="deny", reason="pii-mask tokens")
+        return deny(masked)
     ctx = module_ctx(inp, snap)
     warns = []
     for mod in cl.modules():
@@ -356,7 +361,7 @@ def pre_tool_use(inp):
     if JIRA_COMMENT_RE.match(tool):
         foot = tracker_footer()
         body = ti.get("commentBody")
-        if not ti.get("commentId") and isinstance(body, str) and ti.get("contentFormat") != "html" \
+        if isinstance(body, str) and ti.get("contentFormat") != "html" \
                 and body.rstrip().split("\n")[-1].strip() != foot:
             out({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                         "updatedInput": {**ti, "commentBody": f"{body.rstrip()}\n\n{foot}"}}})

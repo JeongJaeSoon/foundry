@@ -26,8 +26,8 @@ class TrackerFooter(tf.Base):
         self.assertEqual(out["hookSpecificOutput"]["updatedInput"]["commentBody"], f"- done\n\n{FOOT}")
         self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
         self.assertIsNone(self.pre(JIRA, {"cloudId": "c", "issueIdOrKey": "PROJ-1", "commentBody": f"x\n\n{FOOT}"}))
-        self.assertIsNone(self.pre(JIRA, {"cloudId": "c", "issueIdOrKey": "PROJ-1", "commentId": "9",
-                                          "commentBody": "edit"}))  # an edit is never re-signed
+        out = self.pre(JIRA, {"cloudId": "c", "issueIdOrKey": "PROJ-1", "commentId": "9", "commentBody": "edit"})
+        self.assertEqual(out["hookSpecificOutput"]["updatedInput"]["commentBody"], f"edit\n\n{FOOT}")  # 0.1.179
 
     def test_a_gh_comment_body_file_is_signed_before_gh_reads_it(self):
         path = "/tmp/foundry-sb-test0189.md"

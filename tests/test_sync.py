@@ -85,7 +85,7 @@ class ReviewAskMovesTicket(SyncBase):
         item = self.jira()
         self.assertEqual(item["transition"], "in-review")
         self.assertIn("listJiraIssueTransitions", item["instructions"])
-        self.assertIn("never edit", item["instructions"])
+        self.assertIn("asks only for the status", item["instructions"])
         self.assertTrue(any("리뷰 요청 발송: example-org/x#5" in x for x in item["lines"]))
         # A failed transition becomes one unit report; the batch still closes (no retry loop).
         _, out = self.foundry("sync", "done", item["batch"], "--ticket-status", "進行中",
@@ -278,7 +278,7 @@ class Coalescing(SyncBase):
         self.assertIn("PR 오픈: https://github.com/o/r/pull/5", "\n".join(jira["lines"]))
         self.assertIn("진행 중", jira["status_line"])
         self.assertEqual(jira["tickets"], ["PROJ-1"])
-        self.assertIn("never edit the description", jira["instructions"])
+        self.assertIn("PII-mask tokens", jira["instructions"])
         self.assertIn("vault_append", next(i for i in items if i["target"] == "obs")["instructions"])
         # In flight: a second drain offers nothing until the batch closes or goes stale.
         self.assertEqual(self.drain(), [])
