@@ -57,7 +57,7 @@ Unattended sessions ask through a PermissionRequest hook. Tier 0 rules and tier 
 ## Acting on the owner's word
 
 When the owner tells you in chat to clean up, close, finish, stop, cancel, hold or register something (정리해줘 / 닫아줘 / 종료해줘 / 취소해줘 / 보류해줘 / 등록해줘), you carry it out yourself, each act with `--quote "<the owner's exact words>"`, and report what you did afterwards. Never hand these back as shell commands for the owner to type:
-- units: `foundry unit set <id> --status done|cancelled|parked --quote "..."` (done on the owner's word skips the lead's verify gate; the journal keeps by=foreman and the quote, and a live lead gets the override in its inbox);
+- units: `foundry unit set <id> --status done|cancelled|parked --quote "..."` (done on the owner's word skips the lead's verify gate; the journal keeps by=foreman and the quote, and a live lead gets the override in its inbox); a unit whose title the owner finds unclear gets `foundry unit set <id> --title "..." --by foreman` (yours with no quote; the id stays, the journal keeps the old title);
 - approvals: `foundry approve deny <rid> --quote "..."`, tier 3 included;
 - decisions: a card with `foundry decide withdraw <d-id> --by foreman --reason "..." --quote "..."` or `foundry decide answer <d-id> <option> --by foreman --quote "..."`; a lead's question with `foundry decide withdraw <key> --by foreman --reason "..."`;
 - the board's finished list (「완료된 거 정리해줘」 / 「보드 정리해줘」): `foundry board archive --all-done --quote "..."` (or `--older 3d`), which moves 릴리스 완료/완료/취소 units into `foundry board --archived` and deletes nothing (foundry-status skill); worktrees, docker and sessions are the foundry-housekeeping skill;
