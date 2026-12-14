@@ -160,6 +160,8 @@ def _op_set(s, r, ts):
         return
     if r.get("repo"):
         u["repo"] = r["repo"]
+    if r.get("title"):
+        u["title"] = r["title"]
     if r.get("status"):
         u["status"] = r["status"]
     if "priority" in r and r["priority"] is not None:
@@ -561,12 +563,14 @@ def done_evidence_refusal(uid):
             f"'...' --by foreman`, and its inbox note tells you to set done. A lead never verifies its own unit.")
 
 
-def scope_refusal(snap, by, u, status, priority, quote=None):
+def scope_refusal(snap, by, u, status, priority, quote=None, title=None):
     """None when `by` may make this change, else the refusal text. The foreman relaying the owner's exact words
     (`--quote`) has the owner's scope: 종료해줘 / 정리해줘 is the owner's call, carried out and journaled."""
     uid = u["id"]
     if by == "owner" or cl.relay_quote(by, quote):
         return None
+    if title is not None and by != "foreman":
+        return f"refused: a unit's title is the owner's or the foreman's to change, not a {by}'s"
     if by == "foreman":
         if priority is not None or status in FOREMAN_STATUSES or status is None:
             return None
@@ -598,10 +602,14 @@ def release_gate_ok(snap, u):
     return release.done_refusal(snap, u) is None
 
 
-def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, quote=None):
+def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, quote=None, title=None):
     by, err = check_by(by)
     if err:
         return fail(err)
+    if title is not None:
+        title = title.strip()
+        if not title or "\n" in title or "\r" in title:
+            return fail("refused: --title needs one non-empty line")
     if repo:
         import launcher
         repos = launcher.load_repos()
@@ -631,9 +639,10 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
         u = _units(snap).get(uid)
         if not u:
             return cl.unknown_unit(uid, snap), []
-        err = scope_refusal(snap, by, u, status, priority, quote)
+        err = scope_refusal(snap, by, u, status, priority, quote, title)
         if err:
             return err, []
+        retitle = title is not None and title != u.get("title")
         relay = cl.relay_quote(by, quote)
         owner = by == "owner" or bool(relay)
         if status == "done" and not owner and not verified(u) and not release_gate_ok(snap, u):
@@ -651,6 +660,10 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
                "by": by}
         if repo:
             rec["repo"] = repo
+        if retitle:
+            rec["title"], rec["old_title"] = title, u.get("title")
+        elif title is not None and not (status or priority is not None or repo or note):
+            return None, []  # the same title again: nothing to record
         if relay:
             rec["quote"] = relay
         recs = [("unit.set", rec)]
@@ -658,7 +671,8 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
             recs.append(("owner.override", {k: v for k, v in rec.items() if k != "by"} | ({"by": by} if relay else {})))
             if _live(snap, u) and u["status"] not in CLOSED:
                 what = ", ".join(x for x in (f"status {status}" if status else "",
-                                             f"priority {priority}" if priority is not None else "", note or "") if x)
+                                             f"priority {priority}" if priority is not None else "",
+                                             f"title \"{title}\"" if retitle else "", note or "") if x)
                 said = f" (owner: \"{relay}\")" if relay else ""
                 recs.append(("inbox.add", {"id": uid, "iid": cl.new_id("in", uid, "override", what),
                                            "text": f"Owner override: {what}{said}", "from": "owner"}))
@@ -667,8 +681,10 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
     err, snap = cl.transact(decide)
     if err:
         return fail(err)
+    snap = snap or cl.load()
     recs = apply_resolve()
     return emit({"unit": uid, "status": snap["units"][uid]["status"], "by": by,
+                 **({"title": snap["units"][uid]["title"]} if title is not None else {}),
                  **({"quote": cl.relay_quote(by, quote)} if cl.relay_quote(by, quote) else {}),
                  "resolved": [r[1] for r in recs]}) or 0
 
@@ -676,7 +692,7 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
 # ---------- commands ----------
 
 def cmd_set(a):
-    return set_status(a.id, a.status, a.by, a.note, a.priority, a.repo, a.quote)
+    return set_status(a.id, a.status, a.by, a.note, a.priority, a.repo, a.quote, a.title)
 
 
 def cmd_verify(a):
@@ -921,6 +937,7 @@ def add_unit_cli(u):
     st.add_argument("id"); st.add_argument("--status"); st.add_argument("--priority", type=int)
     st.add_argument("--by", choices=ROLES); st.add_argument("--note")
     st.add_argument("--repo", help="registry name: where `unit launch` makes the unit's worktree")
+    st.add_argument("--title", help="rename the unit (owner or foreman); the id stays, the journal keeps the old title")
     st.add_argument("--quote", help="the foreman acting on the owner's word: the owner's exact chat words")
     st.set_defaults(func=cmd_set)
     v = u.add_parser("verify")
