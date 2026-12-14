@@ -23,7 +23,7 @@ Calls that break the chain are denied by the PreToolUse hook.
 | line-lead | one unit to the end: plan, delegate, judge, PR, dev deploy, verify, record | talk to other leads, production, push at night |
 | shop-boss | small tasks in one repo, in inbox order; hands a growing task to the foreman | long projects |
 | hand-light / hand / hand-heavy | one task, then a report | spawn agents |
-| dispatcher | tracker comments and status, notes, the Slack outbox, review reminders | edit issue descriptions |
+| dispatcher | tracker comments and status, description, field and comment edits on request, notes, the Slack outbox, review reminders | write PII-mask tokens back (hook) |
 | sweeper-judge | classify housekeeping candidates as safe / propose / skip | run anything but scan and plan |
 
 ## 2. Components
@@ -238,9 +238,9 @@ the dispatcher one batch per unit and target, and it closes each with `foundry s
 
 | Target | Writes | Never |
 | --- | --- | --- |
-| Jira | comments, the in-review transition | description edits |
+| Jira | comments, the in-review transition; description, field and comment edits on request | bodies with PII-mask tokens (hook) |
 | Linear | comments and state | — |
-| GitHub Issues | comments, labels, close and reopen (through `gh`) | edits of the issue body |
+| GitHub Issues | comments, labels, close and reopen, body edits on request (through `gh`) | bodies with PII-mask tokens (hook) |
 | notes (Obsidian) | appends through its MCP server | filesystem access |
 
 Lead reports are rewritten into a short result in the target's language before posting. Three connection failures in

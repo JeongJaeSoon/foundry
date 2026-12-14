@@ -35,7 +35,8 @@ class Footer(SyncBase):
             if item["target"] == "obs":
                 self.assertNotIn("footer", item)
                 continue
-            self.assertIn("never edited or deleted", item["instructions"])
+            self.assertIn("not edited or deleted", item["instructions"])
+            self.assertIn("when the foreman or the owner asks", item["instructions"])
             self.assertIn("new short correction comment", item["instructions"])
             self.assertIn("secret or personal data", item["instructions"])
 
@@ -57,17 +58,19 @@ class Footer(SyncBase):
 class Text(unittest.TestCase):
     def test_foreman_never_edits_posted_comments(self):
         s = read("foreman.md")
-        self.assertIn("edit, or send anyone to edit, a comment already posted", s)
+        self.assertIn("on your own initiative", s)
+        self.assertIn("When the owner asks for an edit or a delete", s)
         self.assertIn("new short correction comment", s)
 
     def test_dispatcher_posted_is_final_and_footer(self):
         s = read("dispatcher.md")
-        self.assertIn("**Posted is final.**", s)
+        self.assertIn("**Posted is final** by default", s)
+        self.assertIn("PII-mask tokens", s)
         self.assertIn("never gets a comment id", s)
         self.assertIn("the item's `footer`", s)
 
     def test_line_lead_never_edits_posted_comments(self):
-        self.assertIn("never edit a comment already posted", read("line-lead.md"))
+        self.assertIn("are yours to edit (or delete) when the owner or the foreman asks", read("line-lead.md"))
 
 
 if __name__ == "__main__":

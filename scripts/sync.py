@@ -54,8 +54,7 @@ IN_REVIEW_RULE = ("This batch carries a sent review ask: after the comment, move
                   "in-review status. listJiraIssueTransitions, then take the transition whose target status is "
                   "検討中, レビュー中, 검토 중, In Review or Review (by name, never a hard-coded id; the site may answer "
                   "in Korean). Skip a ticket that already shows that status or a later one (Done, 完了, 해결됨, 완료, "
-                  "Closed, Resolved). Status only: never edit "
-                  "fields or the description. If there is no such transition or it fails, do not retry and do not "
+                  "Closed, Resolved). This item asks only for the status. If there is no such transition or it fails, do not retry and do not "
                   "fail the batch: close it with `sync done <batch> --ticket-status '<status now>' "
                   "--transition-error '<what happened>'`, which files a unit report.")
 NO_TICKET_RULE = ("This unit has no Jira ticket yet. First look for one: searchJiraIssuesUsingJql with "
@@ -67,10 +66,11 @@ NO_TICKET_RULE = ("This unit has no Jira ticket yet. First look for one: searchJ
 # The owner's global rule for anything posted outside: a blank line, then exactly this. Posted right the first time,
 # so nothing ever goes back to fix a signature.
 DEFAULT_FOOTER = "🤖 Claude Code が作成"
-POSTED_RULE = ("A comment already posted is never edited or deleted (addOrEditJiraIssueComment with a comment id, a "
-               "Linear comment update): not for its signature, wording, style or language. If a posted comment is "
+POSTED_RULE = ("By default a comment already posted is not edited or deleted (addOrEditJiraIssueComment with a comment "
+               "id, a Linear comment update) for its signature, wording, style or language: if a posted comment is "
                "factually wrong or stale and a reader would act on it, post a new short correction comment that "
-               "names it. The only edit is removing a secret or personal data, and that is reported.")
+               "names it. Edit or delete one when the foreman or the owner asks. Removing a secret or personal data "
+               "is always allowed, and that is reported.")
 # Status names as the Jira site shows them, in its UI language (this site answers in Korean: 검토 중, 해결됨).
 IN_REVIEW_RE = re.compile(r"(?i)検討中|レビュー中|review|done|完了|closed?|resolved|검토\s?중|리뷰\s?중|해결됨|완료|닫힘|종료")
 
@@ -95,8 +95,9 @@ def instructions(target, p):
 
 INSTRUCTIONS = {
     "jira": ("Resolve the cloudId first: getAccessibleAtlassianResources, then use {site}'s id for every "
-             "Jira call. Post ONE comment with these lines (addOrEditJiraIssueComment). Comments only: never edit the "
-             "description (masked reads corrupt descriptions). Read the latest comments first; skip if the same "
+             "Jira call. Post ONE comment with these lines (addOrEditJiraIssueComment); this item asks for no "
+             "description or field edit. Never write text from a masked read back (a hook refuses PII-mask tokens such "
+             "as <PERSON>). Read the latest comments first; skip if the same "
              "lines are already there. Close with `sync done <batch> --ticket-status '<status the issue shows now>'` "
              "(getJiraIssue after any transition)."),
     "linear": ("Post ONE comment with these lines and, when `state` is set, move the issue to that state. "

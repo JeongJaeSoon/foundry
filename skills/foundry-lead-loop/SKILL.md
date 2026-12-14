@@ -43,7 +43,7 @@ A short wait (CI on your own PR, under `monitor_max_wait_min`, 30 min) may inste
 
 ## A tool you need is missing
 
-Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. Carry on with the rest and let that part wait; the foreman handles the report, never an owner question. No role has a foundry tool allowlist: every tool and MCP server the owner enabled is yours and your hands'. When the owner's order says to send a Slack message, comment on Jira or edit a Confluence page, do it yourself with the MCP tool (the hooks add the footer, apply quiet hours and block duplicates); routine review asks and reminders still go through `foundry outbox add` so the dispatcher batches them.
+Never refuse the task. A server that is not connected (ToolSearch finds nothing): `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`. Carry on with the rest and let that part wait; the foreman handles the report, never an owner question. No role has a foundry tool allowlist: every tool and MCP server the owner enabled is yours and your hands'. When the owner's order says to send a Slack message, comment on Jira, edit a Jira issue (description, fields) or a posted comment, or edit a Confluence page, do it yourself with the MCP tool (the hooks add the footer, apply quiet hours and block duplicates); routine review asks and reminders still go through `foundry outbox add` so the dispatcher batches them.
 
 ## Writing files
 
