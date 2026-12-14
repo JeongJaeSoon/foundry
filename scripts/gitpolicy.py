@@ -524,7 +524,7 @@ def api_merge_reason(argv, cwd=None):
 # Owner-approved (0.1.116): inline review comments through the API. A review POST passes with event COMMENT or
 # REQUEST_CHANGES only; an approval keeps going through `gh pr review --approve` and its gate.
 REVIEW_EVENTS = ("COMMENT", "REQUEST_CHANGES")
-API_REVIEW_POST_RE = re.compile(r"^/?repos/[\w.-]+/[\w.-]+/pulls/\d+/(reviews|comments)$")
+API_REVIEW_POST_RE = re.compile(r"^/?repos/[\w.-]+/[\w.-]+/pulls/\d+/(reviews|comments)(?:/\d+/replies)?$")
 FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
 
 
@@ -574,8 +574,8 @@ def api_review_event(argv, cwd=None):
 
 
 def api_review_post(argv, cwd=None):
-    """Whether `gh api` argv is the one allowed write: a POST to pulls/<n>/comments, or to pulls/<n>/reviews with
-    event COMMENT or REQUEST_CHANGES."""
+    """Whether `gh api` argv is the one allowed write: a POST to pulls/<n>/comments (or a reply to one, at
+    comments/<id>/replies), or to pulls/<n>/reviews with event COMMENT or REQUEST_CHANGES."""
     paths = [w for w in argv[2:] if API_REVIEW_POST_RE.match(w)]
     method = api_request(argv)[0]
     if len(paths) != 1 or ("POST" if method is None else method).upper() != "POST":
@@ -1116,16 +1116,20 @@ def _expands(cmd):
     return False
 
 
+FREE_TEXT_HINT = ("If the match is inside free text of a foundry command, put the text in a file and pass "
+                  "--text-file/--note-file/--detail-file/--evidence-file.")
+
+
 def wrapper_reason(cmd):
     """git/gh/claude/foundry must be the plain first word of one simple command: no wrapper, shell, grouping or
     variable can stand between the policy and the program it guards. Also no FOUNDRY_* / CLAUDE_CONFIG_DIR
     assignment or unset, which would change who the hooks think is calling."""
     if ENV_CLEAR_RE.search(cmd):
         return ("no `env -i` / cleared environment: it hides who is calling. Run the command with the environment "
-                "the session was given, e.g. `foundry unit report <unit> --text ...`")
+                "the session was given, e.g. `foundry unit report <unit> --text ...`. " + FREE_TEXT_HINT)
     if ENV_GUARD_RE.search(cmd):
         return ("no FOUNDRY_*/CLAUDE_CONFIG_DIR assignment or unset: run the command with the environment the "
-                "session was given, e.g. `foundry unit report <unit> --text ...`")
+                "session was given, e.g. `foundry unit report <unit> --text ...`. " + FREE_TEXT_HINT)
     try:
         segs = segments(cmd)
     except ValueError:
@@ -1354,7 +1358,8 @@ def review_submit(argv, cwd, snap=None):
         return None
     flag_repo, words, rest = gh_parts(argv)
     if words[:1] == ["api"]:
-        m = next((API_POST_ON_PR_RE.search(a) for a in rest if API_POST_ON_PR_RE.search(a)), None)
+        # gh_parts leaves a path written right after `api` in `words`, a path after other flags in `rest`
+        m = next((API_POST_ON_PR_RE.search(a) for a in words[1:] + rest if API_POST_ON_PR_RE.search(a)), None)
         if not m or not api_writes(strip_env(argv)):
             return None
         if m.group(3) == "reviews":

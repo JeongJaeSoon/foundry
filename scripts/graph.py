@@ -706,6 +706,12 @@ def cmd_deployed(a):
     snap = cl.load()
     if a.id not in snap["units"]:
         return fail(cl.unknown_unit(a.id, snap))
+    if a.evidence_file:
+        import decide
+        try:
+            a.evidence = decide.read_text(a.evidence_file, "--evidence-file")
+        except ValueError as e:
+            return fail(f"refused: {e}")
     by, err = check_by(a.by, "recording a deploy")
     if err:
         return fail(err)
@@ -924,7 +930,9 @@ def add_unit_cli(u):
     dp = u.add_parser("deployed", help="record a verified deploy (resolves deploy:<app>@<env> refs)")
     dp.add_argument("id"); dp.add_argument("--app", required=True)
     dp.add_argument("--env", dest="target_env", required=True)
-    dp.add_argument("--tag"); dp.add_argument("--evidence", required=True); dp.add_argument("--by", choices=ROLES)
+    dp.add_argument("--tag"); dp.add_argument("--by", choices=ROLES)
+    dpg = dp.add_mutually_exclusive_group(required=True)
+    dpg.add_argument("--evidence"); dpg.add_argument("--evidence-file", help="the evidence as written in a file")
     dp.set_defaults(func=cmd_deployed)
     b = u.add_parser("block")
     b.add_argument("id"); b.add_argument("--on", action="append", required=True, metavar="REF")

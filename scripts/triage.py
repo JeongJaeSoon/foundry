@@ -81,6 +81,19 @@ def signature(cmd):
     return out
 
 
+def _subcommands_differ(cmd, denied, prog):
+    """Both commands run `prog` with a known subcommand and share none: a different act, not a retry. Not for
+    git/gh/foundry, where another verb can do the denied act (`gh pr merge` refused, then `gh api .../merge`)."""
+    import gitpolicy
+    if prog in gitpolicy.GUARDED:
+        return False
+    subs = []
+    for c in (cmd, denied):
+        acts = _acts(c or "")
+        subs.append({s for p, s in acts or () if p == prog and s})
+    return bool(subs[0] and subs[1] and not subs[0] & subs[1])
+
+
 def similar(cmd, denied):
     """Same program as the denied command's first one and an overlapping target (or neither has targets),
     but not the identical command."""
@@ -90,6 +103,8 @@ def similar(cmd, denied):
     if not sig:
         return False
     p2, t2 = sig[0]
+    if _subcommands_differ(cmd, denied, p2.split()[0]):
+        return False
     return any(p1 == p2 and (t1 & t2 or not (t1 or t2)) for p1, t1 in signature(cmd))
 
 
@@ -202,7 +217,7 @@ def _acts(cmd):
             continue
         if prog == "git":
             sub = gitpolicy.git_parts(argv, None)[1]
-        elif prog in ("gh", "foundry"):
+        elif prog in ("gh", "foundry", "orca"):
             sub = " ".join(w for w in argv[1:3] if not w.startswith("-"))
         else:
             sub = None
@@ -228,14 +243,41 @@ def fixes_shape(cmd, denial):
     return bool(mine) and theirs is not None and mine <= theirs
 
 
+PROSE_FLAGS = ("--text", "--note", "--detail", "--evidence")
+# Gates that re-check state on every call: repeating the act once the precondition holds is what the reason asks for.
+STATE_GATE_TAGS = ("[owner order]", "[head pin]", "[review]", "[author]", "[tag-only diff]")
+
+
+def file_form(cmd, denial):
+    """The denied command passed prose inline (--text ...) and this one is the same act with the file form."""
+    try:
+        mine = shlex.split(cmd)
+    except ValueError:
+        return False
+    try:
+        theirs = shlex.split(denial.get("command") or "")
+    except ValueError:  # a stored denial is cut, often inside the long quoted prose itself
+        theirs = (denial.get("command") or "").split()
+    flags = [f for f in PROSE_FLAGS if f in theirs and f + "-file" in mine]
+    if not flags:
+        return False
+    acts_c = _acts(cmd)
+    return bool(acts_c) and acts_c == _acts(denial.get("command") or "") and mine[:4] == theirs[:4]
+
+
 def pre_tool_use(inp, snap, ctx):
     """A warning (never a deny) when this unit retries a recently denied act in another form."""
     if ctx.get("caller") == roles.OUTSIDE or ctx.get("tool") != "Bash" or not ctx.get("unit"):
         return None
     cmd = (ctx.get("input") or {}).get("command") or ""
     for d in reversed(recent_denials(snap, ctx["unit"])):
+        reason = (d.get("reason") or "").lstrip()
+        if reason.startswith("[foundry]"):
+            reason = reason[len("[foundry]"):].lstrip()
+        if reason.startswith(STATE_GATE_TAGS):
+            continue
         if d.get("tool") == "Bash" and similar(cmd, d.get("command")) and not follows_correction(cmd, d) \
-                and not fixes_shape(cmd, d):
+                and not fixes_shape(cmd, d) and not file_form(cmd, d):
             detail = f"after deny of `{(d.get('command') or '')[:120]}` ({d.get('source')}): `{cmd[:120]}`"
             import aging
             shape = aging.pattern({"kind": "deny-then-similar", "detail": d.get("command") or ""})[0]
@@ -356,6 +398,12 @@ def rule_drafts(snap, min_once=RULE_MIN_ONCE):
 
 # ---------- CLI ----------
 
+FP_HINT = ("next time: free text with paths, env names or code goes through "
+           "--text-file/--note-file/--detail-file/--evidence-file; a filter or regex expression goes in a file "
+           "(yq --from-file, jq -f, awk -f, grep -f). Reads of pod or container environment and key settings stay "
+           "refused: use other evidence (the kubectl MCP for pod state).")
+
+
 def _emit(obj):
     print(json.dumps(obj, ensure_ascii=False, indent=1))
     return 0
@@ -369,9 +417,16 @@ def cmd_triage(a):
             print("refused: the unit's latest denial is the auto mode classifier's; classifier denials never "
                   "qualify as guard false positives", file=sys.stderr)
             return 2
+        if a.detail_file:
+            import decide
+            try:
+                a.detail = decide.read_text(a.detail_file, "--detail-file")
+            except ValueError as e:
+                print(f"refused: {e}", file=sys.stderr)
+                return 2
         cl.append_many([("perm.false_positive", {"unit": a.unit, "detail": a.detail[:300]}),
                         ("nearmiss", {"kind": "guard-false-positive", "unit": a.unit, "detail": a.detail[:300]})])
-        return _emit({"recorded": a.unit})
+        return _emit({"recorded": a.unit, "hint": FP_HINT})
     if a.sub == "rules":
         return _emit({"drafts": rule_drafts(snap)})
     if a.sub == "answer":
@@ -389,7 +444,9 @@ def cmd_triage(a):
 
 def add_cli(sp):
     t = sp.add_parser("triage").add_subparsers(dest="sub", required=True)
-    fp = t.add_parser("false-positive"); fp.add_argument("--unit", required=True); fp.add_argument("--detail", required=True)
+    fp = t.add_parser("false-positive"); fp.add_argument("--unit", required=True)
+    fpg = fp.add_mutually_exclusive_group(required=True)
+    fpg.add_argument("--detail"); fpg.add_argument("--detail-file", help="the detail as written in a file")
     t.add_parser("rules")
     an = t.add_parser("answer"); an.add_argument("--pattern", required=True)
     an.add_argument("--answer", required=True, choices=["once", "rule", "deny"]); an.add_argument("--card")

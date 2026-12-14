@@ -47,6 +47,25 @@ SHAPES = (
 )
 OUTCOMES = ("fixed", "guard-fp", "ack")
 
+PROSE_RE = re.compile(r"unit report|--text|checkpoint|--note|--detail|--evidence|report text|report prose", re.I)
+EXPRESSION_RE = re.compile(r"\b(?:yq|jq|awk|regex|filter|expression)\b|git grep|\bgrep\b", re.I)
+EXPRESSION_EXCLUDE_RE = re.compile(r"\borca\b|\beval\b", re.I)
+FP_FIXES = {
+    "prose": "0.1.180: prose that quotes commands, paths or code goes through "
+             "--text-file/--note-file/--detail-file/--evidence-file",
+    "expression": "0.1.180: prompts put filter and regex expressions in a file "
+                  "(yq --from-file, jq -f, awk -f, grep -f)",
+}
+
+
+def _fp_shape(text):
+    """What a guard false-positive description says the refused text was: prose, an expression, or other."""
+    if PROSE_RE.search(text):
+        return "prose"
+    if EXPRESSION_RE.search(text) and not EXPRESSION_EXCLUDE_RE.search(text):
+        return "expression"
+    return "other"
+
 
 def _p():
     import prefs
@@ -61,7 +80,10 @@ def pattern(n):
         return f"stall:{detail.split(':', 1)[0].strip() or 'stall'}", "stall"
     m = re.match(r"after deny of `([^`]*)`", detail)
     text = m.group(1) if m else detail
-    shape = next((s for s, rx, _, _ in SHAPES if rx.search(text)), "other")
+    if kind == "guard-false-positive":
+        shape = _fp_shape(text)  # a description is English prose: SHAPES would label its `;` a refused compound
+    else:
+        shape = next((s for s, rx, _, _ in SHAPES if rx.search(text)), "other")
     if kind == "guard-false-positive" and "agent-guard" in detail.lower():
         shape = "agent-guard:" + shape
     return f"{kind}:{shape}", shape
@@ -72,6 +94,8 @@ def known_outcome(kind, shape, p):
     refs = (p.get("nearmiss") or {}).get("guard_refs") or {}
     if kind == "stall":
         return "ack", None, "stalls have their own lifecycle (stall.recover, stall.cleared)"
+    if kind == "guard-false-positive" and shape.split(":")[-1] in FP_FIXES:
+        return "fixed", None, FP_FIXES[shape.split(":")[-1]]
     if shape.startswith("agent-guard:"):
         base = shape.split(":", 1)[1]
         return "guard-fp", refs.get(base) or refs.get("*"), f"known agent-guard false positive ({base}); " \
