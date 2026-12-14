@@ -54,19 +54,9 @@ class Decision(unittest.TestCase):
         self.assertIsNone(maskguard.decision(P + "getJiraIssue", {"x": "<PERSON>"}))
         self.assertIsNone(maskguard.decision("mcp__s__slack_send_message", {"message": "<PERSON>"}))
 
-    def test_gh_bodies_inline_and_from_file(self):
-        self.assertTrue(maskguard.decision("Bash", {"command": "gh pr comment 3 -R o/r --body 'x <PERSON>'"}))
-        self.assertIsNone(maskguard.decision("Bash", {"command": "gh pr view 3 -R o/r --json body"}))
-        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "foundry-mask-test01179.md")
-        try:
-            with open(path, "w") as f:
-                f.write("from the read: <LOCATION>\n")
-            self.assertTrue(maskguard.decision("Bash", {"command": f"gh issue edit 7 -R o/r --body-file {path}"}))
-            with open(path, "w") as f:
-                f.write("clean body\n")
-            self.assertIsNone(maskguard.decision("Bash", {"command": f"gh issue comment 7 -R o/r --body-file {path}"}))
-        finally:
-            os.remove(path)
+    def test_gh_is_not_scanned(self):
+        # gh reads are not masked, and a PR body may document the tokens themselves.
+        self.assertIsNone(maskguard.decision("Bash", {"command": "gh pr comment 3 -R o/r --body 'x <PERSON>'"}))
 
 
 class Hook(tf.Base):

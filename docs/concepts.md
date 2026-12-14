@@ -240,7 +240,7 @@ the dispatcher one batch per unit and target, and it closes each with `foundry s
 | --- | --- | --- |
 | Jira | comments, the in-review transition; description, field and comment edits on request | bodies with PII-mask tokens (hook) |
 | Linear | comments and state | — |
-| GitHub Issues | comments, labels, close and reopen, body edits on request (through `gh`) | bodies with PII-mask tokens (hook) |
+| GitHub Issues | comments, labels, close and reopen, body edits on request (through `gh`) | — |
 | notes (Obsidian) | appends through its MCP server | filesystem access |
 
 Lead reports are rewritten into a short result in the target's language before posting. Three connection failures in
