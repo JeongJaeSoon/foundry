@@ -7,7 +7,8 @@ A leftover is an uncommitted change or a commit no remote holds. It is accounted
   main/master it was merged into), or whose patch-id equals a commit of one of the repo's recent PRs (`gh pr diff
   --patch`), e.g. a commit rebased into another PR.
 A tracked change or any other untracked file is never removed (git would need --force): it stays a proposal, shown
-with where its content is found (its blob in the default branch or the PR head) or as a change found nowhere.
+with where its content is found (its blob in the default branch or the PR head) or as a change found nowhere,
+until the owner's quoted `remove-worktree --discard-changes` backs it up and removes it.
 Every check fails closed: a git or gh call that does not answer leaves the leftover unproven.
 """
 

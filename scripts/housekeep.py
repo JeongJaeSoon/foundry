@@ -7,7 +7,8 @@ Only these classes are ever acted on, and only after the executor re-checks them
                 accounts for (lead memo files, commits in the default branch or another PR): backed up under
                 archive/ (kept 30 days), memo files deleted, then removed;
                 every removal (this executor, reclaim, `foundry sweep remove-worktree`) goes through remove_worktree,
-                which re-checks the cwd users right before it and refuses (hk.refused) when there are any
+                which re-checks the cwd users right before it and refuses (hk.refused) when there are any;
+                --force only through `remove-worktree --discard-changes` (owner-quoted), after a full backup
   docker        a docker compose project whose name starts with the configured foundry prefix
   session       a lead session (running/idle/done) whose unit is done: stopped through the launcher
   subagent      a finished foundry subagent: closed by the script (a finished task needs no TaskStop; TaskStop
@@ -140,17 +141,18 @@ def users_text(procs):
     return ", ".join(f"{p['cmd'] or '?'} pid {p['pid']}" for p in procs[:3]) + (" …" if len(procs) > 3 else "")
 
 
-def remove_worktree(path, by, reason):
+def remove_worktree(path, by, reason, force=False):
     """The one way foundry removes a git worktree (the executor, a finished unit's reclaim, an owner-approved
     proposal): never while a process uses it or anything under it as its cwd (that session would lose its
-    directory), never with --force. A refusal is journaled as hk.refused with the processes. Returns the result."""
+    directory). --force only from discard_changes, after its backup succeeded. A refusal is journaled as hk.refused
+    with the processes. Returns the result."""
     procs = users(path, fresh=True)
     if procs is None or procs:
         why = "lsof could not tell whether a process uses it" if procs is None else f"in use by {users_text(procs)}"
         cl.append("hk.refused", target=path, by=by, reason=reason, why=why, procs=procs or [])
         return f"refused: {why}"
     _, common, _ = run([*GIT, "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-    rc, _, err = run([*GIT, "--git-dir", common.strip(), "worktree", "remove", path])
+    rc, _, err = run([*GIT, "--git-dir", common.strip(), "worktree", "remove", *(["--force"] if force else []), path])
     if rc != 0:
         return f"failed: {err.strip()[:200]}"
     import trust
@@ -555,6 +557,86 @@ def discard_untracked(path, by, reason, quote):
         return f"refused: {why}"
     res = remove_worktree(path, by, reason)
     return f"{res} (backup {d})"
+
+
+def _git_ok(path, *args):
+    rc, out, err = run([*GIT, "-C", path, *args])
+    if rc:
+        raise OSError(f"git {' '.join(args[:2])} in {path} failed: {err.strip()[:160]}")
+    return out
+
+
+def _bundle(repo, out, *revs):
+    """Bundle the commits on revs that no remote holds into out (every commit on revs when there is no remote) and
+    verify it; None when there are none. Raises OSError on any failure."""
+    n = _git_ok(repo, "rev-list", "--count", *revs, "--not", "--remotes").strip()
+    if n == "0":
+        return None
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    _git_ok(repo, "bundle", "create", out, *revs, "--not", "--remotes")
+    _git_ok(repo, "bundle", "verify", out)
+    return out
+
+
+def _backup_changes(path, ent, branch):
+    """Archive everything `worktree remove --force` would drop: untracked files and directories (wtproof.archive;
+    nested repos copied whole, .git included), staged and unstaged tracked changes as binary patches, and a bundle of
+    the local-only commits of the worktree's branch and of each untracked nested repo. Raises before deleting."""
+    untracked = [n for xy, n in ent if xy == "??"]
+    tracked = [n for xy, n in ent if xy != "??"]
+    d = wtproof.archive(path, {"memo": untracked, "tracked": tracked, "commits": []})
+    _git_ok(path, "diff", "--binary", "--cached", f"--output={os.path.join(d, 'staged.patch')}")
+    _git_ok(path, "diff", "--binary", f"--output={os.path.join(d, 'unstaged.patch')}")
+    bundles = {}
+    b = _bundle(path, os.path.join(d, "bundles", "branch.bundle"), branch or "HEAD")
+    if b:
+        bundles["."] = b
+    for i, r in enumerate(wtproof.nested_repos(path, untracked), 1):
+        repo = os.path.join(path, r)
+        head = ["HEAD"] if wtproof.git(repo, "rev-parse", "--verify", "-q", "HEAD")[0] == 0 else []  # unborn: none
+        b = _bundle(repo, os.path.join(d, "bundles", f"nested-{i}.bundle"), *head, "--branches")
+        if b:
+            bundles[r] = b
+    return d, untracked, tracked, bundles
+
+
+def discard_changes(path, by, reason, quote):
+    """remove_worktree --force on the owner's quoted words, for a worktree holding tracked changes, unpushed commits
+    or nested repos with work no remote has. Refused while a process uses it, and when git status or any backup step
+    fails (nothing is deleted then). Everything that would be lost goes under archive/ first (_backup_changes),
+    hk.discarded records the quote, the files and the backup, then the worktree is removed and its local branch
+    deleted (its local-only commits are in the bundle). Unmerged paths refuse it. Gitignored files (and a repo inside a
+    gitignored directory) are not backed up, only their names recorded; submodules are left to git."""
+    procs = users(path, fresh=True)
+    if procs is None or procs:
+        return remove_worktree(path, by, reason)  # refuses and journals hk.refused
+    ent = wtproof.entries(path)
+    rc_b, b, _ = run([*GIT, "-C", path, "rev-parse", "--abbrev-ref", "HEAD"])
+    rc_c, common, _ = run([*GIT, "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if ent is None or rc_b or rc_c:
+        return "refused: git status failed"
+    conflicted = [n for xy, n in ent if "U" in xy or xy in ("AA", "DD")]
+    if conflicted:  # a combined diff does not re-apply: resolve or abort the merge first
+        return "refused: unmerged paths: " + ", ".join(conflicted[:5])
+    branch = b.strip() if b.strip() != "HEAD" else None
+    try:
+        d, untracked, tracked, bundles = _backup_changes(path, ent, branch)
+    except (OSError, tarfile.TarError) as ex:
+        why = f"backup failed: {ex}"
+        cl.append("hk.refused", target=path, by=by, reason=reason, why=why, procs=[])
+        return f"refused: {why}"
+    rc_i, ign, _ = run([*GIT, "-C", path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"])
+    cl.append("hk.discarded", target=path, by=by, reason=reason, quote=quote, files=tracked + untracked,
+              tracked=tracked, untracked=untracked, bundles=bundles, branch=branch, backup=d,
+              ignored=ign.splitlines()[:20] if rc_i == 0 else None)
+    res = remove_worktree(path, by, reason, force=True)
+    if res != "removed":
+        return f"{res} (backup {d})"
+    base, _ = wtproof.base_ref(common.strip())
+    if branch and branch != (base or "").split("/")[-1]:
+        rc, _, err = run([*GIT, "--git-dir", common.strip(), "branch", "-D", branch])
+        res += "; branch deleted" if rc == 0 else f"; branch kept: {err.strip()[:120]}"
+    return f"removed (backup {d}){res[len('removed'):]}"
 
 
 def act(cls, target):

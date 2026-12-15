@@ -243,10 +243,13 @@ def cmd_sweep(a):
         out = prune_agent_sessions(a.dry_run)
     elif a.sub == "remove-worktree":
         path = os.path.abspath(os.path.expanduser(a.path))
-        if a.discard_untracked:
-            if not (a.quote or "").strip():
-                print("--discard-untracked needs --quote with the owner's own words", file=sys.stderr)
-                return 2
+        flag = "--discard-changes" if a.discard_changes else "--discard-untracked" if a.discard_untracked else None
+        if flag and not (a.quote or "").strip():
+            print(f"{flag} needs --quote with the owner's own words", file=sys.stderr)
+            return 2
+        if a.discard_changes:  # covers untracked files too
+            res = housekeep.discard_changes(path, a.by, a.reason, a.quote.strip())
+        elif a.discard_untracked:
             res = housekeep.discard_untracked(path, a.by, a.reason, a.quote.strip())
         else:
             res = housekeep.remove_worktree(path, a.by, a.reason)
@@ -275,12 +278,17 @@ def add_cli(sp):
     g.add_argument("--dry-run", action="store_true")
     g.set_defaults(func=cmd_sweep)
     w = sub.add_parser("remove-worktree", help="remove one git worktree (an owner-approved proposal): refused "
-                                               "while a process uses it as its cwd, never --force")
+                                               "while a process uses it as its cwd; --force only after "
+                                               "--discard-changes backed everything up")
     w.add_argument("path")
     w.add_argument("--by", required=True, choices=["owner", "foreman"])
     w.add_argument("--reason", required=True)
     w.add_argument("--discard-untracked", action="store_true",
                    help="first back up and delete untracked files (refused on any tracked change); needs --quote")
+    w.add_argument("--discard-changes", action="store_true",
+                   help="back up tracked changes (binary patches), untracked files and the local-only commits of the "
+                        "branch and of nested repos (bundles) under archive/, then remove with --force and delete the "
+                        "local branch; refused on a live process or a failed backup step; needs --quote")
     w.add_argument("--quote", help="the owner's own words approving the discard, journaled with it")
     w.set_defaults(func=cmd_sweep)
     p = sub.add_parser("pressure")
