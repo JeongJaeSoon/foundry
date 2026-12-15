@@ -87,6 +87,17 @@ class DiscardChanges(tf.Housekeeping):
         self.assertNotIn(".", r["bundles"])  # the branch had nothing local: no bundle for it
         self.assertTrue(os.path.isfile(os.path.join(r["backup"], "tree", "notes", "clone", ".git", "HEAD")))
 
+    def test_a_nested_repo_with_no_commit_yet_is_copied_without_a_bundle(self):
+        nested = os.path.join(self.target(), "scratch")
+        self.git("init", "-q", "-b", "main", nested)
+        with open(os.path.join(nested, "draft.md"), "w") as f:
+            f.write("d")
+        out = self.remove((0,), "--quote", "지워")
+        self.assertTrue(out["result"].startswith("removed (backup "), out)
+        [r] = self.ops("hk.discarded")
+        self.assertEqual(r["bundles"], {})
+        self.assertTrue(os.path.isfile(os.path.join(r["backup"], "tree", "scratch", "draft.md")))
+
     def test_a_failed_backup_step_refuses_and_touches_nothing(self):
         self.commit_local()
         self.env["FOUNDRY_GIT"] = f"{sys.executable} {os.path.join(tf.ROOT, 'tests', 'fake_git.py')}"

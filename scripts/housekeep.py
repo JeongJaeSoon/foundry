@@ -592,7 +592,9 @@ def _backup_changes(path, ent, branch):
     if b:
         bundles["."] = b
     for i, r in enumerate(wtproof.nested_repos(path, untracked), 1):
-        b = _bundle(os.path.join(path, r), os.path.join(d, "bundles", f"nested-{i}.bundle"), "HEAD", "--branches")
+        repo = os.path.join(path, r)
+        head = ["HEAD"] if wtproof.git(repo, "rev-parse", "--verify", "-q", "HEAD")[0] == 0 else []  # unborn: none
+        b = _bundle(repo, os.path.join(d, "bundles", f"nested-{i}.bundle"), *head, "--branches")
         if b:
             bundles[r] = b
     return d, untracked, tracked, bundles
@@ -603,7 +605,8 @@ def discard_changes(path, by, reason, quote):
     or nested repos with work no remote has. Refused while a process uses it, and when git status or any backup step
     fails (nothing is deleted then). Everything that would be lost goes under archive/ first (_backup_changes),
     hk.discarded records the quote, the files and the backup, then the worktree is removed and its local branch
-    deleted (its local-only commits are in the bundle). Gitignored files are not backed up; their names are recorded."""
+    deleted (its local-only commits are in the bundle). Unmerged paths refuse it. Gitignored files (and a repo inside a
+    gitignored directory) are not backed up, only their names recorded; submodules are left to git."""
     procs = users(path, fresh=True)
     if procs is None or procs:
         return remove_worktree(path, by, reason)  # refuses and journals hk.refused
@@ -612,6 +615,9 @@ def discard_changes(path, by, reason, quote):
     rc_c, common, _ = run([*GIT, "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
     if ent is None or rc_b or rc_c:
         return "refused: git status failed"
+    conflicted = [n for xy, n in ent if "U" in xy or xy in ("AA", "DD")]
+    if conflicted:  # a combined diff does not re-apply: resolve or abort the merge first
+        return "refused: unmerged paths: " + ", ".join(conflicted[:5])
     branch = b.strip() if b.strip() != "HEAD" else None
     try:
         d, untracked, tracked, bundles = _backup_changes(path, ent, branch)
