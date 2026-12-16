@@ -71,7 +71,15 @@ def validate(p):
             elif _num(dv) and not _num(v, 0):
                 errs.append(f"{key}: must be a number >= 0")
 
-    walk(p, base, "")
+    agents = (p.get("external") or {}).get("agents") if isinstance(p.get("external"), dict) else None
+    walk({**p, "external": {k: v for k, v in p["external"].items() if k != "agents"}} if agents is not None
+         and isinstance(p.get("external"), dict) else p, base, "")
+    for name, cfg in (agents.items() if isinstance(agents, dict) else []):  # any agent name, not just the shipped two
+        if not (isinstance(cfg, dict) and set(cfg) <= {"slack_ids", "github_logins"}
+                and all(isinstance(cfg[k], list) and all(isinstance(x, str) and x for x in cfg[k]) for k in cfg)):
+            errs.append(f"external.agents.{name}: an object with optional slack_ids and github_logins string lists")
+    if agents is not None and not isinstance(agents, dict):
+        errs.append("external.agents: must be an object")
     for k in ("night_window", "slack_quiet"):
         if not WINDOW_RE.match(str(p.get(k, base[k]))):
             errs.append(f"{k}: must look like 22:00-08:00")

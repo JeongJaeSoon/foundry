@@ -94,6 +94,21 @@
   "promoted_kinds": [],
   "scan_max_per_day": 5
  },
+ "external": {
+  "agents": {
+   "devin": {
+    "slack_ids": [],
+    "github_logins": []
+   },
+   "claude-tag": {
+    "slack_ids": [],
+    "github_logins": []
+   }
+  },
+  "stale_days": 3,
+  "scan_days": 14,
+  "slack_private": false
+ },
  "pressure": {
   "sample_seconds": 60,
   "keep_hours": 24,
@@ -200,6 +215,11 @@
    "name": "intake-scan",
    "cron": "15 9-19 * * 1-5",
    "run": "foundry intake scan (proposes new review requests and assigned issues as plan-mode units plus an owner card; the first run only records)"
+  },
+  {
+   "name": "external-scan",
+   "cron": "45 9-19 * * 1-5",
+   "run": "foundry external scan (GitHub side; then hand the dispatcher foundry external slack-query to read threads and record add/touch)"
   }
  ]
 }

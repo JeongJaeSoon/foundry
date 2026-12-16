@@ -74,6 +74,8 @@ export type UnitView = {
   who: string
   who_ko: string
   blocked: string[]
+  /** Parallel to `blocked`: the raw ref each entry came from (null for a stall). */
+  blocked_refs?: (string | null)[]
   tracker: string | null
   chain: string | null
   worktree: string | null
@@ -310,6 +312,22 @@ export interface ProjectUnit {
   closed: boolean
 }
 
+/** One external work item of a project block (board.py `projects[].externals`): read-only, started outside foundry. */
+export interface ProjectExternal {
+  id: string
+  agent: string
+  title: string
+  thread_url: string | null
+  prs: string[]
+  session: string | null
+  waiting_on: 'owner' | 'reviewer' | 'agent' | 'none' | null
+  who_ko: string | null
+  summary: string | null
+  last_activity: string | null
+  stale: boolean
+  closed: boolean
+}
+
 /** board.py `projects[]`: a project (or the 기타 block, `other`) with its units and what is open on them. */
 export interface ProjectBlock {
   id: string
@@ -320,6 +338,8 @@ export interface ProjectBlock {
   summary: string
   counts: Record<string, number>
   units: ProjectUnit[]
+  /** absent from an older board.py: treated as [] */
+  externals?: ProjectExternal[]
   decisions: { key: string; unit: string; headline: string }[]
   owner_todos: { unit: string; text: string; state: string }[]
   open_prs: number

@@ -284,7 +284,7 @@ def rebuild():
 # ctx = {"caller": role, "unit": unit id or None, "tool": name, "input": tool_input}
 MODULES = ("launcher", "approve", "sweep", "prefs", "graph", "decide", "gitpolicy", "intake", "triage",
            "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun",
-           "projects")
+           "projects", "externals")
 _MODS = None
 
 

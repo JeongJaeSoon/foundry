@@ -125,5 +125,12 @@
  "project_open_prs": "열린 PR {n}",
  "project_blocked": "막는 것",
  "project_none": "프로젝트 없음",
- "h_project": "{title} ({n})"
+ "h_project": "{title} ({n})",
+ "project_externals": "외부 {n}",
+ "external_marker": "외부 · {agent}",
+ "external_stale": "오래됨",
+ "external_wait_owner": "오너",
+ "external_wait_reviewer": "리뷰어",
+ "external_wait_agent": "에이전트",
+ "external_wait_none": "없음"
 }

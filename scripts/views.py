@@ -644,9 +644,12 @@ def unit_view(snap, r, t):
     elif status == "queue":
         nxt = _tr("start_wait")
     blocked = [_tr("stalled", text=r['stall'].get('text') or r['stall'].get('kind')) for _ in [0] if r.get("stall")]
+    blocked_refs = [None] * len(blocked)  # parallel to `blocked`: the raw ref, so callers match on it, not on text
     blocked += [_tr("blocked_by", unit=b) for b in r.get("blocked_by") or []]
+    blocked_refs += list(r.get("blocked_by") or [])
     blocked += [_tr("wait_ref", kind=WAIT_KO.get(w['kind'], w['kind']),
                     ref=w.get('ref') or w.get('until') or '').strip() for w in waits]
+    blocked_refs += [w.get('ref') or w.get('until') or None for w in waits]
 
     wv = []
     for w in waits:
@@ -703,6 +706,7 @@ def unit_view(snap, r, t):
     ups, downs = ", ".join(map(str, up)), ", ".join(map(str, down))
     return {
         "status_line": line, "next": nxt, "who": who, "who_ko": WHO_KO[who], "blocked": blocked,
+        "blocked_refs": blocked_refs,
         "tracker": r.get("tracker") or ", ".join(r.get("tickets") or []) or None,
         "chain": " → ".join(filter(None, [ups and _tr("chain_up", units=ups),
                                           downs and _tr("chain_down", units=downs)])) or None,
