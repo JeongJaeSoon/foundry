@@ -277,6 +277,8 @@ export type BoardModel = {
   night?: boolean
   glyphs?: 'nerd' | 'emoji'
   repo_names?: string[]
+  /** absent from an older board.py: the pane falls back to the status view */
+  projects?: ProjectBlock[]
   pr_tab?: PrTabRow[]
   pr_count?: number
   releases?: ReleaseProgress[]
@@ -291,7 +293,39 @@ export type BoardModel = {
   intake_status?: { at: string; proposed: number; capped: number; next: string } | null
 }
 
-export type View = 'status' | 'repo' | 'pr'
+export type View = 'project' | 'status' | 'repo' | 'pr'
+
+/** One member unit of a project block (board.py `projects[].units`). */
+export interface ProjectUnit {
+  id: string
+  title: string
+  status: string
+  status_label: string
+  group: string
+  line: string
+  /** null for a member not on the board (archived or closed, read from unit_state) */
+  next: string | null
+  who: string | null
+  who_ko: string | null
+  closed: boolean
+}
+
+/** board.py `projects[]`: a project (or the 기타 block, `other`) with its units and what is open on them. */
+export interface ProjectBlock {
+  id: string
+  title: string
+  other: boolean
+  complete: boolean
+  collapsed: boolean
+  summary: string
+  counts: Record<string, number>
+  units: ProjectUnit[]
+  decisions: { key: string; unit: string; headline: string }[]
+  owner_todos: { unit: string; text: string; state: string }[]
+  open_prs: number
+  blocked: string[]
+  updated: string | null
+}
 
 
 declare module 'claude-code' {

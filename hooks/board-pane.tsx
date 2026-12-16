@@ -166,6 +166,13 @@ export const PANE_KO = {
   status_queue: '대기열',
   status_waiting_others: '팀 대기',
   status_waiting_owner: '오너 확인',
+  project_collapsed: '완료 · 유닛 {n}',
+  project_decisions: '결정',
+  project_open_prs: '열린 PR {n}',
+  project_other: '기타',
+  project_owner_todos: '오너 할 일',
+  project_blocked: '막는 것',
+  tab_project: '프로젝트',
   tab_repo: '저장소별',
   tab_status: '상태별',
   th_age: '경과',
@@ -246,7 +253,7 @@ const result = atom({ plugin: 'foundry', key: 'result' } as const, null)
 const resultAt = atom({ plugin: 'foundry', key: 'resultAt' } as const, null)
 // The unit whose folded details (instructions, dispatcher requests, steps, full timeline) are open.
 const detailOpen = atom({ plugin: 'foundry', key: 'detailOpen' } as const, null)
-const viewAtom = atom({ plugin: 'foundry', key: 'view' } as const, 'status' as View)
+const viewAtom = atom({ plugin: 'foundry', key: 'view' } as const, 'project' as View)
 const repoAtom = atom({ plugin: 'foundry', key: 'repoFilter' } as const, 'all')
 const loadHours = atom({ plugin: 'foundry', key: 'pcHours' } as const, 3 as Hours)
 const metricsAtom = atom({ plugin: 'foundry', key: 'metrics' } as const, null)
@@ -830,7 +837,7 @@ export const repoLabel = (names: string[]) => {
 }
 export function fitTabs(names: string[], selected: string, avail: number, prTab = '', t: Tr = KO_TR) {
   const label = repoLabel(names)
-  const lead = cols(`${t('tab_status')} ${t('tab_repo')} ${prTab ? prTab + ' ' : ''}|`)
+  const lead = cols(`${t('tab_project')} ${t('tab_status')} ${t('tab_repo')}${prTab ? prTab + ' ' : ''}|`)
   const all = ['all', ...names]
   const used = (xs: string[], more: number) =>
     lead + xs.reduce((n, x) => n + 1 + cols(label(x)), 0) + (more ? 1 + cols(`+${more}`) : 0)
@@ -1041,7 +1048,7 @@ export const register: Register = (on, options) => {
     const sel = await read($, selected)
     const err = await read($, error)
     const res = await read($, result)
-    const view = await read($, viewAtom)
+    const viewPicked = await read($, viewAtom)
     const repo = await read($, repoAtom)
     const hours = await read($, loadHours)
     const escSel = await read($, escOpen)
@@ -1052,6 +1059,8 @@ export const register: Register = (on, options) => {
     const t = trOf(model)
     const build = buildText(await read($, buildAtom), t)
     if (!model) return err ? <Text color="error">{err}</Text> : <Text dimColor>Loading foundry state...</Text>
+    // An older board.py has no `projects`: the project view is the status view then.
+    const view: View = viewPicked === 'project' && !model.projects ? 'status' : viewPicked
     // One title row: the name on the left, the keys dim on the right, a thin rule under it. No printable hotkey: one
     // only fires while the pane holds the keyboard, and from the prompt the letter is typed into the chat. ctrl+x f
     // is the owner's Chat binding for /foundry-board.
@@ -1452,8 +1461,30 @@ export const register: Register = (on, options) => {
     )
     const unitTable = (k: string, rs: BoardRow[], section?: string) =>
       [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section))]
+    // One section per project block: a finished block is one line; an open one its member table, then what is open on it.
+    const projectBlocks = (model.projects ?? []).map(b => {
+      const title = b.other ? t('project_other') : b.title
+      if (b.collapsed) return <Section key={`p-${b.id}`} tone="done" title={`${title} · ${t('project_collapsed', { n: b.units.length })}`} />
+      const dim = (k: string, s: string) => <Text key={`p-${b.id}-${k}`} dimColor> {s}</Text>
+      const trs = b.units.map((u): TCell[] => {
+        const c = (s: string): TCell => (u.closed ? [[{ t: s, dim: true }]] : s)
+        return [c(shortUnit(u.id)), c(u.status_label), c(oneLine(u.line)), c(u.next ? `${oneLine(u.next)}${u.who_ko ? ` (${u.who_ko})` : ''}` : '-')]
+      })
+      return (
+        <Section key={`p-${b.id}`} tone={b.other ? 'others' : 'run'} title={title}>
+          {b.summary && <Text dimColor> {b.summary}</Text>}
+          {trs.length > 0 && table(`p-${b.id}`, width, [t('th_unit'), t('th_status'), t('th_content'), t('th_next_action')], trs, 2)}
+          {b.decisions.map((d, i) => dim(`d${i}`, `${t('project_decisions')} · ${shortUnit(d.unit)}: ${oneLine(d.headline)}`))}
+          {b.owner_todos.map((d, i) => dim(`o${i}`, `${t('project_owner_todos')} · ${shortUnit(d.unit)}: ${oneLine(d.text)}`))}
+          {b.open_prs > 0 && dim('prs', t('project_open_prs', { n: b.open_prs }))}
+          {b.blocked.map((x, i) => dim(`b${i}`, `${t('project_blocked')} · ${oneLine(x)}`))}
+        </Section>
+      )
+    })
     const units =
-      view === 'repo'
+      view === 'project'
+        ? projectBlocks
+        : view === 'repo'
         ? (repo === 'all' ? [...repoNames, '-'] : [repo]).map(name => {
             const rs = rows.filter(r => (name === '-' ? reposOf(r).length === 0 : reposOf(r).includes(name)))
             return rs.length === 0 ? null : (
@@ -1780,6 +1811,9 @@ export const register: Register = (on, options) => {
         {stallBanner}
         {titleRow(false)}
         <Box key="tabs" flexDirection="row" gap={1}>
+          <Button key="view:project" plain onPress={() => update($, viewAtom, () => 'project' as View)}>
+            <Text bold={view === 'project'} dimColor={view !== 'project'}>{t('tab_project')}</Text>
+          </Button>
           <Button key="view:status" plain onPress={() => update($, viewAtom, () => 'status' as View)}>
             <Text bold={view === 'status'} dimColor={view !== 'status'}>{t('tab_status')}</Text>
           </Button>

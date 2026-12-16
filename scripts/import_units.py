@@ -1,6 +1,8 @@
 """One-time import of open work into foundry units, from a JSON list the owner exports or writes by hand:
   [{"id": "...", "title": "...", "status": "in_progress", "kind": "project|repo", "repo": "owner/name",
-    "ticket": ["PROJ-1"], "pr": ["owner/repo#1"], "topic": ["..."], "notes": ["..."], "lead": "foundry:line-lead"}]
+    "ticket": ["PROJ-1"], "pr": ["owner/repo#1"], "topic": ["..."], "notes": ["..."], "lead": "foundry:line-lead",
+    "project": "<pid>", "epic": "PROJ-10", "thread": "<ref>"}]
+`project`, `epic` and `thread` are the owner's or the foreman's (`--by foreman`); an unknown project skips the item.
 Units that already exist (same id, or same ticket/PR) are skipped and reported, so a re-run is harmless.
 """
 
@@ -25,6 +27,7 @@ def main(argv=None):
     ap.add_argument("file")
     ap.add_argument("--source", default="import")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--by", help="the caller, when items carry project/epic/thread (owner or foreman)")
     a = ap.parse_args(argv)
     try:
         with open(os.path.expanduser(a.file)) as f:
@@ -39,10 +42,14 @@ def main(argv=None):
         print("expected a JSON list of units, each with an id (or {\"units\": [...]})", file=sys.stderr)
         return 2
     snap = cl.load()
-    imported, skipped = [], []
+    imported, skipped, role = [], [], []
     for it in items:
         uid = it["id"]
         bad = cl.unit_id_error(uid)
+        if not bad and (it.get("project") or it.get("epic") or it.get("thread")):
+            import projects
+            role = role or list(projects.writer(a.by, "importing units into projects"))
+            bad = role[1] or (it.get("project") and projects.unknown_project(snap, it["project"]))
         if bad:
             skipped.append({"id": uid, "error": bad})
             continue
@@ -59,6 +66,10 @@ def main(argv=None):
                               "pr": it.get("pr", []), "topic": it.get("topic", [])})]
         # An imported unit has no live lead: in_progress work shows up as "re-spawn needed" at the next session start.
         recs.append(("unit.status", {"id": uid, "status": status, "note": f"imported from {a.source}"}))
+        if it.get("project"):
+            recs.append(("project.add", {"pid": it["project"], "units": [uid], "by": role[0], "moved": {}}))
+        if it.get("epic") or it.get("thread"):
+            recs.append(("unit.origin", {"id": uid, "epic": it.get("epic"), "thread": it.get("thread"), "by": role[0]}))
         notes = it.get("notes", [])
         recs += [("unit.checkpoint", {"id": uid, "note": n if isinstance(n, str) else json.dumps(n, ensure_ascii=False)})
                  for n in ([notes] if isinstance(notes, str) else notes)]

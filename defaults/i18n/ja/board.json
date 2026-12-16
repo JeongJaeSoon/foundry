@@ -118,5 +118,12 @@
  "rr_draft_answered": "回答 {answer}",
  "rr_yes": "あり",
  "rr_no": "なし",
- "rr_auto_approved": "APPROVE (再レビュー後に自動, {sha})"
+ "rr_auto_approved": "APPROVE (再レビュー後に自動, {sha})",
+ "view_project": "プロジェクト",
+ "project_other": "その他",
+ "project_complete": "完了",
+ "project_open_prs": "オープン PR {n}",
+ "project_blocked": "妨げているもの",
+ "project_none": "プロジェクトなし",
+ "h_project": "{title} ({n})"
 }

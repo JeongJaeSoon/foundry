@@ -100,6 +100,10 @@ def cmd_unit(a):
                            "(foundry inbox route) or pass --force", "units": [u["id"] for u in dup]})
             return 1
         why = prefs.tracker_refusal(a.tracker)
+        if not why and (a.project or a.epic or a.thread):
+            import projects
+            by, why = projects.writer(a.by, f"filing unit {uid} into a project")
+            why = why or (a.project and projects.unknown_project(snap, a.project))
         if why:
             print(why, file=sys.stderr)
             return 2
@@ -107,6 +111,10 @@ def cmd_unit(a):
         recs = [("unit.new", {"id": uid, "kind": a.kind, "title": a.title, "repo": a.repo, "lead": lead,
                               "ticket": a.ticket, "pr": a.pr, "topic": a.topic,
                               **({"parent": parent} if parent else {})})]
+        if a.project:
+            recs.append(("project.add", {"pid": a.project, "units": [uid], "by": by, "moved": {}}))
+        if a.epic or a.thread:
+            recs.append(("unit.origin", {"id": uid, "epic": a.epic, "thread": a.thread, "by": by}))
         if a.tracker:
             recs.append(("unit.tracker", {"id": uid, "tracker": a.tracker}))
         if a.status:  # e.g. queue / waiting_owner for work that should not start yet
@@ -115,10 +123,10 @@ def cmd_unit(a):
             recs.append(("unit.checkpoint", {"id": uid, "note": a.note}))
         cl.append_many(recs)
         return emit({"unit": uid, "lead": lead, "tracker": a.tracker, **({"parent": parent} if parent else {}),
-                     "next": f"foundry unit launch {uid}"}) or 0
+                     **({"project": a.project} if a.project else {}), "next": f"foundry unit launch {uid}"}) or 0
     if a.sub == "import":
         import import_units
-        argv = [a.file, "--source", a.source] + (["--dry-run"] if a.dry_run else [])
+        argv = [a.file, "--source", a.source] + (["--dry-run"] if a.dry_run else []) + (["--by", a.by] if a.by else [])
         return import_units.main(argv)
     if a.sub == "keys":
         cl.append("unit.keys", id=a.id, ticket=a.ticket, pr=a.pr, topic=a.topic)
@@ -438,9 +446,9 @@ def cmd_board(a):
     if a.format == "text" and getattr(a, "tab", "main") == "pr":
         print(board.pr_tab_text(board.model(snap)))
     elif a.format == "text":
-        print(board.text_of(board.model(snap, archived_view=a.archived)))
+        print(board.text_of(board.model(snap, a.view, archived_view=a.archived)))
     elif a.format == "json":
-        print(json.dumps(board.model(snap, archived_view=a.archived), ensure_ascii=False))
+        print(json.dumps(board.model(snap, a.view, archived_view=a.archived), ensure_ascii=False))
     else:
         print(board.write_all(snap))
     return 0
@@ -480,8 +488,12 @@ def parser():
     n.add_argument("--parent", help="the unit this one is a repo of: same ticket, its own lead and PR")
     n.add_argument("--tracker", choices=["jira", "linear", "github", "none"])
     n.add_argument("--status", choices=cl.STATUSES); n.add_argument("--note")
+    n.add_argument("--project", metavar="PID", help="file it into this project (owner or foreman)")
+    n.add_argument("--epic", metavar="KEY"); n.add_argument("--thread", metavar="REF", help="origin hints for project suggest")
+    n.add_argument("--by", choices=graph_roles(), help="the caller, when --project/--epic/--thread is given")
     im = u.add_parser("import"); im.add_argument("file"); im.add_argument("--source", default="import")
     im.add_argument("--dry-run", action="store_true")
+    im.add_argument("--by", choices=graph_roles(), help="the caller, when items carry project/epic/thread")
     rp = u.add_parser("report"); rp.add_argument("id")
     rpg = rp.add_mutually_exclusive_group(required=True)
     rpg.add_argument("--text"); rpg.add_argument("--text-file", help="the report text as written in a file")
@@ -559,6 +571,9 @@ def parser():
 
     b = sp.add_parser("board"); b.add_argument("--format", choices=["text", "json", "html"], default="text")
     b.add_argument("--tab", choices=["main", "pr"], default="main", help="pr: the PR tab")
+    import board
+    b.add_argument("--view", choices=board.VIEWS, default="project",
+                   help="project: one block per project (default); status: the status sections; repo: by repo")
     b.add_argument("--archived", action="store_true", help="the archive view: finished units moved off the board")
     b.add_argument("action", nargs="?", choices=["archive"],
                    help="archive: move 릴리스 완료/완료/취소 units to the archive view (records only, deletes nothing)")
