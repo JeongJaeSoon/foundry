@@ -175,6 +175,33 @@ class ProjectBoard(GraphBase):
                   "<details class=project>"):
             self.assertIn(s, page)
 
+    def test_text_and_html_blocks_carry_every_field(self):
+        self.foundry("unit", "set", "a", "--status", "waiting_owner", "--by", "owner")
+        self.foundry("decide", "open", "--id", "d-1", "--unit", "a", "--key", "a:rollout", "--option", "a:go",
+                     "--option", "b:hold", "--question", "Roll out the SSO login?", "--asked-by", "line-lead")
+        self.foundry("owner", "todo", "add", "--unit", "a", "--by", "foreman", "--kind", "go", "--text",
+                     "Confirm the rollout window", "--why-owner", "a real choice between options")
+        self.foundry("unit", "block", "c", "--on", "unit:d")
+        _, by = self.blocks()
+        sso, bill = by["checkout-sso"], by["billing-alerts"]
+        self.assertEqual([d["key"] for d in sso["decisions"]], ["d-1"])  # a card by its id, as `decide show` takes
+        self.assertEqual([x["text"] for x in sso["owner_todos"]], ["Confirm the rollout window"])
+        self.assertTrue(any("unit:d" in x or "d" in x for x in bill["blocked"]), bill["blocked"])
+        a = sso["units"][0]
+        self.assertTrue(a["next"] and a["who_ko"], a)
+        _, text = self.foundry("board")
+        block = text.split("\n## Checkout SSO")[1].split("\n## ")[0]
+        self.assertIn(f"→ {a['next']} ({a['who_ko']})", block)
+        self.assertIn("Roll out the SSO login?", block)
+        self.assertIn("Confirm the rollout window", block)
+        self.assertEqual(text.count("d-1 "), 1)  # the card's id only under 결정 필요
+        self.assertIn(bill["blocked"][0], text.split("\n## Billing alerts")[1])
+        _, path = self.foundry("board", "--format", "html")
+        with open(path.strip()) as f:
+            page = f.read().split("id=tab-project")[1].split("id=tab-pr")[0]
+        for s in ("Roll out the SSO login?", "Confirm the rollout window", a["who_ko"], bill["blocked"][0]):
+            self.assertIn(s, page)
+
     def test_show_and_list(self):
         _, out = self.foundry("project", "show", "audit-log")
         self.assertEqual((out["title"], out["block"]["complete"]), ("Audit log", True))
@@ -183,6 +210,13 @@ class ProjectBoard(GraphBase):
                          {"billing-alerts": (1, 1, False), "checkout-sso": (1, 1, False), "audit-log": (2, 0, True)})
 
 
+class SlashVerb(unittest.TestCase):
+    def test_owner_can_type_foundry_project(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks", "slash.ts")
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("'project'", f.read().split("SLASH_VERBS", 1)[1].split("\n", 1)[0])
+
+
 def load_tests(loader, tests, pattern):
-    return unittest.TestSuite(cls(n) for cls in (Projects, ProjectBoard) for n in sorted(vars(cls))
+    return unittest.TestSuite(cls(n) for cls in (Projects, ProjectBoard, SlashVerb) for n in sorted(vars(cls))
                               if n.startswith("test_"))

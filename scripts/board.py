@@ -564,8 +564,25 @@ def review_request_cells(x):
             "rerequested": "-" if x.get("rerequested") is None else tr("rr_yes" if x["rerequested"] else "rr_no")}
 
 
+def project_unit_next(x):
+    """A project member's next action and who does it, `-` when nothing is pending (a finished unit)."""
+    return f"{x['next']} ({x['who_ko']})" if x.get("next") and x["next"] != "-" and x.get("who_ko") else (
+        x.get("next") or "-")
+
+
+def project_extras(b):
+    """A block's open items as (label, text) lines: decision cards, owner to-dos, open PRs, blockers."""
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    out = [(tr("h_decision"), f"{d['unit']}: {d['headline'] or d['key']}") for d in b["decisions"]]
+    out += [(tr("h_owner_todos"), f"{x['unit']}: {x['text'] or x['state']}") for x in b["owner_todos"]]
+    out += [(tr("project_open_prs", n=b["open_prs"]), "")] if b["open_prs"] else []
+    out += [(tr("project_blocked"), x) for x in b["blocked"]]
+    return out
+
+
 def project_text(m):
-    """The project view's blocks: open projects, 기타, then each complete project on one line."""
+    """The project view's blocks: open projects, 기타, then each complete project on one line. A unit line is its
+    state, what it is doing and its next action with who does it; the block's open items follow."""
     tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
     rows = {r["id"]: r for sec in m["sections"] for r in sec["rows"]}
     out = [] if m.get("projects") else ["\n  " + tr("project_none")]
@@ -574,13 +591,13 @@ def project_text(m):
             out.append(f"\n## {b['title']} ({tr('project_complete')})  {b['summary']}")
             continue
         out.append("\n## " + tr("h_project", title=b["title"], n=len(b["units"])) + f"  {b['summary']}".rstrip())
-        if b["open_prs"]:  # what blocks a unit is already its row's <..> flag
-            out.append("  " + tr("project_open_prs", n=b["open_prs"]))
-        out += [f"  !{x['unit']}  {x['state'][:80]}" for x in b["owner_todos"]]
         for x in b["units"]:
             r = rows.get(x["id"])
-            out.append(_row_text(r, x["status_label"]) if r else
-                       f"  {x['id']:<24} {x['status_label'][:22]:<22} {x['title'][:36]}")
+            fl = "".join(f" <{f}>" for f in flags({**r, "blocked_by": []})) if r else ""  # blockers: 막는 것 below
+            sess = f" [{r['session']['state']}]" if r and r.get("session") else ""
+            out.append(f"  {x['id']:<24} {x['status_label'][:12]:<12} {(x['line'] or '')[:40]:<40} → "
+                       f"{project_unit_next(x)[:60]}  {x['title'][:36]}{fl}{sess}")
+        out += [f"    · {k}" + (f": {v[:120]}" if v else "") for k, v in project_extras(b)]
     return out
 
 
@@ -1038,11 +1055,11 @@ def project_html(m):
     for b in m.get("projects") or []:
         rows = "".join(f"<tr class='row' onclick=\"tab('main');toggle('{e(x['id'])}')\"><td title='{e(x['id'])}'>"
                        f"{e(x['id'])} {_badge(x['status'], x['status_label'])}</td><td>{e(x['title'])}</td>"
-                       f"<td>{e(x['line'] or '')}</td><td>{e(x['next'] or '')}</td></tr>" for x in b["units"])
-        extra = ([tr("project_open_prs", n=b["open_prs"])] if b["open_prs"] else []) + (
-            [f"{tr('project_blocked')}: " + "; ".join(b["blocked"])] if b["blocked"] else [])
-        body = (f"<div class=dim>{e(' · '.join(extra))}</div>" if extra else "") + (
-            f"<table><tbody>{rows}</tbody></table>" if rows else "")
+                       f"<td>{e(x['line'] or '')}</td><td>{e(project_unit_next(x))}</td></tr>" for x in b["units"])
+        extra = "".join(f"<li>{e(k)}" + (f": {e(v)}" if v else "") + "</li>" for k, v in project_extras(b))
+        body = (f"<table><thead><tr><th>{tr('th_unit')}</th><th>{tr('th_title')}</th><th>{tr('th_now')}</th>"
+                f"<th>{tr('label_next')} ({tr('th_who')})</th></tr></thead><tbody>{rows}</tbody></table>"
+                if rows else "") + (f"<ul>{extra}</ul>" if extra else "")
         if b["collapsed"]:
             out.append(f"<details class=project><summary><b>{e(b['title'])}</b> <span class=dim>"
                        f"({e(tr('project_complete'))}) {e(b['summary'])}</span></summary>{body}</details>")

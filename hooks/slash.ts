@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 // The verbs the owner may run as `/foundry <verb> …`. Everything else in the CLI belongs to the foreman or the leads.
-export const SLASH_VERBS = ['setup', 'up', 'resume-line', 'halt', 'approve', 'decide', 'prefs', 'unit', 'board', 'report', 'adopt', 'lock', 'repo'] as const
+export const SLASH_VERBS = ['setup', 'up', 'resume-line', 'halt', 'approve', 'decide', 'prefs', 'unit', 'board', 'report', 'adopt', 'lock', 'repo', 'project'] as const
 
 export const SLASH_USAGE =
   `usage: /foundry <verb> [args]   verbs: ${SLASH_VERBS.join(', ')}\n` +

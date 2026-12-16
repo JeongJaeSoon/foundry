@@ -113,16 +113,19 @@ def _block(m, ctx, rows, order, items, bid, title, members, closed=None, other=F
         counts[x["group"]] = counts.get(x["group"], 0) + 1
     complete = not other and (bool(closed) or bool(units) and all(g in board.ARCHIVABLE for g in counts))
     prs = [p for u in members for p in u.get("prs") or [] if isinstance(p, dict)]
+    cards = [c for c in (m.get("cards") or []) + (m.get("asks") or []) if c.get("unit") in ids]
+    # A blocker that is one of these cards is already listed as a decision: one item, one line.
+    carded = tuple(f"decision:{x}" for c in cards for x in (c.get("id"), c.get("key")) if x)
     return {"id": bid, "title": title, "other": other, "complete": complete, "collapsed": complete,
             "summary": " · ".join(f"{label} {counts[k]}" for k, label in board.sections() if counts.get(k)),
             "counts": counts, "units": units,
             "decisions": [{"key": c.get("key") or c.get("id"), "unit": c.get("unit"), "headline": c.get("headline")}
-                          for c in (m.get("cards") or []) + (m.get("asks") or []) if c.get("unit") in ids],
+                          for c in cards],
             "owner_todos": [{"unit": x["unit"], "text": x["text"], "state": x["state"]} for x in items
                             if x["unit"] in ids],
             "open_prs": sum(1 for p in prs if str(p.get("state") or "").upper() == "OPEN"),
             "blocked": [f"{x['id']}: {b}" for x in units for b in ((rows.get(x["id"]) or {}).get("view") or {})
-                        .get("blocked") or []],
+                        .get("blocked") or [] if not b.endswith(carded)],
             "updated": max((u.get("updated") or "" for u in members), default="") or None}
 
 

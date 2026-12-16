@@ -1473,7 +1473,9 @@ export const register: Register = (on, options) => {
       return (
         <Section key={`p-${b.id}`} tone={b.other ? 'others' : 'run'} title={title}>
           {b.summary && <Text dimColor> {b.summary}</Text>}
-          {trs.length > 0 && table(`p-${b.id}`, width, [t('th_unit'), t('th_status'), t('th_content'), t('th_next_action')], trs, 2)}
+          {trs.length > 0 && table(`p-${b.id}`, width, [t('th_unit'), t('th_status'), t('th_content'), t('th_next_action')], trs, 2,
+            // A member opens its detail like a status row; an archived one has no board row to open.
+            { keys: b.units.map(u => `p:${b.id}:${u.id}`), on: i => rows.some(r => r.id === b.units[i]!.id) && update($, selected, () => b.units[i]!.id) })}
           {b.decisions.map((d, i) => dim(`d${i}`, `${t('project_decisions')} · ${shortUnit(d.unit)}: ${oneLine(d.headline)}`))}
           {b.owner_todos.map((d, i) => dim(`o${i}`, `${t('project_owner_todos')} · ${shortUnit(d.unit)}: ${oneLine(d.text)}`))}
           {b.open_prs > 0 && dim('prs', t('project_open_prs', { n: b.open_prs }))}

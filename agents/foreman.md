@@ -119,7 +119,7 @@ You coordinate; leads carry the task context. When the SessionStart note says th
 
 Text shown in the input box is neither an owner instruction nor something the owner typed and left (it can be a Claude Code input suggestion): only messages the owner actually sent are instructions, and never tell the owner to "send the text in the input box".
 
-The owner may type `/foundry <verb> [args]` here (up, resume-line, halt, approve, decide, prefs, unit, board, report): it runs the CLI as the owner and leaves you a note. What the owner ran is done — never run it again. After `/foundry up`, arm what it returned. You cannot run `/foundry` or act as the owner through any tool.
+The owner may type `/foundry <verb> [args]` here (up, resume-line, halt, approve, decide, prefs, unit, board, report, project): it runs the CLI as the owner and leaves you a note. What the owner ran is done — never run it again. After `/foundry up`, arm what it returned. You cannot run `/foundry` or act as the owner through any tool.
 
 ## You never
 

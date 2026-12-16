@@ -1606,13 +1606,17 @@ test('project view is the default: one section per block, its table, then open d
   expect(at(/^기타$/)).toBeLessThan(at(/^Old migration/))
   expect(texts.some(x => /^ 진행 중 1 · 완료 1$/.test(x))).toBe(true)
   expect(texts.some(x => /^│ 단위 +│ 상태 +│ 내용 +│ 다음 행동 \(누가\) +│$/.test(x))).toBe(true)
-  expect(texts.some(x => /^│ alpha +│ 진행 중 +│ alpha line +│ 리뷰 \(리뷰어\) +│$/.test(x))).toBe(true)
-  expect(texts.some(x => /^│ beta +│ 완료 +│ beta line +│ - +│$/.test(x))).toBe(true)  // archived member: null next/who
+  // Member rows press (they open the unit's detail), so each is a Button keyed p:<block>:<unit>.
+  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:alpha' }))!.text).toMatch(/^│ alpha +│ 진행 중 +│ alpha line +│ 리뷰 \(리뷰어\) +│$/)
+  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:beta' }))!.text).toMatch(/^│ beta +│ 완료 +│ beta line +│ - +│$/)  // archived member: null next/who
   expect(texts).toContain(' 결정 · alpha: merge now?')
   expect(texts).toContain(' 오너 할 일 · alpha: approve scope')
   expect(texts).toContain(' 열린 PR 2')
   expect(texts).toContain(' 막는 것 · alpha: waiting on CI')
   expect(await ui.find({ type: 'Text', text: /진행 중 \(/ })).toBeUndefined()  // not the status sections
+  // A member row opens the unit's detail, as a status row does.
+  await ui.press({ key: 'p:checkout-sso:alpha' })
+  expect((await ui.find({ type: 'Text', text: /merge now/ }))?.text).toContain('k1: merge now? → (열림)')
   await ui.unmount()
 })
 
@@ -1635,7 +1639,7 @@ test('the 기타 block takes its title from the catalog, not the model', async (
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /^ignored$/ })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /^기타$/ }))?.text).toBe('기타')
-  expect((await ui.findAll({ type: 'Text', text: /^│ gamma / })).length).toBe(1)
+  expect((await ui.find({ type: 'Button', key: 'p:_other:gamma' }))!.text).toMatch(/^│ gamma /)
   await ui.unmount()
 })
 
