@@ -76,6 +76,8 @@ def build(d, lang):
         "--recommend", "A", "--reason", "Matches the current peak", ok=(0,))
     run(env, "owner", "todo", "add", "--unit", "keys", "--by", "foreman", "--kind", "go", "--text",
         "Confirm the key rotation window", "--why-owner", "a real choice between options", ok=(0,))
+    run(env, "project", "new", "checkout-sso", "--title", "Checkout SSO", "--unit", "login-fix", "--unit", "faq",
+        "--by", "foreman", ok=(0,))
     run(env, "report", "slack-done", "--date", DAY, "--count", "0")
     return env
 
@@ -83,9 +85,12 @@ def build(d, lang):
 def renders(lang):
     with tempfile.TemporaryDirectory(prefix="foundry-probe-") as d:
         env = build(d, lang)
-        model = json.loads(run(env, "json", script="board.py", ok=(0,)))
+        # The fixture holds the status view (0.1.93); the project view (the default since 0.1.183) is rendered too,
+        # so the en/ja runs check it for Hangul.
+        model = json.loads(run(env, "json", "--view", "status", script="board.py", ok=(0,)))
         model.pop("i18n", None)
-        out = {"board": run(env, "board"), "model": json.dumps(model, ensure_ascii=False, sort_keys=True),
+        out = {"board": run(env, "board", "--view", "status"), "board_project": run(env, "board"),
+               "model": json.dumps(model, ensure_ascii=False, sort_keys=True),
                "daily_md": run(env, "report", "daily", "--date", DAY),
                "daily_slack": run(env, "report", "daily", "--date", DAY, "--format", "slack"),
                "release_gaps": run(env, "report", "release-gaps"),

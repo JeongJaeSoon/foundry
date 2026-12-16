@@ -296,7 +296,7 @@ test('status rows are a table: 단위 · 제목 · PR · 상태 · 경과, and [
   expect((await ui.find({ type: 'Text', text: /^ctrl\+x f 접기 · ↑↓ 선택 · ⏎ 상세 ·$/ }))?.props).toMatchObject({ dimColor: true })
   expect((await ui.find({ type: 'Text', text: /^─{20,}$/ }))?.props).toMatchObject({ dimColor: true })
   expect(await ui.find({ type: 'Text', text: /8 sessions/ })).toBeUndefined()
-  expect((await ui.find({ key: 'tabs' }))!.text).toMatch(/^상태별저장소별PR \(\d+\)\|all/)
+  expect((await ui.find({ key: 'tabs' }))!.text).toMatch(/^프로젝트상태별저장소별PR \(\d+\)\|all/)
   const line = (await ui.find({ type: 'Button', key: 'alpha' }))!.text
   // Under the 진행 중 heading the status word would repeat it; the wait, in plain Korean, stands in its place.
   // A tool approval is the approvals table's, not this column's.
@@ -1571,5 +1571,99 @@ test('0.1.106 a stalled lead: a red pill in the band and a banner at the top wit
   const banner = (await ui.find({ key: 'stall-alpha' }))!.text
   expect(banner).toContain('⚠ 막힘 · alpha · 재시도 루프 (4회)')
   expect(banner).toContain('자동 복구: relaunch')
+  await ui.unmount()
+})
+
+const pUnit = (id: string, over: Record<string, unknown> = {}) => ({
+  id, title: id, status: 'in_progress', status_label: '진행 중', group: 'in_progress', line: `${id} line`, next: '리뷰', who: 'reviewer', who_ko: '리뷰어',
+  closed: false, ...over,
+})
+const pBlock = (id: string, title: string, over: Record<string, unknown> = {}) => ({
+  id, title, other: false, complete: false, collapsed: false, summary: '진행 중 1', counts: { in_progress: 1 },
+  units: [pUnit('alpha')], decisions: [], owner_todos: [], open_prs: 0, blocked: [], updated: null, ...over,
+})
+const withProjects = () => Object.assign(model() as any, {
+  projects: [
+    pBlock('checkout-sso', 'Checkout SSO', {
+      summary: '진행 중 1 · 완료 1', units: [pUnit('alpha'), pUnit('beta', { closed: true, status_label: '완료', next: null, who: null, who_ko: null })],
+      decisions: [{ key: 'k1', unit: 'alpha', headline: 'merge now?' }],
+      owner_todos: [{ unit: 'alpha', text: 'approve scope', state: 'open' }], open_prs: 2, blocked: ['alpha: waiting on CI'],
+    }),
+    pBlock('_other', '기타', { other: true, units: [pUnit('gamma')] }),
+    pBlock('old-migration', 'Old migration', { complete: true, collapsed: true, units: [pUnit('d1'), pUnit('d2'), pUnit('d3')] }),
+  ],
+})
+
+test('project view is the default: one section per block, its table, then open decisions, to-dos, PRs and blockers', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withProjects()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string)
+  const at = (re: RegExp) => texts.findIndex(x => re.test(x))
+  expect(at(/^Checkout SSO$/)).toBeGreaterThan(-1)
+  expect(at(/^Checkout SSO$/)).toBeLessThan(at(/^기타$/))
+  expect(at(/^기타$/)).toBeLessThan(at(/^Old migration/))
+  expect(texts.some(x => /^ 진행 중 1 · 완료 1$/.test(x))).toBe(true)
+  expect(texts.some(x => /^│ 단위 +│ 상태 +│ 내용 +│ 다음 행동 \(누가\) +│$/.test(x))).toBe(true)
+  // Member rows press (they open the unit's detail), so each is a Button keyed p:<block>:<unit>.
+  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:alpha' }))!.text).toMatch(/^│ alpha +│ 진행 중 +│ alpha line +│ 리뷰 \(리뷰어\) +│$/)
+  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:beta' }))!.text).toMatch(/^│ beta +│ 완료 +│ beta line +│ - +│$/)  // archived member: null next/who
+  expect(texts).toContain(' 결정 · alpha: merge now?')
+  expect(texts).toContain(' 오너 할 일 · alpha: approve scope')
+  expect(texts).toContain(' 열린 PR 2')
+  expect(texts).toContain(' 막는 것 · alpha: waiting on CI')
+  expect(await ui.find({ type: 'Text', text: /진행 중 \(/ })).toBeUndefined()  // not the status sections
+  // A member row opens the unit's detail, as a status row does.
+  await ui.press({ key: 'p:checkout-sso:alpha' })
+  expect((await ui.find({ type: 'Text', text: /merge now/ }))?.text).toContain('k1: merge now? → (열림)')
+  await ui.unmount()
+})
+
+test('a collapsed block is one line: its title and the unit count, no table', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withProjects()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^Old migration/ }))?.text).toBe('Old migration · 완료 · 유닛 3')
+  expect((await ui.findAll({ type: 'Text', text: /^│ d1 / })).length).toBe(0)
+  await ui.unmount()
+})
+
+test('the 기타 block takes its title from the catalog, not the model', async ($, on) => {
+  const h = harness(on)
+  const m = withProjects()
+  m.projects[1].title = 'ignored'
+  h.state.model = m
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^ignored$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^기타$/ }))?.text).toBe('기타')
+  expect((await ui.find({ type: 'Button', key: 'p:_other:gamma' }))!.text).toMatch(/^│ gamma /)
+  await ui.unmount()
+})
+
+test('a model without projects (older board.py) shows the status view; the project tab can still be pressed', async ($, on) => {
+  const h = harness(on)
+  h.state.model = model()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
+  await ui.press({ key: 'view:project' })
+  expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
+  await ui.unmount()
+})
+
+test('the tabs lead with 프로젝트 and switching to 상태별 shows the status sections', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withProjects()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'tabs' }))!.text).toMatch(/^프로젝트상태별저장소별/)
+  await ui.press({ key: 'view:status' })
+  expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
+  expect(await ui.find({ type: 'Text', text: /^Checkout SSO$/ })).toBeUndefined()
+  await ui.press({ key: 'view:project' })
+  expect((await ui.find({ type: 'Text', text: /^Checkout SSO$/ }))?.text).toBe('Checkout SSO')
   await ui.unmount()
 })

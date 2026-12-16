@@ -283,7 +283,8 @@ def rebuild():
 #   board(snap, model)                         adds its sections to the board model
 # ctx = {"caller": role, "unit": unit id or None, "tool": name, "input": tool_input}
 MODULES = ("launcher", "approve", "sweep", "prefs", "graph", "decide", "gitpolicy", "intake", "triage",
-           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun")
+           "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun",
+           "projects")
 _MODS = None
 
 

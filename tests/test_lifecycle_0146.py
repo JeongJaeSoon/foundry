@@ -35,8 +35,8 @@ class OwnerSection(tf.Base):
         self.foundry("owner", "todo", "add", "--none", "--text", "정리 제안 검토", "--by", "foreman",
                      "--why-owner", "무엇을 지울지는 오너의 선택")
 
-    def board(self, fmt):
-        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "board.py"), fmt], env=self.env,
+    def board(self, fmt, *args):
+        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "board.py"), fmt, *args], env=self.env,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout) if fmt == "json" else r.stdout
@@ -69,7 +69,7 @@ class OwnerSection(tf.Base):
         self.assertEqual(rows["bare"]["unwatched"], "결정 대상 없음")
 
     def test_text_and_html_headers_match(self):
-        text = self.board("text")
+        text = self.board("text", "--view", "status")
         self.assertIn("## 오너 대기 (3)", text)
         self.assertIn("오너 대기 3", text.splitlines()[1])
         self.assertIn("할 일: sops secret 등록", text)

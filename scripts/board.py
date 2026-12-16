@@ -117,7 +117,7 @@ def open_approvals(snap):
                   key=lambda a: a.get("asked") or "", reverse=True)
 
 
-VIEWS = ("status", "repo")
+VIEWS = ("project", "status", "repo")
 SPARK = "▁▂▃▄▅▆▇█"
 ROW_DEFAULTS = {"blocked_by": [], "chain": None, "stall": None, "cost_usd": None, "sync_lag_min": None,
                 "sync_text": None, "mode": "full", "hands": [], "mismatch": None, "pr_items": [], "branches": [],
@@ -132,6 +132,8 @@ def model(snap, view="status", repo=None, archived_view=False):
     _finish(snap, m)
     m = apply_view(m, view, repo)
     m["summary"] = summary(m)
+    import projects
+    m["projects"] = projects.blocks(snap, m)  # in every view: the pane and board.html switch views client-side
     return m
 
 
@@ -265,7 +267,8 @@ def _finish(snap, m):
 
 
 def apply_view(m, view="status", repo=None):
-    """Status view (sections by status, repo column) or repo view (groups by repo, status column); repo filters."""
+    """Status view (sections by status, repo column), repo view (groups by repo, status column) or project view
+    (m["projects"] blocks, built in model); repo filters."""
     view = view if view in VIEWS else "status"
     rows = [r for sec in m["sections"] for r in sec["rows"]]
     m["repo_names"] = sorted({x for r in rows for x in r["repos"]})
@@ -561,6 +564,43 @@ def review_request_cells(x):
             "rerequested": "-" if x.get("rerequested") is None else tr("rr_yes" if x["rerequested"] else "rr_no")}
 
 
+def project_unit_next(x):
+    """A project member's next action and who does it, `-` when nothing is pending (a finished unit)."""
+    return f"{x['next']} ({x['who_ko']})" if x.get("next") and x["next"] != "-" and x.get("who_ko") else (
+        x.get("next") or "-")
+
+
+def project_extras(b):
+    """A block's open items as (label, text) lines: decision cards, owner to-dos, open PRs, blockers."""
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    out = [(tr("h_decision"), f"{d['unit']}: {d['headline'] or d['key']}") for d in b["decisions"]]
+    out += [(tr("h_owner_todos"), f"{x['unit']}: {x['text'] or x['state']}") for x in b["owner_todos"]]
+    out += [(tr("project_open_prs", n=b["open_prs"]), "")] if b["open_prs"] else []
+    out += [(tr("project_blocked"), x) for x in b["blocked"]]
+    return out
+
+
+def project_text(m):
+    """The project view's blocks: open projects, 기타, then each complete project on one line. A unit line is its
+    state, what it is doing and its next action with who does it; the block's open items follow."""
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    rows = {r["id"]: r for sec in m["sections"] for r in sec["rows"]}
+    out = [] if m.get("projects") else ["\n  " + tr("project_none")]
+    for b in m.get("projects") or []:
+        if b["collapsed"]:
+            out.append(f"\n## {b['title']} ({tr('project_complete')})  {b['summary']}")
+            continue
+        out.append("\n## " + tr("h_project", title=b["title"], n=len(b["units"])) + f"  {b['summary']}".rstrip())
+        for x in b["units"]:
+            r = rows.get(x["id"])
+            fl = "".join(f" <{f}>" for f in flags({**r, "blocked_by": []})) if r else ""  # blockers: 막는 것 below
+            sess = f" [{r['session']['state']}]" if r and r.get("session") else ""
+            out.append(f"  {x['id']:<24} {x['status_label'][:12]:<12} {(x['line'] or '')[:40]:<40} → "
+                       f"{project_unit_next(x)[:60]}  {x['title'][:36]}{fl}{sess}")
+        out += [f"    · {k}" + (f": {v[:120]}" if v else "") for k, v in project_extras(b)]
+    return out
+
+
 def text_of(m):
     import views
     repo = m["repo_filter"]
@@ -596,7 +636,9 @@ def text_of(m):
         out.append("\n## " + i18n.t("board.h_next", n=len(m["next"])))
         for n in m["next"]:
             out.append(f"  {n.get('unit')} {n.get('repo') or '-'} {n.get('title') or ''} — {n.get('why') or ''}")
-    if m["view"] == "repo":
+    if m["view"] == "project" and not m.get("archived_view"):
+        out += project_text(m)
+    elif m["view"] == "repo":
         by_id = {r["id"]: (r, sec["label"]) for sec in m["sections"] for r in sec["rows"]}
         for g in m["repo_groups"]:
             out.append(f"\n## {g['repo']} ({len(g['units'])})")
@@ -1004,6 +1046,29 @@ def render_html(snap):
     return html_of(model(snap))
 
 
+def project_html(m):
+    """The 프로젝트 tab: a section per open block, a closed <details> line per complete one. A unit row opens the
+    board tab on that unit's detail."""
+    e = html.escape
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    out = []
+    for b in m.get("projects") or []:
+        rows = "".join(f"<tr class='row' onclick=\"tab('main');toggle('{e(x['id'])}')\"><td title='{e(x['id'])}'>"
+                       f"{e(x['id'])} {_badge(x['status'], x['status_label'])}</td><td>{e(x['title'])}</td>"
+                       f"<td>{e(x['line'] or '')}</td><td>{e(project_unit_next(x))}</td></tr>" for x in b["units"])
+        extra = "".join(f"<li>{e(k)}" + (f": {e(v)}" if v else "") + "</li>" for k, v in project_extras(b))
+        body = (f"<table><thead><tr><th>{tr('th_unit')}</th><th>{tr('th_title')}</th><th>{tr('th_now')}</th>"
+                f"<th>{tr('label_next')} ({tr('th_who')})</th></tr></thead><tbody>{rows}</tbody></table>"
+                if rows else "") + (f"<ul>{extra}</ul>" if extra else "")
+        if b["collapsed"]:
+            out.append(f"<details class=project><summary><b>{e(b['title'])}</b> <span class=dim>"
+                       f"({e(tr('project_complete'))}) {e(b['summary'])}</span></summary>{body}</details>")
+        else:
+            out.append(f"<section class=project><h2>{e(tr('h_project', title=b['title'], n=len(b['units'])))} "
+                       f"<span>{e(b['summary'])}</span></h2>{body}</section>")
+    return "".join(out) or f"<p class=dim>{e(tr('project_none'))}</p>"
+
+
 def html_of(m):
     import views
     e = html.escape
@@ -1080,15 +1145,15 @@ a{{color:var(--run-fg)}} .detail li{{margin:4px 0}} ul.outline li.d1{{margin-lef
 {_gh_css()}
 </style></head><body><h1>foundry board</h1><div class="gen">{gen}</div>
 <div class="gen">{e(band(m))}</div>
-<nav class=tabs><a href='#' id=t-main onclick="tab('main');return false">{tr('tab_board')}</a> <a href='#' id=t-pr onclick="tab('pr');return false">PR ({m.get('pr_count') or 0})</a></nav>
-<div id=tab-pr hidden>{pr_tab}</div><div id=tab-main>{_extra_html(m)}
+<nav class=tabs><a href='#' id=t-project onclick="tab('project');return false">{tr('view_project')}</a> <a href='#' id=t-main onclick="tab('main');return false">{tr('tab_board')}</a> <a href='#' id=t-pr onclick="tab('pr');return false">PR ({m.get('pr_count') or 0})</a></nav>
+<div id=tab-project hidden>{project_html(m)}</div><div id=tab-pr hidden>{pr_tab}</div><div id=tab-main hidden>{_extra_html(m)}
 <section><h2>{tr('escalations')} <span>{len(m['escalations'])}</span></h2><ul>{esc or no_li}</ul></section>
 <section><h2>{tr('approvals')} <span>{len(m['approvals'])}</span></h2><ul>{appr or no_li}</ul></section>
 {''.join(secs)}
 <section><h2>{tr('proposals')} <span>{len(m['proposals'])}</span></h2><ul>{props or no_li}</ul></section></div>
 <script>function toggle(id){{const r=document.getElementById('d-'+id);if(r)r.hidden=!r.hidden}}
-function tab(t){{for(const k of ['main','pr']){{document.getElementById('tab-'+k).hidden=k!==t;document.getElementById('t-'+k).style.fontWeight=k===t?'600':'normal'}}}}
-if(location.hash==='#pr')tab('pr');else{{tab('main');if(location.hash)toggle(decodeURIComponent(location.hash.slice(1)))}}</script>
+function tab(t){{for(const k of ['project','main','pr']){{document.getElementById('tab-'+k).hidden=k!==t;document.getElementById('t-'+k).style.fontWeight=k===t?'600':'normal'}}}}
+if(location.hash==='#pr')tab('pr');else if(location.hash){{tab('main');toggle(decodeURIComponent(location.hash.slice(1)))}}else tab('project')</script>
 </body></html>"""
 
 
@@ -1151,7 +1216,7 @@ def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(prog="board.py")
     p.add_argument("fmt", nargs="?", default="text", choices=["text", "json", "html", "metrics"])
-    p.add_argument("--view", choices=VIEWS, default="status")
+    p.add_argument("--view", choices=VIEWS, default="project")
     p.add_argument("--repo")
     p.add_argument("--hours", type=int, choices=[3, 6, 24], default=3)
     p.add_argument("--tab", choices=["main", "pr"], default="main", help="pr: the PR tab (text only)")

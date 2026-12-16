@@ -118,5 +118,12 @@
  "rr_draft_answered": "답변 {answer}",
  "rr_yes": "예",
  "rr_no": "아니오",
- "rr_auto_approved": "APPROVE (재리뷰 후 자동, {sha})"
+ "rr_auto_approved": "APPROVE (재리뷰 후 자동, {sha})",
+ "view_project": "프로젝트",
+ "project_other": "기타",
+ "project_complete": "완료",
+ "project_open_prs": "열린 PR {n}",
+ "project_blocked": "막는 것",
+ "project_none": "프로젝트 없음",
+ "h_project": "{title} ({n})"
 }

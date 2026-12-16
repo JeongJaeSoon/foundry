@@ -118,5 +118,12 @@
  "rr_draft_answered": "answered {answer}",
  "rr_yes": "yes",
  "rr_no": "no",
- "rr_auto_approved": "APPROVE (auto after re-review, {sha})"
+ "rr_auto_approved": "APPROVE (auto after re-review, {sha})",
+ "view_project": "Projects",
+ "project_other": "Other",
+ "project_complete": "complete",
+ "project_open_prs": "open PRs {n}",
+ "project_blocked": "Blocked by",
+ "project_none": "No projects",
+ "h_project": "{title} ({n})"
 }
