@@ -90,8 +90,9 @@ def _one_line(title):
 
 # ---------- the board block ----------
 
-def _block(m, ctx, rows, order, items, bid, title, members, closed=None, other=False):
+def _block(m, ctx, rows, order, items, bid, title, members, closed=None, other=False, externals=()):
     import board
+    import externals as ext
     units = []
     for u in members:
         r = rows.get(u["id"])
@@ -111,22 +112,37 @@ def _block(m, ctx, rows, order, items, bid, title, members, closed=None, other=F
     counts = {}
     for x in units:
         counts[x["group"]] = counts.get(x["group"], 0) + 1
-    complete = not other and (bool(closed) or bool(units) and all(g in board.ARCHIVABLE for g in counts))
+    open_ext = sum(1 for x in externals if not x["closed"])
+    complete = not other and (bool(closed) or not open_ext and (bool(units) or bool(externals))
+                              and all(g in board.ARCHIVABLE for g in counts))
     prs = [p for u in members for p in u.get("prs") or [] if isinstance(p, dict)]
     cards = [c for c in (m.get("cards") or []) + (m.get("asks") or []) if c.get("unit") in ids]
     # A blocker that is one of these cards is already listed as a decision: one item, one line.
-    carded = tuple(f"decision:{x}" for c in cards for x in (c.get("id"), c.get("key")) if x)
+    carded = {f"decision:{x}" for c in cards for x in (c.get("id"), c.get("key")) if x}
+    parts = [f"{label} {counts[k]}" for k, label in board.sections() if counts.get(k)]
+    parts += [i18n.t("board.project_externals", n=open_ext)] if open_ext else []
     return {"id": bid, "title": title, "other": other, "complete": complete, "collapsed": complete,
-            "summary": " · ".join(f"{label} {counts[k]}" for k, label in board.sections() if counts.get(k)),
-            "counts": counts, "units": units,
+            "summary": " · ".join(parts), "counts": counts, "units": units,
+            "externals": [ext.public(x) for x in externals],
             "decisions": [{"key": c.get("key") or c.get("id"), "unit": c.get("unit"), "headline": c.get("headline")}
                           for c in cards],
             "owner_todos": [{"unit": x["unit"], "text": x["text"], "state": x["state"]} for x in items
                             if x["unit"] in ids],
             "open_prs": sum(1 for p in prs if str(p.get("state") or "").upper() == "OPEN"),
-            "blocked": [f"{x['id']}: {b}" for x in units for b in ((rows.get(x["id"]) or {}).get("view") or {})
-                        .get("blocked") or [] if not b.endswith(carded)],
-            "updated": max((u.get("updated") or "" for u in members), default="") or None}
+            "blocked": [f"{x['id']}: {b}" for x in units for b, ref in _blockers(rows.get(x["id"]))
+                        if ref not in carded],
+            "updated": max([u.get("updated") or "" for u in members]
+                           + [str(y or "") for x in externals for y in (x["last_activity"], x["_updated"])],
+                           default="") or None}
+
+
+def _blockers(row):
+    """(text, raw ref) of a unit's blockers; a stall has no ref. Matching on the raw ref keeps it independent of the
+    text's language."""
+    v = (row or {}).get("view") or {}
+    texts = v.get("blocked") or []
+    refs = v.get("blocked_refs") or []
+    return [(t, refs[i] if i < len(refs) else None) for i, t in enumerate(texts)]
 
 
 def blocks(snap, m):
@@ -147,15 +163,20 @@ def blocks(snap, m):
             members[u["project"]].append(u)
         elif (rows[u["id"]]["group"] if u["id"] in rows else board.unit_state(u, ctx)["group"]) not in board.ARCHIVABLE:
             other.append(u)
-    out = [_block(m, ctx, rows, order, items, pid, p["title"], members[pid], p.get("closed"))
+    import externals as ext
+    shown = ext.entries(snap, repo=m.get("repo_filter"))
+    filed = {pid: [x for x in shown if x["_project"] == pid] for pid in projects}
+    unfiled = [x for x in shown if x["_project"] not in projects and not x["closed"]]
+    out = [_block(m, ctx, rows, order, items, pid, p["title"], members[pid], p.get("closed"), externals=filed[pid])
            for pid, p in projects.items()]
     for b, pid in zip(out, projects):
         b["updated"] = b["updated"] or projects[pid].get("updated")
     latest = lambda b: b["updated"] or ""  # noqa: E731
     head = sorted((b for b in out if not b["complete"]), key=latest, reverse=True)
     tail = sorted((b for b in out if b["complete"]), key=latest, reverse=True)
-    if other:
-        head.append(_block(m, ctx, rows, order, items, OTHER, i18n.t("board.project_other"), other, other=True))
+    if other or unfiled:
+        head.append(_block(m, ctx, rows, order, items, OTHER, i18n.t("board.project_other"), other, other=True,
+                           externals=unfiled))
     return head + tail
 
 

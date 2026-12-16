@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Approval, BoardModel, BoardRow, Card, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OutlineLine, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
+import type { Approval, BoardModel, ProjectExternal, BoardRow, Card, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OutlineLine, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
 import { GH_COLOR, GH_NERD, GH_REVIEW, NOTE_COLOR, PASTEL, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
 import { declareSlash, ownerRun, slashRun, stateDir } from './slash'
 import { registerSpawn } from './spawn'
@@ -41,6 +41,12 @@ export const PANE_KO = {
   count_stopped: '멈춘 hand {n}',
   count_timeline: '타임라인 {n}',
   denied: '거부',
+  external_marker: '외부 · {agent}',
+  external_stale: '오래됨',
+  external_wait_agent: '에이전트 작업 중',
+  external_wait_none: '대기 없음',
+  external_wait_owner: '오너 대기',
+  external_wait_reviewer: '리뷰어 대기',
   fail_details: '자세한 내용: {path}',
   flag_mismatch: '상태 불일치 {text}',
   flag_no_wait_target: '대기 대상 없음',
@@ -1464,6 +1470,20 @@ export const register: Register = (on, options) => {
     // One section per project block: a finished block is one line; an open one its member table, then what is open on it.
     const projectBlocks = (model.projects ?? []).map(b => {
       const title = b.other ? t('project_other') : b.title
+      const externals = b.externals ?? []
+      // An external row: marker, title, who it waits on, age of the last activity, a stale badge, PR refs. A closed one is dim.
+      const extRow = (x: ProjectExternal) => {
+        const wait = wordOf(t, 'external_wait', x.waiting_on)
+        const age = x.last_activity ? fmtAge(hoursSince(x.last_activity, model.generated)) : null
+        return (
+          <Text key={`p-${b.id}-x-${x.id}`} dimColor={x.closed}>
+            {' '}<Text color="suggestion">{t('external_marker', { agent: x.agent })}</Text>{` ${oneLine(x.title)}`}
+            {wait ? ` · ${wait}` : ''}{age && age !== '—' ? ` · ${age}` : ''}
+            {x.stale && <Text color="warning">{` · ${t('external_stale')}`}</Text>}
+            {(x.prs ?? []).length > 0 ? ` · ${x.prs.join(' ')}` : ''}
+          </Text>
+        )
+      }
       if (b.collapsed) return <Section key={`p-${b.id}`} tone="done" title={`${title} · ${t('project_collapsed', { n: b.units.length })}`} />
       const dim = (k: string, s: string) => <Text key={`p-${b.id}-${k}`} dimColor> {s}</Text>
       const trs = b.units.map((u): TCell[] => {
@@ -1476,6 +1496,7 @@ export const register: Register = (on, options) => {
           {trs.length > 0 && table(`p-${b.id}`, width, [t('th_unit'), t('th_status'), t('th_content'), t('th_next_action')], trs, 2,
             // A member opens its detail like a status row; an archived one has no board row to open.
             { keys: b.units.map(u => `p:${b.id}:${u.id}`), on: i => rows.some(r => r.id === b.units[i]!.id) && update($, selected, () => b.units[i]!.id) })}
+          {externals.map(extRow)}
           {b.decisions.map((d, i) => dim(`d${i}`, `${t('project_decisions')} · ${shortUnit(d.unit)}: ${oneLine(d.headline)}`))}
           {b.owner_todos.map((d, i) => dim(`o${i}`, `${t('project_owner_todos')} · ${shortUnit(d.unit)}: ${oneLine(d.text)}`))}
           {b.open_prs > 0 && dim('prs', t('project_open_prs', { n: b.open_prs }))}

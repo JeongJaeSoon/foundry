@@ -125,5 +125,12 @@
  "project_open_prs": "open PRs {n}",
  "project_blocked": "Blocked by",
  "project_none": "No projects",
- "h_project": "{title} ({n})"
+ "h_project": "{title} ({n})",
+ "project_externals": "External {n}",
+ "external_marker": "External · {agent}",
+ "external_stale": "stale",
+ "external_wait_owner": "owner",
+ "external_wait_reviewer": "reviewer",
+ "external_wait_agent": "agent",
+ "external_wait_none": "no one"
 }

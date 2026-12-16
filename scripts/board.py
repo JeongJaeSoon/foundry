@@ -597,6 +597,9 @@ def project_text(m):
             sess = f" [{r['session']['state']}]" if r and r.get("session") else ""
             out.append(f"  {x['id']:<24} {x['status_label'][:12]:<12} {(x['line'] or '')[:40]:<40} → "
                        f"{project_unit_next(x)[:60]}  {x['title'][:36]}{fl}{sess}")
+        import externals
+        out += [f"  {externals.line_text(x)}" + (f"  {x['summary']}" if x.get("summary") else "")
+                for x in b.get("externals") or []]
         out += [f"    · {k}" + (f": {v[:120]}" if v else "") for k, v in project_extras(b)]
     return out
 
@@ -1046,6 +1049,24 @@ def render_html(snap):
     return html_of(model(snap))
 
 
+def _external_li(x):
+    """One external work item of a project block: marker, title (a link to its thread), who it waits on, age, a stale
+    badge, its PRs and the one-line summary."""
+    import externals
+    e = html.escape
+    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
+    title = e(x["title"])
+    if str(x.get("thread_url") or "").startswith(("https://", "http://")):
+        title = f"<a href='{e(x['thread_url'], quote=True)}' target=_blank rel=noopener>{title}</a>"
+    prs = " ".join(e(p) for p in x["prs"])
+    return (f"<li class='external{' closed' if x['closed'] else ''}' id='{e(x['id'], quote=True)}'>"
+            f"<span class='badge'>{e(tr('external_marker', agent=x['agent']))}</span> {title} "
+            f"<span class=dim>— {e(x['who_ko'] or '-')} {e(externals.age_text(x))}</span>"
+            + (f" <span class='badge warn'>{e(tr('external_stale'))}</span>" if x["stale"] else "")
+            + (f" <span class=dim>{prs}</span>" if prs else "")
+            + (f"<div class=dim>{e(x['summary'])}</div>" if x.get("summary") else "") + "</li>")
+
+
 def project_html(m):
     """The 프로젝트 tab: a section per open block, a closed <details> line per complete one. A unit row opens the
     board tab on that unit's detail."""
@@ -1060,6 +1081,8 @@ def project_html(m):
         body = (f"<table><thead><tr><th>{tr('th_unit')}</th><th>{tr('th_title')}</th><th>{tr('th_now')}</th>"
                 f"<th>{tr('label_next')} ({tr('th_who')})</th></tr></thead><tbody>{rows}</tbody></table>"
                 if rows else "") + (f"<ul>{extra}</ul>" if extra else "")
+        if b.get("externals"):
+            body += "<ul class=externals>" + "".join(_external_li(x) for x in b["externals"]) + "</ul>"
         if b["collapsed"]:
             out.append(f"<details class=project><summary><b>{e(b['title'])}</b> <span class=dim>"
                        f"({e(tr('project_complete'))}) {e(b['summary'])}</span></summary>{body}</details>")

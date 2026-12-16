@@ -115,6 +115,12 @@ defaults carry no people, organization or service values; set yours:
   review card. `review.languages` (`{"my-org/*": "ja"}`) sets the language of review drafts and replies per repo glob.
 - Trackers: `trackers` (`[]`, `["jira"]`, `["linear"]`, `["github"]`), `sync.jira` (project key, which work gets a ticket, the
   Atlassian site).
+- `external`: work that runs outside foundry (a Devin session, Claude in a Slack thread...) shown read only in its
+  project's block on the board. `agents.<name>.slack_ids` (the bot's Slack user ids) and `agents.<name>.github_logins`
+  (the PR author logins, `name[bot]` for an app) say what to look for; `stale_days` (3) marks quiet items, `scan_days`
+  (14) bounds the Slack search, `slack_private` searches private channels too. Nothing is configured by default.
+  `foundry external scan` (the `external-scan` schedule) reads GitHub; the dispatcher reads the Slack threads from
+  `foundry external slack-query`. Foundry never posts to those threads.
 - `required_mcp`: MCP servers a stage needs (preflight checks them).
 - `schedules`: cron entries the foreman arms.
 

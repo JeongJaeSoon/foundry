@@ -1667,3 +1667,74 @@ test('the tabs lead with 프로젝트 and switching to 상태별 shows the statu
   expect((await ui.find({ type: 'Text', text: /^Checkout SSO$/ }))?.text).toBe('Checkout SSO')
   await ui.unmount()
 })
+
+const pExt = (id: string, over: Record<string, unknown> = {}) => ({
+  id, agent: 'example-bot', title: `${id} title`, thread_url: null, prs: ['acme/app#1'], session: null, waiting_on: 'reviewer',
+  who_ko: '리뷰어', summary: null, last_activity: '2026-11-18T07:00:00+09:00', stale: false, closed: false, ...over,
+})
+const withExternals = (blocks: Record<string, unknown>[]) => Object.assign(model() as any, { projects: blocks })
+const extTexts = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string)
+
+test('external rows: marker, title, waiting-on, age, PR refs; a stale badge only when stale; closed ones dim', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withExternals([pBlock('sso', 'SSO', { externals: [
+    pExt('x-a', { stale: true, waiting_on: 'owner' }), pExt('x-b', { prs: [], waiting_on: null }), pExt('x-c', { closed: true, waiting_on: 'none' }),
+  ] })])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = await extTexts(ui)
+  const a = texts.find(x => /x-a title/.test(x))!
+  expect(a).toContain('외부 · example-bot')
+  expect(a).toContain('오너 대기')
+  expect(a).toContain('3h')
+  expect(a).toContain('오래됨')
+  expect(a).toContain('acme/app#1')
+  const b = texts.find(x => /x-b title/.test(x))!
+  expect(b).not.toContain('오래됨')
+  expect(b).not.toContain('acme/app#1')
+  expect(b).not.toMatch(/대기/)
+  expect(texts.find(x => /x-c title/.test(x))).toContain('대기 없음')
+  expect((await ui.find({ type: 'Text', text: /x-c title/ }))?.props).toMatchObject({ dimColor: true })
+  expect((await ui.find({ type: 'Text', text: /x-a title/ }))?.props).toMatchObject({ dimColor: false })
+  await ui.unmount()
+})
+
+test('a block with only externals still renders, and an empty-units 기타 block shows them', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withExternals([
+    pBlock('only-ext', 'Only external', { units: [], summary: '외부 1', externals: [pExt('x-1')] }),
+    pBlock('_other', '기타', { other: true, units: [], externals: [pExt('x-2')] }),
+  ])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = await extTexts(ui)
+  expect(texts).toContain('Only external')
+  expect(texts).toContain('기타')
+  expect(texts.some(x => /x-1 title/.test(x))).toBe(true)
+  expect(texts.some(x => /x-2 title/.test(x))).toBe(true)
+  await ui.unmount()
+})
+
+test('a model block without an externals field (older board.py) renders as before', async ($, on) => {
+  const h = harness(on)
+  h.state.model = withProjects()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /외부 · / })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Checkout SSO$/ }))?.text).toBe('Checkout SSO')
+  await ui.unmount()
+})
+
+test('external words come from the model catalog (en)', async ($, on) => {
+  const h = harness(on)
+  const m = withExternals([pBlock('sso', 'SSO', { externals: [pExt('x-a', { stale: true })] })])
+  m.i18n = { lang: 'en', pane: { external_marker: 'external · {agent}', external_stale: 'stale', external_wait_reviewer: 'waiting on reviewer' } }
+  h.state.model = m
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const line = (await extTexts(ui)).find(x => /x-a title/.test(x))!
+  expect(line).toContain('external · example-bot')
+  expect(line).toContain('waiting on reviewer')
+  expect(line).toContain('stale')
+  await ui.unmount()
+})

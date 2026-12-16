@@ -125,5 +125,12 @@
  "project_open_prs": "オープン PR {n}",
  "project_blocked": "妨げているもの",
  "project_none": "プロジェクトなし",
- "h_project": "{title} ({n})"
+ "h_project": "{title} ({n})",
+ "project_externals": "外部 {n}",
+ "external_marker": "外部 · {agent}",
+ "external_stale": "停滞",
+ "external_wait_owner": "オーナー",
+ "external_wait_reviewer": "レビュアー",
+ "external_wait_agent": "エージェント",
+ "external_wait_none": "なし"
 }
