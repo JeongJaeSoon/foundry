@@ -34,7 +34,7 @@ description: How the foundry foreman creates a unit and launches its line-lead o
 
 ## Lead or shop-boss: hands
 
-- Pick by tier (model-selection): `foundry:hand-light`, `foundry:hand`, `foundry:hand-heavy`. Built-in `Explore` is fine for read-only search. `foundry:advisor` is the judgment-point consultant.
+- Pick by kind (model-selection): a `KIND:` header line in the prompt (`impl`, `fix`, `verify`, `docs`, `lookup`, `plan`, `design`, `verify-sec`...) sets the agent (`foundry:hand-light`, `foundry:hand`, `foundry:hand-heavy`), model and effort. Built-in `Explore` is fine for read-only search. `foundry:advisor` is the judgment-point consultant.
 - Give each hand a self-contained task: GOAL (one sentence), absolute paths in your worktree, ACCEPTANCE checks, VERIFY commands, what to REPORT. The acceptance checks are its stop condition; check them when it returns.
 - The worktree is the unit's. For parallel edits give a hand `isolation: "worktree"`; never let two hands edit one tree.
 - Run independent hands in parallel in one message; sequence dependent ones.

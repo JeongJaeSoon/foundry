@@ -37,11 +37,13 @@ class SpawnCheck(Base):
         self.assertEqual((hs[0]["unit"], hs[0]["role"], hs[0]["parent"], hs[0]["name"]),
                          ("alpha", "hand", "main", "foundry:hand-light"))
 
-    def test_same_model_or_none_is_not_rewritten(self):
+    def test_same_model_is_not_rewritten_and_builtins_follow_the_table(self):
         self.start_lead("alpha")
         self.assertNotIn("model", self.check(subagentType="foundry:hand", model="sonnet", tool_use_id="a", session_id="SL"))
-        self.assertNotIn("model", self.check(subagentType="foundry:hand", tool_use_id="b", session_id="SL"))
-        self.assertNotIn("model", self.check(subagentType="Explore", model="opus", tool_use_id="c", session_id="SL"))
+        self.assertEqual(self.check(subagentType="foundry:hand", tool_use_id="b", session_id="SL")["model"], "sonnet")
+        self.assertEqual(self.check(subagentType="Explore", model="opus", tool_use_id="c", session_id="SL")["model"], "haiku")
+        out = self.check(subagentType="general-purpose", model="sonnet", tool_use_id="d", session_id="SL", prompt="KIND: plan\nx")
+        self.assertEqual(out["model"], "opus")
 
     def test_unit_comes_from_the_pretooluse_record(self):
         self.start_lead("alpha")
@@ -78,11 +80,11 @@ class SpawnCheck(Base):
 
 class AgentModel(unittest.TestCase):
     def test_frontmatter_models(self):
-        self.assertEqual(hands.agent_model("foundry:hand"), "sonnet")
-        self.assertEqual(hands.agent_model("foundry:hand-heavy"), "opus")
-        self.assertIsNone(hands.agent_model("Explore"))
-        self.assertIsNone(hands.agent_model("foundry:../x"))
-        self.assertIsNone(hands.agent_model("foundry:nope"))
+        self.assertEqual(hands.agent_frontmatter("foundry:hand"), {"model": "sonnet", "effort": "medium"})
+        self.assertEqual(hands.agent_frontmatter("foundry:hand-heavy")["model"], "opus")
+        self.assertEqual(hands.agent_frontmatter("Explore"), {})
+        self.assertEqual(hands.agent_frontmatter("foundry:../x"), {})
+        self.assertEqual(hands.agent_frontmatter("foundry:nope"), {})
 
 
 if __name__ == "__main__":

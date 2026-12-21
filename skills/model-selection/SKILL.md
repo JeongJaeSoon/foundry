@@ -1,11 +1,13 @@
 ---
 name: model-selection
-description: Pick the model tier (and effort) for a foundry role or a hand task — decisions up, execution cheap — and update the tier table when a new Claude model ships. Use before spawning any foundry agent, when a hand fails on its tier, or when a new model is announced.
+description: Pick the kind (plan, design, impl, fix, verify, docs, lookup...) of a hand task, which fixes its agent, model and effort from one table, and update that table when a new Claude model ships. Use before spawning any foundry agent, when a hand fails on its kind, or when a new model is announced.
 ---
 
 # Model selection
 
 Rule of thumb: **decisions up, execution cheap.** The model that decides what to do sits high; the models that type, search and collect sit as low as the task allows.
+
+One table, `defaults/models.json`, maps each task **kind** to an agent, model and effort, and lists the model and effort of each role. The PreToolUse hook reads it on every Agent spawn from a lead or shop-boss and writes the table's model and effort into the call.
 
 ## Current models (checked 2026-11-18)
 
@@ -18,40 +20,67 @@ Source: https://platform.claude.com/docs/en/about-claude/models/overview and ...
 
 All four: 1M context, 128K output.
 
-## Foundry tiers
+## Kinds
 
-- **foreman** (`foundry:foreman`, its own session): Opus, effort medium (config `foreman_effort`, passed as `--effort` on the start line), consults the Fable advisor at judgment points.
-- **line-lead** (`foundry:line-lead`, a `--bg` session started by `foundry unit launch`): Opus, effort medium (config `lead_model`/`lead_effort`), consults the Fable advisor at judgment points. There is no separate hard-lead tier: hard units get the advisor, not a pricier lead.
-- **advisor** (`foundry:advisor`): Fable, effort high. Read-only consultant called by the foreman and leads before escalating, choosing a design, giving a review verdict, approving a risky cleanup or a tier-2 permission request.
-- **shop-boss** (`foundry:shop-boss`, a `--bg` session): Sonnet, effort medium (`boss_model`/`boss_effort`). Loose tasks are small by definition.
-- **dispatcher** (`foundry:dispatcher`): Sonnet, effort medium. Writes for humans; Haiku's prose was not good enough for outward text.
-- **hand, light** (`foundry:hand-light`): Haiku. Lookups, collection, renames, formatting, mechanical edits.
-- **hand** (`foundry:hand`): Sonnet. Normal coding, tests, docs, PR updates.
-- **hand, heavy** (`foundry:hand-heavy`): Opus. Wide refactors, subtle bugs, migrations, concurrency, or any task a Sonnet hand already failed once.
-- **watch, sweep and collection**: scripts (`watch.py`, `housekeep.py scan`). No model.
-- **sweeper judge** (`foundry:sweeper-judge`): Haiku, effort low; runs only when the watchers found candidates.
+| kind | agent | model | effort | use for |
+|---|---|---|---|---|
+| `plan` | `foundry:hand-heavy` | Opus | medium | a plan or spec for a hard change; finding the cause of a failure |
+| `design` | `foundry:advisor` | Fable | high | a design choice, a verdict, rewriting a spec after repeated failure |
+| `impl` | `foundry:hand` | Sonnet | medium | implementing one ticket |
+| `fix` | `foundry:hand` | Sonnet | medium | review or CI findings on a ticket's own work |
+| `verify` | `foundry:hand` | Sonnet | medium | independent check of a PR once CI is green |
+| `docs` | `foundry:hand` | Sonnet | medium | documentation |
+| `verify-sec` | `foundry:hand-heavy` | Opus | medium | security verification of a PR |
+| `lookup` | `foundry:hand-light` | Haiku | low | lookups, collection, facts with sources |
+| `ui-compare` | `foundry:hand` | Sonnet | medium | UI comparison |
+| `visual` | `foundry:hand` | Sonnet | medium | visual checks |
+| `check` | `foundry:hand` | Sonnet | medium | a bounded check |
+| `release` | `foundry:hand` | Sonnet | medium | release steps |
+| `fixed-edit` | `foundry:hand` | Sonnet | medium | a fully specified edit |
 
-## Choosing a hand tier
+Roles: foreman Opus medium, line-lead Opus medium (a coordinator; implementation goes to hands, so there is no pricier lead for hard units, the advisor is consulted instead), shop-boss Sonnet medium, dispatcher Sonnet medium (Haiku's prose was not good enough for outward text), sweeper-judge Haiku low. Scripts (`watch.py`, `housekeep.py scan`) use no model. If a script can do the task, no agent is spawned at all.
 
-1. Can a script do it? Then a script does it (no agent at all).
-2. Is the answer a list of facts with sources? `hand-light`.
-3. Is the task well specified, in one repo, with tests to run? `hand`.
-4. Does it need judgment about a design, touch many files, or did `hand` fail at it? `hand-heavy`.
-5. Before moving a task up a tier, try more effort on the same tier: "Tuning effort is often a better lever than switching models" (choosing-a-model).
+## Header lines
 
-## How the tier is applied
+Start the Agent prompt with header lines the hook reads, beside `UNIT:`:
 
-Each tier is its own agent with `model:` pinned in frontmatter, so picking the agent picks the model. Measured on Claude Code 2.1.326 (2026-11-18): the Agent tool's inline `model` parameter **is** honored, both in this interactive session and under `claude -p`, and it overrides the frontmatter (precedence per the sub-agents docs: inline parameter, then the definition's `model`, then `CLAUDE_CODE_SUBAGENT_MODEL`, then the parent's model). It is ignored only when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` is set or a mod rewrites the spawn. So: pick the agent by tier and **do not** pass `model` inline unless you mean to override the tier for one run.
+```
+UNIT: <unit id>
+KIND: <kind>
+PR: <owner/repo#n>          (verify and verify-sec only)
+ESCALATION: <reason>        (only for the last step of the ladder)
+```
+
+Without `KIND:` the kind comes from the agent type: `hand-light` and `Explore` are `lookup`, `hand-heavy` is `plan`, `advisor` is `design`, anything else (built-ins included) is `impl`. An unknown kind is refused with the list. The table's effort is written into the call, except an inline `high` on a Sonnet kind (the escalation step below).
+
+## One ticket, one implementing hand
+
+- One ticket is implemented by one hand. Review or CI findings go back to that hand by SendMessage (it is still alive in the same session); do not spawn a second `impl` or a new `fix` hand.
+- `verify` is a separate hand, spawned after CI is green, with a `PR:` line. `verify-sec` likewise.
+- The hook refuses: a second `impl` hand on a unit when an earlier impl/fix hand started less than 24 h ago or the unit has an open PR; a new `fix` hand while the unit's hand in the same session can still be messaged; `verify`/`verify-sec` with no `PR:` line or on a PR whose recorded CI is `failure`. Anything it cannot read (table, state) passes and is logged to `enforce.log`.
+
+## Escalation ladder
+
+When a Sonnet hand fails, climb one step at a time:
+
+1. Sonnet medium (the kind's default).
+2. The same prompt again with the Agent call's `effort: high` ("Tuning effort is often a better lever than switching models", choosing-a-model). The hook passes it as a retry of the same prompt and keeps `high`.
+3. A `plan` hand (Opus) or the `design` advisor (Fable) finds the cause and rewrites the spec.
+4. A new hand with an `ESCALATION: <reason>` header line, which lets the hook pass a spawn its one-ticket rules would otherwise refuse.
+
+## Subagents
+
+Lookups go to Haiku (`lookup`), everything else defaults to Sonnet, and Opus or Fable are for `plan`, `design` and `verify-sec` only. Do not pass `model` inline: the hook sets it.
 
 To check what actually ran: the subagent transcript (`~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl`) has `message.model` on every assistant turn.
 
 ## When a new model ships
 
 1. Read the models overview and choosing-a-model pages (and the effort page) for the new model's description, price, default effort and recommended use. Quote them; do not paraphrase from memory.
-2. Decide which tier it replaces, using the docs' own recommendations, not the version number: a new Haiku replaces `hand-light` and the sweeper judge; a new Sonnet replaces `hand`, the shop-boss and the dispatcher; a new Opus replaces `hand-heavy`, the line-lead and the foreman; a new top model replaces the advisor.
-3. If the plugin pins aliases (`haiku`, `sonnet`, `opus`, `fable`), the alias moves by itself; only change `effort:` if the new model's default differs. If it pins a full model id, change the `model:` line in each affected `agents/*.md`. Lead sessions take their model from `~/.local/state/foundry/config.json` (`lead_model`, `boss_model`), not frontmatter: update those too.
+2. Decide which row it replaces, using the docs' own recommendations, not the version number: a new Haiku replaces `lookup` and the sweeper judge; a new Sonnet replaces the Sonnet kinds, the shop-boss and the dispatcher; a new Opus replaces `plan`, `verify-sec`, the line-lead and the foreman; a new top model replaces the advisor.
+3. Change `defaults/models.json`, the `model:`/`effort:` lines in the affected `agents/*.md` frontmatter, and the `foundrylib` config defaults (`lead_model`, `boss_model`, ...). A test keeps these equal. Aliases (`haiku`, `sonnet`, `opus`, `fable`) move by themselves; change `effort:` only if the new model's default differs. Lead sessions take their model from `~/.local/state/foundry/config.json`, not frontmatter: update those too.
 4. Update the "Current models" list and the date above.
-5. Run one representative task per changed tier and confirm `message.model` in the transcript.
-6. Commit to the plugin's local git with a message naming the model and the tiers moved.
+5. Run one representative task per changed kind and confirm `message.model` in the transcript.
+6. Commit to the plugin's local git with a message naming the model and the rows moved.
 
-Prompting note from the prompt-engineering overview: "Not every success criterion or failing eval is best solved by prompt engineering. For example, you can sometimes improve latency and cost more easily by choosing a different model." Define what success looks like for a role before moving it between tiers.
+Prompting note from the prompt-engineering overview: "Not every success criterion or failing eval is best solved by prompt engineering. For example, you can sometimes improve latency and cost more easily by choosing a different model." Define what success looks like for a role before moving it between rows.

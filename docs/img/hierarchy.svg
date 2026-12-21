@@ -72,7 +72,7 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <rect class="k-green" x="390" y="422" width="180" height="52" rx="8"/>
   <text x="480" y="444" text-anchor="middle" class="t-b">hand</text><text x="480" y="462" text-anchor="middle" class="t-s">Sonnet · regular coding</text>
   <rect class="k-green" x="604" y="422" width="180" height="52" rx="8"/>
-  <text x="694" y="444" text-anchor="middle" class="t-b">hand-heavy</text><text x="694" y="462" text-anchor="middle" class="t-s">Opus · hard coding</text>
+  <text x="694" y="444" text-anchor="middle" class="t-b">hand-heavy</text><text x="694" y="462" text-anchor="middle" class="t-s">Opus · plan · verify-sec</text>
   <line x1="40" y1="520" x2="76" y2="520" class="e"/><text x="84" y="524" class="t-s">allowed call</text>
   <line x1="180" y1="520" x2="216" y2="520" class="e-red"/><text x="224" y="524" class="t-s">denied by the PreToolUse hook</text>
   <line x1="520" y1="520" x2="556" y2="520" class="e-dash"/><text x="564" y="524" class="t-s">coordination · advisor call (not chat)</text>

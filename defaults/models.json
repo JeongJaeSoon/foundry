@@ -1,0 +1,37 @@
+{
+  "kinds": {
+    "plan":       {"agent": "foundry:hand-heavy", "model": "opus",   "effort": "medium"},
+    "design":     {"agent": "foundry:advisor",    "model": "fable",  "effort": "high"},
+    "impl":       {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "fix":        {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "verify":     {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "docs":       {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "verify-sec": {"agent": "foundry:hand-heavy", "model": "opus",   "effort": "medium"},
+    "lookup":     {"agent": "foundry:hand-light", "model": "haiku",  "effort": "low"},
+    "ui-compare": {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "visual":     {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "check":      {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "release":    {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"},
+    "fixed-edit": {"agent": "foundry:hand",       "model": "sonnet", "effort": "medium"}
+  },
+  "default_kind": {
+    "foundry:hand-light": "lookup",
+    "foundry:hand-heavy": "plan",
+    "foundry:advisor": "design",
+    "Explore": "lookup",
+    "*": "impl"
+  },
+  "escalation_effort": {"sonnet": ["high"]},
+  "roles": {
+    "foundry:foreman":       {"model": "opus",   "effort": "medium"},
+    "foundry:line-lead":     {"model": "opus",   "effort": "medium"},
+    "foundry:shop-boss":     {"model": "sonnet", "effort": "medium"},
+    "foundry:dispatcher":    {"model": "sonnet", "effort": "medium"},
+    "foundry:sweeper-judge": {"model": "haiku",  "effort": "low"}
+  },
+  "rules": {
+    "impl_window_hours": 24,
+    "impl_kinds": ["impl", "fix"],
+    "verify_kinds": ["verify", "verify-sec"]
+  }
+}

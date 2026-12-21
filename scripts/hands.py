@@ -12,13 +12,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import foundrylib as cl  # noqa: E402
+import models  # noqa: E402
 import roles  # noqa: E402
 
 AGENTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents")
 KEEP_HANDS = 300
 # A hand still "spawned" with no agent after this long never started (or its start was never seen): lost.
 SPAWN_STALE_MIN = 30
-MODEL_RE = re.compile(r"^model:\s*(\S+)\s*$", re.M)
+FRONT_RE = re.compile(r"^(model|effort):\s*(\S+)\s*$", re.M)
 
 STATE = {"hands": {}}
 
@@ -44,21 +45,20 @@ def _op_state(s, r, ts):
 OPS = {"hand.spawn": _op_spawn, "hand.state": _op_state}
 
 
-def agent_model(subagent_type):
-    """The `model:` a foundry agent pins in its frontmatter; None for other agents or none set."""
+def agent_frontmatter(subagent_type):
+    """{model, effort} a foundry agent's frontmatter sets; {} for other agents."""
     if not (subagent_type or "").startswith("foundry:"):
-        return None
+        return {}
     name = subagent_type.split(":", 1)[1]
     if not re.fullmatch(r"[\w-]+", name):
-        return None
+        return {}
     try:
         with open(os.path.join(AGENTS_DIR, name + ".md")) as f:
             text = f.read()
     except OSError:
-        return None
+        return {}
     head = text.split("---", 2)[1] if text.startswith("---") else ""
-    m = MODEL_RE.search(head)
-    return m.group(1) if m else None
+    return dict(FRONT_RE.findall(head))
 
 
 def _inp(req, snap):
@@ -86,11 +86,16 @@ def check(req, snap=None):
     if req.get("resume"):
         # SendMessage waking a finished agent: the same hand runs again. SubagentStart journals agent.resume.
         return out, None
-    pinned = agent_model(target)
-    if pinned and req.get("model") and req["model"] != pinned:
-        out["model"] = pinned
     tid = req.get("tool_use_id") or None
     pre = next((p for p in snap.get("pending_spawns") or [] if tid and p.get("tool_use_id") == tid), None)
+    # PreToolUse already routed it and wrote kind on its record; without one (no hook ran), read the prompt.
+    kind = (pre or {}).get("kind") or models.header(req.get("prompt"))[0]
+    try:
+        routed = models.route(caller, target, kind)
+    except (OSError, ValueError):
+        routed = None
+    if routed and routed.get("model") and req.get("model") != routed["model"]:
+        out["model"] = routed["model"]
     m = hook.UNIT_RE.search(req.get("prompt") or "")
     unit = (pre or {}).get("unit") or (m.group(1) if m else None) or hook.unit_of_agent(inp, snap)
     rec = {"tool_use_id": tid, "unit": unit, "name": req.get("name") or target, "type": target, "role": roles.role_of(target),
