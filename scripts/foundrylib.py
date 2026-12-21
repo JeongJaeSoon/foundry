@@ -498,23 +498,26 @@ def _apply(s, r):
         s["send_overrides"] = [o for o in s["send_overrides"] if o.get("id") != r.get("id")]
     elif op == "agent.spawn":
         s["pending_spawns"].append({k: r.get(k) for k in ("session", "caller", "caller_type", "target_type", "unit", "tool_use_id",
-                                                          "name", "asked")} | {"ts": ts})
+                                                          "name", "asked", "kind", "phash")} | {"ts": ts})
     elif op == "agent.resume" or (op == "agent.start" and r["agent_id"] in s["agents"]):
         a = s["agents"].get(r["agent_id"])
         if a:
             a.update({"status": "running", "stopped": None, "resumed": ts, "resumes": (a.get("resumes") or 0) + 1})
     elif op == "agent.start":
-        parent, unit, typ, name, asked = None, None, r["type"], None, None
+        parent, unit, typ, name, asked, kind, phash = None, None, r["type"], None, None, None, None
         # Oldest unbound spawn first: starts follow their PreToolUse calls in order. A named spawn starts
         # with agent_type = its name; it keeps the foundry type it was spawned as.
         for p in s["pending_spawns"]:
             if p["session"] == r.get("session") and r["type"] in (p["target_type"], p.get("name")) and not p.get("bound"):
                 p["bound"] = r["agent_id"]
                 parent, unit, typ, name, asked = p["caller"], p["unit"], p["target_type"], p.get("name"), p.get("asked")
+                kind, phash = p.get("kind"), p.get("phash")
                 break
         s["agents"][r["agent_id"]] = {"agent_id": r["agent_id"], "type": typ, "name": name, "asked": asked,
                                       "session": r.get("session"), "parent": parent, "unit": unit, "status": "running",
                                       "started": ts, "stopped": None}
+        if kind:
+            s["agents"][r["agent_id"]] |= {"kind": kind, "phash": phash}
         if unit and unit in s["units"]:
             u = s["units"][unit]
             u["agent"] = r["agent_id"]

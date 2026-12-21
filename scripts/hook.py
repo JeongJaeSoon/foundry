@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import foundrylib as cl  # noqa: E402
 import maskguard  # noqa: E402
+import models  # noqa: E402
 import roles  # noqa: E402
 import slackguard as sg  # noqa: E402
 
@@ -286,6 +287,29 @@ def module_ctx(inp, snap):
             "tool": inp.get("tool_name", ""), "input": inp.get("tool_input") or {}}
 
 
+def model_route(caller, target, ti, unit, inp, snap):
+    """(routed {model, effort, kind} or None, deny reason or None, note for the log) for one Agent call, per
+    defaults/models.json. Any failure to read the table or the state passes the spawn with a note."""
+    try:
+        kind, _, _ = models.header(ti.get("prompt"))
+        routed = models.route(caller, target, kind)
+        if not routed:
+            return None, None, None
+        if routed.get("error"):
+            return None, routed["error"], "unknown kind"
+        routed["effort"] = models.effort_for(routed, ti.get("effort"))
+        note = f"{routed['kind'] or 'role'} -> {routed['model']}/{routed['effort']}"
+        if routed["kind"] and caller in (roles.LEAD, roles.BOSS):
+            why, what = models.blocks(snap, unit, inp.get("session_id"), routed["kind"], ti.get("prompt"),
+                                      inp.get("tool_use_id"))
+            if why:
+                return None, why, f"{routed['kind']}: {what}"
+            note += f" ({what})"
+        return routed, None, note
+    except Exception as ex:
+        return None, None, f"model route failed, passed: {ex}"[:200]
+
+
 def pre_tool_use(inp):
     snap = cl.load()
     tool = inp.get("tool_name", "")
@@ -323,13 +347,23 @@ def pre_tool_use(inp):
         ok, reason = roles.spawn_decision(caller, target, cfg["foreman_extra_agents"])
         m = UNIT_RE.search(ti.get("prompt") or "")
         unit = m.group(1) if m else unit_of_agent(inp, snap)
-        log_decision(**base, target=target, decision="allow" if ok else "deny", reason=reason, unit=unit)
         if not ok:
+            log_decision(**base, target=target, decision="deny", reason=reason, unit=unit)
             return deny(reason)
+        routed, why, note = model_route(caller, target, ti, unit, inp, snap)
+        log_decision(**base, target=target, decision="deny" if why else "allow",
+                     reason=f"{reason}; {note}" if note else reason, unit=unit)
+        if why:
+            return deny(why)
+        kind = (routed or {}).get("kind")
         cl.append("agent.spawn", session=inp.get("session_id"), caller=inp.get("agent_id") or "main",
                   caller_type=inp.get("agent_type") or caller, target_type=target, unit=unit,
-                  tool_use_id=inp.get("tool_use_id"), name=ti.get("name"),
+                  tool_use_id=inp.get("tool_use_id"), name=ti.get("name"), kind=kind,
+                  phash=models.prompt_hash(ti.get("prompt")) if kind else None,
                   asked=" ".join(str(ti.get("description") or ti.get("prompt") or "").split())[:300])
+        if routed and (ti.get("model") != routed["model"] or ti.get("effort") != routed["effort"]):
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                        "updatedInput": {**ti, "model": routed["model"], "effort": routed["effort"]}}})
         return None
 
     if tool == "SendMessage":

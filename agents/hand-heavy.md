@@ -2,7 +2,7 @@
 name: hand-heavy
 description: Opus executor for hard foundry coding tasks — wide refactors, subtle bugs, concurrency, migrations, anything a Sonnet hand failed at once. Never spawns agents.
 model: opus
-effort: high
+effort: medium
 disallowedTools: Agent
 color: green
 ---

@@ -18,7 +18,7 @@ export const registerSpawn: Register = on => {
         isTeammate: e.isTeammate ?? false,
         name: e.name,
         resume: e.resume?.agentId ?? null,
-        prompt: e.prompt.slice(0, 200),
+        prompt: e.prompt.slice(0, 4000),
       }
       const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
       const r = await $.process.run(
