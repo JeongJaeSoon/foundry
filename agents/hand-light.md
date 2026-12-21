@@ -1,6 +1,6 @@
 ---
 name: hand-light
-description: Haiku executor for mechanical foundry tasks — lookups, greps, collecting PR/CI/Jira facts, renames, formatting, small scripted edits. Never spawns agents. Returns facts, not opinions.
+description: Haiku hand (effort low) for foundry lookup tasks — greps, collecting PR/CI/Jira facts with sources. Never spawns agents. Returns facts, not opinions.
 model: haiku
 effort: low
 disallowedTools: Agent
