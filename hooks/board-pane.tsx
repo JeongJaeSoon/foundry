@@ -138,6 +138,9 @@ export const PANE_KO = {
   prtab_release_wait: '릴리스 대기',
   prtab_review: '리뷰 대기',
   refresh: '새로고침',
+  refresh_failed: '갱신 실패, {at} 기준 화면: {why}',
+  refresh_old: '{at} 이후 갱신되지 않은 화면',
+  output_cut: '보드 데이터가 너무 커서 잘렸습니다',
   released: '릴리스됨',
   released_tag: '릴리스됨 {tag}',
   result_fail: '{what} → 실패{code}{detail}',
@@ -250,6 +253,8 @@ const wordOf = (t: Tr, prefix: string, v: string | null | undefined) => {
 }
 
 const PANE = 'foundry-board'
+// A board older than this (four missed refreshes) is marked as old.
+const OLD_MS = 120_000
 const TITLE = 'foundry board'
 const board = atom({ plugin: 'foundry', key: 'board' } as const, null, { shape: 'board-3' })
 const selected = atom({ plugin: 'foundry', key: 'selected' } as const, null)
@@ -292,7 +297,27 @@ async function py($: EngineInterface, script: string, args: string[]) {
   return $.process.run(['python3', `${$.plugin.root}/scripts/${script}`, ...args], { timeoutMs: 15000 })
 }
 
+// Never rejects: a failed refresh keeps the last board and says so (`error`). A rejection would leave the timer's
+// board old with no word of it, and the command that waits for it without an answer.
 async function refresh($: EngineInterface) {
+  try {
+    await load($)
+  } catch (x) {
+    const why = (x instanceof Error ? x.message : String(x)).slice(0, 300)
+    await update($, error, () => why).catch(() => undefined)
+  }
+}
+
+// The timer's refresh: skipped while the one before it still runs.
+let ticking = false
+async function tick($: EngineInterface) {
+  if (ticking) return
+  ticking = true
+  await refresh($)
+  ticking = false
+}
+
+async function load($: EngineInterface) {
   // A result older than RESULT_TTL_MS goes first, even when board.py then fails. One an older version left has no
   // resultAt (and may hold raw CLI output): it is stale already, so it goes on the first refresh.
   const at = await read($, resultAt)
@@ -302,13 +327,14 @@ async function refresh($: EngineInterface) {
   }
   // The PC graph (always open) reloads alongside the board, so a refresh is one round of processes, not two in a
   // row; board.py answers an unchanged metrics.jsonl from its cache.
-  const pc = loadMetrics($, await read($, loadHours))
-  const r = await py($, 'board.py', ['json'])
+  const pc = loadMetrics($, await read($, loadHours)).catch(() => undefined)
+  const r = await py($, 'board.py', ['json', '--pane'])
   if (r.exitCode !== 0) {
     await update($, error, () => (r.stderr || 'board.py failed').slice(0, 300))
     await pc
     return
   }
+  if (r.isStdoutTruncated) throw new Error(tr(await read($, board), 'output_cut'))
   const model = JSON.parse(r.stdout) as BoardModel
   await update($, board, () => model)
   await update($, error, () => null)
@@ -997,7 +1023,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'foundry-board', description: 'Open the foundry board, then fold/expand it; `close` closes it' })
     await declareSlash($)
-    $.clock.every(30000, () => void refresh($))
+    $.clock.every(30000, () => void tick($))
     void refresh($)
     void loadBuild($)
     // The foreman opens the board beside the chat by itself; the engine seats an unasked pane only on a wide
@@ -1065,6 +1091,11 @@ export const register: Register = (on, options) => {
     const t = trOf(model)
     const build = buildText(await read($, buildAtom), t)
     if (!model) return err ? <Text color="error">{err}</Text> : <Text dimColor>Loading foundry state...</Text>
+    // A clock time, not an age: a pane nothing refreshes is not drawn again either, so an age would freeze.
+    const at = model.generated.slice(5, 16).replace('T', ' ')
+    const isOld = (await $.clock.now()) - Date.parse(model.generated) > OLD_MS
+    const notice = err ? <Box key="stale-board"><Text color="error">{t('refresh_failed', { at, why: err })}</Text></Box>
+      : isOld ? <Box key="stale-board"><Text color="warning">{t('refresh_old', { at })}</Text></Box> : null
     // An older board.py has no `projects`: the project view is the status view then.
     const view: View = viewPicked === 'project' && !model.projects ? 'status' : viewPicked
     // One title row: the name on the left, the keys dim on the right, a thin rule under it. No printable hotkey: one
@@ -1099,6 +1130,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column">
           {titleRow(true)}
+          {notice}
           <Band m={model} Text={Text} Box={Box} hint={false} pc />
           <Box key="fold-counts">
             <Text dimColor>{[...model.sections.map(s => `${s.label} ${s.count}`), ...(model.archived_count ? [t('pill_archived', { n: model.archived_count })] : [])].join(' · ')}</Text>
@@ -1118,7 +1150,7 @@ export const register: Register = (on, options) => {
     )
     const status = (
       <Box flexDirection="column">
-        {err && <Text color="error">{err}</Text>}
+        {notice}
         {res && <Box key="result"><Text color={resultOk(res) ? 'success' : 'error'}>{res}</Text></Box>}
       </Box>
     )
