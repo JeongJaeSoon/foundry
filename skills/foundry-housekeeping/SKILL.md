@@ -16,7 +16,7 @@ Safe classes (acted on without asking):
 4. a lead session (running, idle or done) whose unit is done — stopped through the launcher;
 5. a finished (stopped) foundry subagent.
 
-Proposals for the owner: stuck sessions (no journal update for `stuck_hours`, default 6), orphaned sessions (a `lead-*`/`boss-*` in `claude agents` that foundry does not know, or a session whose unit is missing), lost sessions with an in-progress unit (`foundry unit resume <id>`), finished worktrees that fail a check above, and foundry's own compose projects whose unit is not done (a project foundry did not make is only counted, never proposed).
+Proposals for the owner: stuck sessions (no journal update for `stuck_hours`, default 6), orphaned sessions (a `lead-*`/`boss-*` in `claude agents` that foundry does not know, or a session whose unit is missing), lost sessions with an in-progress unit (`foundry unit resume <id>`), finished or unowned worktrees that fail a check above, and foundry's own compose projects whose unit is not done (a project foundry did not make is only counted, never proposed).
 
 PC pressure: each poll samples load per CPU, reclaimable memory, the lowest disk free and docker CPU with the same sampler and the same prefs `pressure` thresholds as the foreman's pressure stream, and records `ok`, `warn` or `danger` when the level changes. `warn` lets one more launch through (`foundry next` offers at most one), `danger` holds every launch, notifies the owner, and runs safe classes 1 and 3 at once, before any proposal. `foundry sweep pressure` runs the same check by hand.
 
