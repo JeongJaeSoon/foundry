@@ -59,7 +59,8 @@ class AskOptions(tf.Base):
         with open(page.strip(), encoding="utf-8") as f:
             html = f.read()
         self.assertIn('<b>B</b> 수정 요청 <code class=dim>/foundry decide answer alpha:listed "B: 수정 요청"</code>', html)
-        self.assertNotIn("decide answer alpha:free", html)
+        self.assertNotIn("decide answer alpha:free", html.split("id=tab-main", 1)[1])  # no options, so no option command
+        self.assertIn('/foundry decide answer alpha:free "…"', html.replace("&quot;", '"'))  # 0.1.192: the project tab's card
         # The pane button runs exactly this: `decide answer <key> <option answer> --by owner`.
         _, out = self.foundry("decide", "answer", "alpha:listed", opt["answer"], "--by", "owner")
         d = self.snap()["decisions"]["alpha:listed"]

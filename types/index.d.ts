@@ -161,6 +161,13 @@ export type CardOption = {
 // A decision's text as bullets (개조식), built by views.outline: depth 0 is a section line, 1+ its items.
 export type OutlineLine = { depth: number; text: string }
 
+/** views.card_brief: a card or ask with each thing said once. An option's line in the question moved into the option. */
+export type CardBrief = {
+  question: string
+  facts: OutlineLine[]
+  options: { key: string; text: string; notes: string[]; pros: string[]; cons: string[]; recommended: boolean; why: string | null }[]
+}
+
 export type Card = {
   id: string
   unit: string | null
@@ -173,6 +180,8 @@ export type Card = {
   headline?: string | null
   context?: string | null
   outline?: OutlineLine[]
+  /** absent from a board.py before 0.1.192 */
+  brief?: CardBrief
 }
 
 export type InventoryItem = {
@@ -264,7 +273,7 @@ export type BoardModel = {
   stale_foremen_failed?: number
   agent_rm_failed?: number
   /** options: from `decision ask --option` or the question's `- A: …` bullets; a button records `answer` as the owner's answer */
-  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; outline?: OutlineLine[]
+  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; outline?: OutlineLine[]; brief?: CardBrief
     options?: (CardOption & { answer: string })[] }[]
   summary?: { counts: Record<ColumnKey, number>; decisions: number; approvals: number; attention: boolean; owner_wait?: number }
   inventory?: { repos: Record<string, InventoryItem[]>; reviewers: ReviewerLoad[]; warn_at?: number | null }
@@ -322,6 +331,8 @@ export interface ProjectItem {
   unit: string | null
   title: string
   state: string
+  /** what the item's badge does not say (a reviewer, how far a release got); absent from a board.py before 0.1.192 */
+  info?: string
   who: string
   who_ko: string
   age_h: number | null

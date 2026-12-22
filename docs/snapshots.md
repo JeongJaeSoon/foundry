@@ -14,25 +14,19 @@ foundry board  ctrl+x f fold · ↑↓ select · ⏎ details · [/foundry-board 
 ──────────────────────────────────────────────────────────────────────────────────────────────────
 Projects By status By repo PR (2) | all api app docs
 
-◆ decide 1● you 1▶ active 1◇ review 1↑ deploy 1· waiting 1
+ ◆ decide 1  ● you 1  ▶ active 1  ◇ review 1  ↑ deploy 1  · waiting 1
 
-▾ Public API◆ decide 1▶ active 1
- ◆ Yours to decide 1
-  ◆ Which default limit should …  recommended A           Owner         0m  PROJ-15
- ▶ In progress 1
-  ▶ Rate-limit the export API     Token bucket per API …  foundry       0m  PROJ-15
+ ▾ Public API   ◆ decide 1  ▶ active 1
+ ◆ decide   Which default limit should the export API ship with?        recommended A           0m
+ ▶ active   Rate-limit the export API                                   Token bucket per AP…    0m
 
-▾ Other● you 1↑ deploy 1· waiting 1
- ● Waiting on you 1
-  ● Renew the registry token      to do                   Owner         0m
- ↑ Deploying or waiting to deploy 1
-  ↑ Update the FAQ page           merged, not released    foundry       0m  docs#7
- · Other waits 1
-  · Bump test dependencies        not started             foundry       0m
+ ▾ Other   ● you 1  ↑ deploy 1  · waiting 1
+ ● you      Renew the registry token                                                            0m
+ ↑ deploy   Update the FAQ page                                         merged, not released    0m
+ · waiting  Bump test dependencies                                      not started             0m
 
-▾ Sign-in fixes◇ review 1
- ◇ Waiting for review 1
-  ◇ Fix the login redirect loop   review asked            Reviewer      0m  app#41
+ ▾ Sign-in fixes   ◇ review 1
+ ◇ review   Fix the login redirect loop                                                         0m
 
 ▌  Approvals (1)
    Unit         tier  Request                                                 Age

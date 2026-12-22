@@ -336,6 +336,14 @@ def items(snap, m):
     return out
 
 
+def _info(x):
+    """What an item's line adds to its badge: a state the heading does not already say, and the reviewer's name."""
+    import views
+    said = {_tr(k) for k in ("ps_answer", "ps_todo", "ps_check", "ps_approve", "ps_working", "ps_fixing", "ps_asked")}
+    named = x["who"] == "reviewer" and x["who_ko"] != views.WHO_KO["reviewer"]
+    return " · ".join(([] if x["state"] in said else [x["state"]]) + ([x["who_ko"]] if named else []))
+
+
 def _groups(found):
     """[{key, label, short, mark, n, rows}] of the headings that have something, in HEADINGS order; a group's oldest
     item first."""
@@ -344,7 +352,7 @@ def _groups(found):
         mine = [row for h, row in found if h == k]
         if mine:
             out.append({"key": k, "label": _tr("pg_" + k), "short": _tr("pgs_" + k), "mark": MARKS[k], "n": len(mine),
-                        "rows": sorted((x for x in mine if x), key=lambda x: -(x["age_h"] or 0))})
+                        "rows": sorted(({**x, "info": _info(x)} for x in mine if x), key=lambda x: -(x["age_h"] or 0))})
     return out
 
 

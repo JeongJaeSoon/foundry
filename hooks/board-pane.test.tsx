@@ -4,7 +4,7 @@ import {
   failText, FAIL_LOG, knownRepos, prHref, resultLine, RESULT_TTL_MS, shortUnit, tableLines, tableWidths, wrapSegs,
 } from './board-pane'
 import type { TCell } from './board-pane'
-import { contrast, HEADING_COLOR, PASTEL, REPO_ACCENT, repoAccent, repoHash, SECTION_TONE } from './palette'
+import { contrast, HEADING_BADGE, PASTEL, PROJECT_BAR, REPO_ACCENT, repoAccent, repoHash, SECTION_TONE } from './palette'
 import { slashArgv, splitArgs } from './slash'
 
 const PANE = {
@@ -890,7 +890,8 @@ test('결정 필요, pending approvals and 다음 작업 are tables on the same 
   expect((await ui.find({ key: 'next-gamma' }))!.text).toMatch(/^ gamma {8}- {11}Gamma +— {9}—$/)
   await ui.press({ key: 'dec:d-0123' })
   expect((await ui.find({ type: 'Text', text: /^merge now\? x{200}$/ }))).toBeDefined()  // ⏎: the full question
-  expect((await ui.find({ type: 'Button', key: 'pick:d-0123:B' }))?.props.label).toBe('B (추천)')
+  expect((await ui.find({ type: 'Button', key: 'pick:d-0123:B' }))?.props.label).toBe('B')
+  expect((await ui.find({ key: 'opt-B' }))!.text).toContain('✓ 추천')
   await ui.press({ key: 'dec:d-0123' })
   expect(await ui.find({ type: 'Button', key: 'pick:d-0123:B' })).toBeUndefined()
   await ui.unmount()
@@ -1592,8 +1593,8 @@ const withProjects = () => Object.assign(model() as any, {
   project_totals: [pGroup('decide', [], 1), pGroup('review', [], 2), pGroup('done', [], 3)],
   projects: [
     pBlock('checkout-sso', 'Checkout SSO', [
-      pGroup('decide', [pItem('ask', 'k1', { title: 'merge now?', state: '답 필요', who_ko: '오너' })]),
-      pGroup('review', [pItem('unit', 'alpha', { title: 'Login redirect', state: '리뷰 의뢰함', who_ko: 'alex', age_h: 30 })]),
+      pGroup('decide', [pItem('ask', 'k1', { title: 'merge now?', state: '답 필요', info: '', who_ko: '오너' })]),
+      pGroup('review', [pItem('unit', 'alpha', { title: 'Login redirect', state: '리뷰 의뢰함', info: 'alex', who_ko: 'alex', age_h: 30 })]),
     ]),
     pBlock('_other', '기타', [pGroup('review', [pItem('external', 'x-1', { unit: null, title: 'Outside fix' })])], { other: true }),
     pBlock('old-migration', 'Old migration', [
@@ -1609,22 +1610,78 @@ const mountPane = async ($: any, on: any, m: any, bodyColumns = 100) => {
   return { h, ui, texts: async (): Promise<string[]> => (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string) }
 }
 
-test('0.1.191 project view: totals, then a block per project with coloured headings and one line per item', async ($, on) => {
+test('0.1.192 project view: totals, then a bar per project and one line per item with its state as a badge', async ($, on) => {
   const { ui, texts } = await mountPane($, on, withProjects(), 130)
-  expect((await ui.find({ key: 'p-totals' }))!.text).toBe('◆ 결정 1◇ 리뷰 대기 2✓ 완료 3')
+  expect((await ui.find({ key: 'p-totals' }))!.text).toBe(' ◆ 결정 1  ◇ 리뷰 대기 2  ✓ 완료 3 ')
+  expect((await ui.find({ key: 'bar-checkout-sso' }))!.props).toMatchObject({ backgroundColor: PROJECT_BAR.bg, width: 128, justifyContent: 'space-between' })
+  expect((await ui.find({ key: 'bar-checkout-sso' }))!.text).toBe(' ▾ Checkout SSO ◆ 결정 1  ◇ 리뷰 대기 1 ')
   const xs = await texts()
-  const at = (re: RegExp) => xs.findIndex(x => re.test(x))
-  expect(at(/^▾ Checkout SSO$/)).toBeGreaterThan(-1)
-  expect(at(/^▾ Checkout SSO$/)).toBeLessThan(at(/^▾ 기타$/))
-  expect((await ui.find({ type: 'Text', text: /^◆ 내가 결정할 것 1$/ }))?.props).toMatchObject({ bold: true, color: 'error' })
-  expect((await ui.find({ type: 'Text', text: /^◇ 리뷰 기다리는 중 1$/ }))?.props).toMatchObject({ color: 'merged' })
-  expect((await ui.find({ type: 'Text', text: /^✓ 완료 3$/ }))?.props).toMatchObject({ color: 'success', dimColor: true })
-  expect((await ui.find({ type: 'Button', key: 'p:unit:alpha' }))!.text).toMatch(/^Login redirect +리뷰 의뢰함 +alex +30h/)
-  expect((await ui.find({ key: 'pi-unit-alpha' }))!.text).toContain('app#1')
+  expect(xs.some(x => /내가 결정할 것|리뷰 기다리는 중/.test(x))).toBe(false)  // no line per heading
+  expect(xs.findIndex(x => x === ' ▾ Checkout SSO')).toBeLessThan(xs.findIndex(x => x === ' ▾ 기타'))
+  const unit = (await ui.find({ key: 'pi-unit-alpha' }))!.text
+  expect(unit).toMatch(/^ ◇ 리뷰 대기 {2}Login redirect +alex +30h {2}app#1$/)  // the reviewer, not the state again
+  expect((await ui.find({ key: 'pi-ask-k1' }))!.text).toMatch(/^ ◆ 결정 +merge now\? +3h {2}app#1$/)
   expect(await ui.find({ key: 'p:external:x-1' })).toBeUndefined()  // nothing to open: a plain line
   expect(xs.some(x => /Outside fix/.test(x))).toBe(true)
   expect(await ui.find({ type: 'Text', text: /k1|checkout-sso/ })).toBeUndefined()  // no ids in this view
   expect(await ui.find({ type: 'Text', text: /결정 필요 \(/ })).toBeUndefined()  // decisions are drawn once
+  await ui.unmount()
+})
+
+test('0.1.192 rows stay aligned with Hangul and Japanese at every width, and a title takes the room its row has', async ($, on) => {
+  const m = withProjects()
+  const long = '로그인 화면에서 リダイレクト が続く問題を直す '.repeat(6)
+  m.projects = [pBlock('p1', '아주 긴 프로젝트 이름 '.repeat(8), [
+    pGroup('decide', [pItem('ask', 'k1', { title: long, info: '' })]),
+    pGroup('review', [pItem('unit', 'alpha', { title: long, info: 'alex-with-a-long-login-name' })]),
+    pGroup('wait', [pItem('external', 'x-2', { title: 'short', info: '보류 · ' + long, age_h: 900 })]),
+  ])]
+  const h = harness(on)
+  h.state.model = m
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const w of [48, 60, 95, 140]) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: w }, surface: 'terminal' })
+    const lines = await Promise.all(['pi-ask-k1', 'pi-unit-alpha', 'pi-external-x-2'].map(async key => (await ui.find({ key }))!.text))
+    const bare = lines.map(x => x.replace(/ {2}app#1$/, ''))
+    expect([w, new Set(bare.map(x => cols(x))).size]).toEqual([w, 1])
+    for (const x of lines) expect([w, cols(x) <= w - RIGHT_MARGIN]).toEqual([w, true])
+    expect(cols((await ui.find({ key: 'bar-p1' }))!.text)).toBeLessThanOrEqual(w - RIGHT_MARGIN)
+    const titleOf = (x: string) => cols(x.slice(0, x.indexOf('…')))
+    expect(titleOf(lines[0]!)).toBeGreaterThan(w === 48 ? 0 : w - 40)  // nothing beside it: the whole room
+    await ui.unmount()
+  }
+})
+
+test('0.1.192 an open card is one block: each thing once, an option per line with its button, no table', async ($, on) => {
+  const m = withProjects()
+  const question = 'Ship the export limit? ' + 'x'.repeat(120)
+  m.cards = [{ id: 'd-7', unit: 'alpha', repo: null, question, headline: 'q', options: [{ key: 'go', label: 'ship', pros: [], cons: [] }, { key: 'hold', label: 'wait', pros: [], cons: [] }],
+    recommended: 'hold', reason: null, brief: { question, facts: [{ depth: 0, text: 'dev is green' }], options: [
+      { key: 'go', text: 'ship today', notes: [], pros: ['fast'], cons: ['no soak'], recommended: false, why: null },
+      { key: 'hold', text: 'wait a day', notes: [], pros: [], cons: [], recommended: true, why: 'no real login yet' }] } }]
+  m.projects[0].groups[0].rows.unshift(pItem('card', 'd-7', { title: question.slice(0, 60) + '…', info: '추천 hold' }))
+  const { h, ui, texts } = await mountPane($, on, m, 95)
+  await ui.press({ key: 'p:card:d-7' })
+  const card = (await ui.find({ key: 'card-detail-d-7' }))!.text
+  for (const once of [question, 'dev is green', 'ship today', 'wait a day', 'no real login yet']) expect([once, card.split(once).length]).toEqual([once, 2])
+  expect(card).not.toMatch(/[┌│├└]/)
+  expect((await ui.find({ key: 'opt-go' }))!.text).toBe('goship today+ fast- no soak')
+  expect((await ui.find({ key: 'opt-hold' }))!.text).toBe('hold ✓ 추천  wait a day추천 이유: no real login yet')  // no empty + or -
+  await ui.press({ key: 'pick:d-7:hold' })
+  expect(h.runs.find(a => a.includes('decide'))!.slice(2, 6)).toEqual(['decide', 'answer', 'd-7', 'hold'])
+  await ui.press({ key: 'p:card:d-7' })
+  await ui.press({ key: 'p:ask:k1' })
+  expect((await texts()).filter(x => x.includes('merge now?')).length).toBe(1)  // the row shows the whole question already
+  await ui.unmount()
+})
+
+test('0.1.192 a board this pane cannot draw is a line that says what to do, never a blank pane', async ($, on) => {
+  // What 0.1.190 met when 0.1.191 landed under it: board.py is the new version, the running pane the old one.
+  const { h, ui } = await mountPane($, on, Object.assign(model() as any, { sections: [{ key: 'done' }] }))
+  expect((await ui.find({ key: 'draw-failed' }))!.text).toContain('/reload-plugins')
+  h.state.model = withProjects()
+  await $.command.run({ command: 'foundry-board', args: '' } as any)
+  expect(await ui.find({ key: 'draw-failed' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1641,7 +1698,7 @@ test('0.1.191 project view: a unit row opens its detail, a decision row opens un
 
 test('0.1.191 a project with nothing for the owner and nothing moving is folded; pressing its title opens it', async ($, on) => {
   const { ui, texts } = await mountPane($, on, withProjects())
-  expect((await ui.find({ key: 'p-old-migration' }))!.text).toBe('▸ Old migration· 대기 1✓ 완료 3')
+  expect((await ui.find({ key: 'p-old-migration' }))!.text).toBe(' ▸ Old migration · 대기 1  ✓ 완료 3 ')
   await ui.press({ key: 'fold:old-migration' })
   expect((await texts()).some(x => /Parked cleanup/.test(x))).toBe(true)
   await ui.press({ key: 'fold:checkout-sso' })
@@ -1649,14 +1706,9 @@ test('0.1.191 a project with nothing for the owner and nothing moving is folded;
   await ui.unmount()
 })
 
-test('0.1.191 a narrow pane keeps the state and the age and drops the link and who', async ($, on) => {
-  const { ui } = await mountPane($, on, withProjects(), 56)
-  const line = (await ui.find({ key: 'pi-unit-alpha' }))!.text
-  expect(line).toMatch(/Login/)
-  expect(line).toContain('리뷰 의뢰함')
-  expect(line).toContain('30h')
-  expect(line).not.toContain('app#1')
-  expect(line).not.toContain('alex')
+test('0.1.192 a narrow pane keeps the badge, the title and the age and drops the rest', async ($, on) => {
+  const { ui } = await mountPane($, on, withProjects(), 50)
+  expect((await ui.find({ key: 'pi-unit-alpha' }))!.text).toMatch(/^ ◇ 리뷰 대기 {2}Login redirect +30h$/)
   await ui.unmount()
 })
 
@@ -1689,18 +1741,25 @@ test('the tabs lead with 프로젝트 and switching to 상태별 shows the statu
   await ui.unmount()
 })
 
-test('0.1.191 every heading draws in its own named colour, never a fixed hex', async ($, on) => {
-  // Drawn, not only listed: the engine refuses the whole pane over one colour name it does not know.
+test('0.1.192 every heading has its own badge: a mark and a word, readable on either theme, the strong ones the owner’s', async ($, on) => {
+  // Drawn, not only listed: the engine refuses the whole pane over one colour it does not know.
   const keys = Object.keys(LABELS)
   const { ui } = await mountPane($, on, Object.assign(withProjects(), {
     projects: [pBlock('all', 'All', keys.map(k => (k === 'done' ? pGroup(k, [], 1) : pGroup(k, [pItem('unit', `u-${k}`)]))))],
   }))
-  for (const k of keys)
-    expect((await ui.findAll({ type: 'Text' })).some((x: any) => x.props.color === HEADING_COLOR[k])).toBe(true)
+  const all = await ui.findAll({ type: 'Text' })
+  for (const k of keys) {
+    const c = HEADING_BADGE[k]!
+    const [mark, , word] = LABELS[k]!
+    if (k !== 'done') expect(all.some((x: any) => x.text.trim() === `${mark} ${word}` && x.props.backgroundColor === c.bg)).toBe(true)
+    if (c.bg) expect(contrast(c.bg, c.fg!)).toBeGreaterThanOrEqual(4.5)
+  }
   await ui.unmount()
-  const cs = keys.map(k => HEADING_COLOR[k]!)
-  expect(new Set(cs).size).toBe(cs.length)
-  expect(cs.some(c => c.startsWith('#'))).toBe(false)
+  expect(contrast(PROJECT_BAR.bg, PROJECT_BAR.fg)).toBeGreaterThanOrEqual(4.5)
+  expect(keys.filter(k => HEADING_BADGE[k]!.strong)).toEqual(['decide', 'owner'])
+  expect(keys.filter(k => !HEADING_BADGE[k]!.bg)).toEqual(['wait', 'done'])
+  const bgs = keys.map(k => HEADING_BADGE[k]!.bg).filter(Boolean)
+  expect(new Set(bgs).size).toBe(bgs.length)
 })
 
 const CUT = { exitCode: 0, stdout: '{"sections": [{"ro', isStdoutTruncated: true }

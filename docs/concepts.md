@@ -138,7 +138,8 @@ outlive whoever started it).
 The board is a side pane (`/foundry-board`) that reads `board.py json` every 30 seconds, plus `foundry board` in text
 and `board.html`. It opens on the project view: a block per project, each open item on one line under exactly one
 heading (yours to decide, waiting on you, in progress, handling review feedback, waiting for review, deploying, other
-waits), with a count per heading. It also shows units by state or by repo, approval requests with buttons, the next
+waits), with a count per heading. In the pane and `board.html` a project is a bar and the heading a badge on the item's
+line. It also shows units by state or by repo, approval requests with buttons, the next
 units to start, escalations, stall and sync markers, the PR inventory, PC load, the morning handover, and a unit's
 detail (facts, decisions, hands, dependency chain). Every button runs a `foundry … --by owner` command; the pane
 writes nothing itself. A band above the prompt shows counts as pills (ANDON first, zeros hidden). See

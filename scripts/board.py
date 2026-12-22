@@ -1048,31 +1048,55 @@ def _chips(groups):
                     for g in groups if g["n"])
 
 
+def _brief_html(d):
+    """An open card or ask as one block (views.card_brief): the question, its facts, one line per option. board.html is a
+    static file, so an option has no button; the line under the block is what to type in the chat."""
+    e = html.escape
+    b = d["brief"]
+    facts = "".join(f"<li class=d{x['depth']}>{e(x['text'])}</li>" for x in b["facts"])
+    opts = ""
+    for o in b["options"]:
+        rec = f"<span class='badge s-done'>✓ {e(i18n.t('pane.option_recommended'))}</span> " if o["recommended"] else ""
+        more = [f"<div class=dim>{e(x)}</div>" for x in
+                ([i18n.t("pane.option_why", text=o["why"])] if o["why"] else []) + o["notes"]]
+        more += [f"<div>{s} {e('; '.join(o[k]))}</div>" for s, k in (("+", "pros"), ("-", "cons")) if o[k]]
+        opts += f"<li{' class=rec' if o['recommended'] else ''}><b>{e(o['key'])}</b> {rec}{e(o['text'])}{''.join(more)}</li>"
+    how = f"{d['id']} <option>" if d.get("id") else f"/foundry decide answer {d['key']} \"…\""
+    return (f"<div class=brief><b>{e(b['question'])}</b><ul class=outline>{facts}</ul><ul class=opts>{opts}</ul>"
+            f"<span class=dim>{e(how)}</span></div>")
+
+
 def project_html(m):
-    """The 프로젝트 tab: the totals, then a <details> per project (open while something is the owner's or moving), its
-    items one line each under coloured headings. A row opens the board tab on its unit's detail."""
+    """The 프로젝트 tab: the totals, then a <details> per project (open while something is the owner's or moving): its
+    title as a bar with the counts, its items one line each, the state first as a badge. A decision opens under its row;
+    another row opens the board tab on its unit's detail."""
     from projects import age_text
     e = html.escape
     tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
     shown = {r["id"] for sec in m["sections"] for r in sec["rows"]}
+    cards = {c.get("id") or c.get("key"): c for c in (m.get("cards") or []) + (m.get("asks") or [])}
     out = [f"<p class=totals>{_chips(m.get('project_totals') or [])}</p>"]
     for b in m.get("projects") or []:
-        body = ""
+        rows = ""
         for g in b["groups"]:
-            if not g["rows"]:
-                continue
-            rows = ""
             for x in g["rows"]:
-                on = f" class=row onclick=\"tab('main');toggle('{e(x['unit'])}')\"" if x["unit"] in shown else ""
+                card = cards.get(x["id"]) if g["key"] == "decide" else None
+                on = " class=row onclick=\"const n=this.nextElementSibling;n.hidden=!n.hidden\"" if card else \
+                    f" class=row onclick=\"tab('main');toggle('{e(x['unit'])}')\"" if x["unit"] in shown else ""
                 refs = " ".join(_link(r["url"], r["text"]) if r["url"] else e(r["text"]) for r in x["refs"])
-                rows += (f"<tr{on}><td class=one title='{e(x['title'], quote=True)}'>{e(x['title'])}</td>"
-                         f"<td class=one title='{e(x['state'], quote=True)}'>{e(x['state'])}</td>"
-                         f"<td class=one>{e(x['who_ko'])}</td><td class=age>{age_text(x['age_h'])}</td>"
+                info = e(x["info"])
+                rows += (f"<tr{on}><td><span class='chip2 h-{g['key']}'>{g['mark']} {e(g['short'])}</span></td>"
+                         f"<td class='one t-{g['key']}' title='{e(x['title'], quote=True)}'{'' if info else ' colspan=2'}>"
+                         f"{e(x['title'])}</td>"
+                         + (f"<td class='one dim' title='{e(x['info'], quote=True)}'>{info}</td>" if info else "")
+                         + f"<td class=age>{age_text(x['age_h'])}</td>"
                          f"<td class=one onclick='event.stopPropagation()'>{refs}</td></tr>")
-            body += (f"<h3 class='hd h-{g['key']}'>{g['mark']} {e(g['label'])} {g['n']}</h3>"
-                     f"<table class=pj><tbody>{rows}</tbody></table>")
+                if card:
+                    rows += f"<tr hidden><td colspan=5>{_brief_html(card)}</td></tr>"
+        cols = "<colgroup><col class=c1><col><col class=c3><col class=c4><col class=c5></colgroup>"
         out.append(f"<details class=project{'' if b['collapsed'] else ' open'}><summary><b>{e(b['title'])}</b> "
-                   f"{_chips(b['groups'])}</summary>{body}</details>")
+                   f"<span class=chips>{_chips(b['groups'])}</span></summary><table class=pj>{cols}<tbody>{rows}</tbody></table>"
+                   "</details>")
     if not m.get("projects"):
         out.append(f"<p class=dim>{e(tr('project_none'))}</p>")
     if m.get("unowned_prs"):
@@ -1080,26 +1104,31 @@ def project_html(m):
     return "".join(out)
 
 
-# The project view's heading colours, (text, chip background) per theme, every pair ≥ 4.5:1 (tested). The pane uses the
-# theme's named colours of the same hues (palette.ts HEADING_COLOR).
-HEADING_LIGHT = {"decide": ("#A8291F", "#F8E1DE"), "owner": ("#8F4A12", "#FBE3D0"), "doing": ("#2B5E9E", "#DFE9F6"),
+# The project view's badge colours, (text, background) per theme, every pair ≥ 4.5:1 (tested), in the pane's hues
+# (palette.ts HEADING_BADGE): what the owner acts on is the strong pair, waiting and done are text only.
+HEADING_LIGHT = {"decide": ("#F8E1DE", "#A8291F"), "owner": ("#F6ECD2", "#8A5A0C"), "doing": ("#2B5E9E", "#DFE9F6"),
                  "fixing": ("#6E5A06", "#F4F0C4"), "review": ("#5A40A8", "#E6E0F8"), "deploy": ("#14646F", "#D8EFF2"),
-                 "wait": ("#475260", "#E4E7EA"), "done": ("#3E7010", "#E4F2CF")}
-HEADING_DARK = {"decide": ("#FFA198", "#41140F"), "owner": ("#FFB77C", "#3D2406"), "doing": ("#9CC7FF", "#12294A"),
+                 "wait": ("#475260", "#FFFFFF"), "done": ("#3E7010", "#FFFFFF")}
+HEADING_DARK = {"decide": ("#41140F", "#FFA198"), "owner": ("#3D2406", "#FFB77C"), "doing": ("#9CC7FF", "#12294A"),
                 "fixing": ("#F0DC6B", "#332C05"), "review": ("#C9A8FF", "#2A1D4A"), "deploy": ("#7FDCEA", "#0B2F36"),
-                "wait": ("#C1C9D2", "#262C33"), "done": ("#A6E08A", "#1C3315")}
+                "wait": ("#C1C9D2", "#0D1117"), "done": ("#A6E08A", "#0D1117")}
+PROJECT_BAR = ("#E4E7EA", "#475260")  # palette.ts PROJECT_BAR
 
 
 def _heading_css():
     one = lambda p: "".join(f".h-{k}{{color:{fg};background:{bg}}}" for k, (fg, bg) in p.items())  # noqa: E731
+    fg, bg = PROJECT_BAR
     return (one(HEADING_LIGHT) + f"@media (prefers-color-scheme:dark){{{one(HEADING_DARK)}}}"
-            ".chip2{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}"
-            ".h-done{opacity:.75}h3.hd{display:inline-block;padding:2px 10px;border-radius:6px;margin:12px 0 4px}"
-            "details.project{margin:0 0 18px;padding-bottom:6px;border-bottom:1px solid #8b949e33}"
-            "details.project>summary{cursor:pointer;padding:4px 0}details.project>summary b{font-size:15px;margin-right:8px}"
-            "p.totals{position:sticky;top:0;padding:6px 0;margin:0 0 14px;background:Canvas}"
-            "table.pj td:nth-child(1){width:38%}table.pj td:nth-child(2){width:22%}table.pj td:nth-child(3){width:12%}"
-            "table.pj td:nth-child(4){width:6%}td.age{text-align:right;white-space:nowrap}")
+            ".chip2{display:inline-block;padding:1px 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}"
+            "details.project{margin:0 0 14px}"
+            f"details.project>summary{{cursor:pointer;padding:5px 10px;border-radius:4px;color:{fg};background:{bg}}}"
+            "details.project>summary b{font-size:15px}.chips{float:right}"
+            f"summary .h-wait,summary .h-done{{color:{fg};background:none}}"
+            "p.totals{position:sticky;top:0;padding:6px 0;margin:0 0 14px;background:#fff}"
+            "@media (prefers-color-scheme:dark){p.totals{background:#0d1117}}"
+            "table.pj td{padding:3px 8px}col.c1{width:104px}col.c3{width:24%}col.c4{width:52px}col.c5{width:15%}"
+            "td.age{text-align:right;white-space:nowrap}.t-decide,.t-owner{font-weight:600}"
+            ".brief{border-left:4px solid #D2575A;padding:4px 0 4px 12px;margin:2px 0 8px}ul.opts li.rec{font-weight:400}")
 
 
 def html_of(m):
