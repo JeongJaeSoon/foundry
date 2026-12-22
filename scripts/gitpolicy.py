@@ -47,7 +47,7 @@ TAG_LINE_RE = re.compile(r"^\s*\*?\s*\[new tag\]\s+(\S+)\s+->\s+(\S+)", re.M)
 PLAN_MSG = "plan mode: investigate and plan only; ask for proceed (`foundry intake promote <unit>` is the owner's)."
 
 OPS = {}
-UNIT_FIELDS = {"prs": [], "branches": [], "owner_orders": [], "reviewed": {}}
+UNIT_FIELDS = {"prs": [], "branches": [], "owner_orders": [], "owner_approvals": [], "reviewed": {}}
 
 
 # ---------- repos ----------
@@ -106,7 +106,7 @@ def owner_order_heads(u, slug, num):
     """The heads an owner order naming this PR with --head waives the approving review at."""
     ref = f"{slug}#{num}"
     return [o["head"] for o in (u or {}).get("owner_orders") or []
-            if o.get("quote") and o.get("pr") == ref and o.get("head")]
+            if o.get("quote") and o.get("pr") == ref and o.get("head") and not o.get("approve")]
 
 
 def owner_paths(repo, mp=None):
@@ -600,7 +600,8 @@ def gh_reason(snap, ctx, u, argv, cwd):
         slug = url_repo or (repo or {}).get("slug") or flag_repo
         if not num or not slug or "/" not in slug:
             return "name the PR and its repo so the approve gate can read it: gh pr review <n> -R <owner/repo> --approve"
-        return approve_reason(snap, u, repo_by_ref(slug) or repo, slug, num, rest, _merge_prefs())
+        return approve_reason(snap, _order_unit(snap, ctx, u, f"{slug}#{num}"), repo_by_ref(slug) or repo, slug, num,
+                              rest, _merge_prefs())
     if sub != "merge":
         return None
     mp = _merge_prefs()
@@ -659,7 +660,7 @@ def _owner_ordered(u, slug, num):
     """An order naming this PR, or a unit-wide order on a release unit for a PR the unit itself opened."""
     ref = f"{slug}#{num}"
     own = ref in (((u or {}).get("keys") or {}).get("pr") or [])
-    return any(o.get("quote") and (o.get("pr") == ref or (o.get("pr") is None and own))
+    return any(o.get("quote") and not o.get("approve") and (o.get("pr") == ref or (o.get("pr") is None and own))
                for o in (u or {}).get("owner_orders") or [])
 
 
@@ -735,7 +736,8 @@ def _deploy_pr_check(u, slug, num, mp, pr=None):
     bots = list(mp.get("deploy_pr_authors") or []) + list(_bump_prefs(mp)["bump_pr_authors"] or [])
     if login not in bots:
         return (f"[author] {ref} is authored by {login or '?'}, not a deploy bot (prefs merge.deploy_pr_authors): "
-                "the owner reviews it on GitHub"), None, None
+                "the owner reviews it on GitHub, or orders its approval by name (`foundry unit order ... --approve`)"
+                ), None, None
     tags = release_tags(u)
     if rel and not tags:
         return f"{u.get('id')} has no released tag recorded yet: record the release and the dev deploy first", None, None
@@ -916,9 +918,61 @@ def bump_approve_reason(u, slug, num, rest, mp):
     return None
 
 
+def _approve_order(u, ref):
+    """The newest `foundry unit order --approve` naming this PR on the unit: the owner's words to approve it, at the
+    head he was shown. A merge order never counts here, and this one never counts as a merge order."""
+    return next((o for o in reversed((u or {}).get("owner_orders") or [])
+                 if o.get("approve") and o.get("quote") and o.get("head")
+                 and str(o.get("pr") or "").lower() == ref.lower()), None)
+
+
+def _order_unit(snap, ctx, u, ref):
+    """The unit whose orders an approve is judged on: the session's own; for the foreman, who has none, the unit that
+    holds the newest order naming this PR."""
+    if ctx.get("caller") != roles.FOREMAN:
+        return u
+    held = [(o.get("ts") or "", x["id"]) for x in (snap.get("units") or {}).values()
+            for o in x.get("owner_orders") or [] if str(o.get("pr") or "").lower() == ref.lower()]
+    return snap["units"][max(held)[1]] if held else u
+
+
+def owner_named_refusal(slug, num, order, rest):
+    """None when the owner's approve order covers slug#num as it is on GitHub now, else why not; fails closed."""
+    import watch
+    ref = f"{slug}#{num}"
+    pr = _gh_pr_view(slug, num, "author,state,isDraft,headRefOid,reviewDecision,latestReviews,statusCheckRollup")
+    if not isinstance(pr, dict):
+        return f"could not read {ref} from GitHub to check the owner's approve order against it"
+    head = str(pr.get("headRefOid") or "").lower()
+    if head != order["head"]:
+        return (f"[head pin] the owner ordered {ref} approved at {order['head'][:12]}, its head is {head[:12] or '?'}: "
+                "a new push needs a new order from the owner")
+    if pr.get("state") != "OPEN" or pr.get("isDraft"):
+        return f"{ref} is {'a draft' if pr.get('state') == 'OPEN' else pr.get('state') or '?'}, not open for approval"
+    me = str(cl.load_config().get("owner_github_login") or "").lower()
+    login = str((pr.get("author") or {}).get("login") or "").lower()
+    if not me or not login:
+        return (f"[author] could not tell whether {ref} is the owner's own PR (config owner_github_login, the PR's "
+                "author): not approved")
+    if login == me:
+        return f"[author] {ref} is the owner's own PR: his account cannot review it"
+    if pr.get("reviewDecision") == "CHANGES_REQUESTED" or any(
+            (x or {}).get("state") == "CHANGES_REQUESTED" for x in pr.get("latestReviews") or []):
+        return f"{ref} has an unresolved changes request: it is settled first"
+    ci = watch.ci_bucket(pr.get("statusCheckRollup"))
+    if ci not in ("success", "review_gate"):  # review_gate: only the check that waits for this approval is red
+        return f"{ref} CI is {ci}, not green: `foundry wait add <unit> --kind ci --ref {ref}`, then approve"
+    body = _flag_value(rest, "--body") or _flag_value(rest, "-b") or ""
+    if not any(_same_sha(head, t) for t in SHA_TOKEN.findall(body)):
+        return (f"say which commit is approved: gh pr review {num} -R {slug} --approve --body "
+                f"\"approved at {head[:12]} (owner order)\"")
+    return None
+
+
 def approve_reason(snap, u, repo, slug, num, rest, mp):
-    """`gh pr review --approve` on a PR the merge policy keeps for the owner: foundry approves only a release unit's
-    bot deploy PR (tag-only diff to the unit's released tag) after the owner's prod go is recorded."""
+    """`gh pr review --approve` on a PR the merge policy keeps for the owner: foundry approves it when the owner
+    ordered the approval of this PR at this head (owner_named_refusal), or as a release unit's bot deploy PR (tag-only
+    diff to the unit's released tag) after the owner's prod go is recorded."""
     ref = f"{slug}#{num}"
     repo = repo or {"slug": slug, "name": slug.split("/")[-1]}  # unregistered: judged by name and paths only
     if merge_mode(repo, mp) != "owner":
@@ -934,15 +988,22 @@ def approve_reason(snap, u, repo, slug, num, rest, mp):
     else:
         pr = None
     uid = (u or {}).get("id")
+    named = _approve_order(u, ref)
+    named_why = owner_named_refusal(slug, num, named, rest) if named else None
+    if named and named_why is None:
+        return None
     quote = _unit_go(snap, u) or next((o.get("quote") for o in (u or {}).get("owner_orders") or []
-                                      if o.get("pr") == ref and o.get("quote")), None)
+                                      if o.get("pr") == ref and o.get("quote") and not o.get("approve")), None)
+    if named_why and not quote:
+        return named_why
     if not quote and (u or {}).get("release") is not None:
         return (f"[owner order] {ref}: the owner's prod go for {uid} is not recorded yet: a `go` answer on its "
                 f"`{uid}:prod-deploy` card or the foreman's `foundry unit order {uid} --by foreman "
                 "--quote ...`. Until then it is a wait; never ask the owner to approve, merge or choose a Slack ask")
     if not quote:
         return (f"[owner order] {ref} is a prod PR and no owner order names it: the foreman records the owner's "
-                f"words with `foundry unit order {uid or '<unit>'} --pr {ref} --by foreman --quote ...`, else the "
+                f"words with `foundry unit order {uid or '<unit>'} --pr {ref} --by foreman --quote ...` (when he "
+                "said to approve it: with `--approve --head <the full headRefOid he was shown>`), else the "
                 "owner reviews it on GitHub. Until then it is a wait; never ask the owner to approve, merge or choose "
                 "a Slack ask")
     why, values, head = _deploy_pr_check(u, slug, num, mp, pr)
@@ -1627,13 +1688,14 @@ def journal_records(inp, snap, ctx):
                 recs.append(("branch.pushed", {"unit": uid, "repo": repo, "branch": dst, "sha": sha}))
         return recs
     if prog == "gh":
+        named = owner_approval_records(snap, ctx, u, argv, cwd)
         sub = review_submit(argv, cwd, snap) if is_review_unit(u) else None
         if sub and sub[0] in REVIEW_EVENTS + ("APPROVE",) and sub[1] and sub[2]:
             ref = f"{sub[1]}#{sub[2]}"
             rec = {"unit": uid, "pr": ref, "event": sub[0]}
             if sub[0] == "APPROVE" and auto_approve_wake(snap, u, ref):  # the gate let it through with no card
                 rec |= {"auto": True, "head": ((u.get("rereviewed") or {}).get(ref.lower()) or {}).get("head")}
-            return [("review.submitted", rec)]
+            return [("review.submitted", rec)] + named
         flag_repo, words, rest = gh_parts(argv)
         if words == ["pr", "create"]:
             m = PR_URL_RE.search(out)
@@ -1646,7 +1708,25 @@ def journal_records(inp, snap, ctx):
             repo = url_repo or _repo_name(snap, u, flag_repo, cwd)
             return ([("pr.merged", {"unit": uid, "repo": repo, "number": num})]
                     + argo_lock_records(snap, uid, repo, num))
+        return named
     return []
+
+
+def owner_approval_records(snap, ctx, u, argv, cwd):
+    """The record of an approve that rested on the owner's approve order: his words and the head."""
+    flag_repo, words, rest = gh_parts(argv)
+    if words != ["pr", "review"] or not any(a in ("--approve", "-a") for a in rest):
+        return []
+    url_repo, num = _pr_number(rest)
+    slug = url_repo or (repo_by_ref(flag_repo) or {}).get("slug") or flag_repo or _repo_name(snap, u, None, cwd)
+    ref = f"{slug}#{num}"
+    holder = _order_unit(snap, ctx, u, ref)
+    o = _approve_order(holder, ref)
+    body = _flag_value(rest, "--body") or _flag_value(rest, "-b") or ""
+    if not o or not any(_same_sha(o["head"], t) for t in SHA_TOKEN.findall(body)):
+        return []
+    return [("owner.approved", {"unit": holder["id"], "pr": o["pr"], "head": o["head"], "quote": o["quote"],
+                                "by": ctx.get("caller")})]
 
 
 def post_tool_use(inp, snap, ctx):
@@ -1784,7 +1864,14 @@ def _op_owner_order(s, r, ts):
     u = (s.get("units") or {}).get(r.get("unit"))
     if u is not None:
         u.setdefault("owner_orders", []).append({"pr": r.get("pr"), "quote": r.get("quote"), "by": r.get("by"),
-                                                 "head": r.get("head"), "ts": ts})
+                                                 "head": r.get("head"), "ts": ts,
+                                                 **({"approve": True} if r.get("approve") else {})})
+
+
+def _op_owner_approved(s, r, ts):
+    u = (s.get("units") or {}).get(r.get("unit"))
+    if u is not None:
+        u.setdefault("owner_approvals", []).append({**{k: r.get(k) for k in ("pr", "head", "quote", "by")}, "ts": ts})
 
 
 def _op_pr_reviewed(s, r, ts):
@@ -1795,6 +1882,7 @@ def _op_pr_reviewed(s, r, ts):
 
 OPS.update({"branch.pushed": _op_branch_pushed, "pr.opened": _op_pr_opened, "pr.merged": _op_pr_merged,
             "pr.state": _op_pr_state, "pr.released": _op_pr_released, "owner.order": _op_owner_order,
+            "owner.approved": _op_owner_approved,
             "pr.reviewed": _op_pr_reviewed, "review.submitted": _op_review_submitted,
             "review.rereview": _op_review_rereview, "review.reviewed": _op_review_reviewed})
 
@@ -1803,7 +1891,8 @@ ORDER_RE = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
 
 
 def cmd_order(a):
-    """The owner's explicit order to merge a PR the merge policy keeps for the owner (prod deploy, prod IaC)."""
+    """The owner's explicit order to merge a PR the merge policy keeps for the owner (prod deploy, prod IaC), or with
+    --approve to approve one at the head he was shown."""
     import graph
     snap = cl.load()
     if a.id not in snap["units"]:
@@ -1820,6 +1909,10 @@ def cmd_order(a):
         print("refused: --head <the full 40-hex headRefOid the owner allowed> goes with --pr owner/repo#n",
               file=sys.stderr)
         return 2
+    if a.approve and not head:
+        print("refused: --approve covers one PR at one head: --pr owner/repo#n --head <the full headRefOid the owner "
+              "was shown>", file=sys.stderr)
+        return 2
     by, err = graph.check_by(a.by, "recording an owner order")
     if err or by not in ("owner", "foreman"):
         print(err or "refused: only the owner, or the foreman relaying the owner's words, records an owner order",
@@ -1830,8 +1923,17 @@ def cmd_order(a):
         print("refused: --quote \"<the owner's exact words>\" is required: the order is the owner's, not yours",
               file=sys.stderr)
         return 2
-    cl.append("owner.order", unit=a.id, pr=a.pr, quote=quote, by=by, head=head)
+    # One message may order both the approval and the merge of this PR: a merge order for it does not clash.
+    if a.approve and any(o.get("quote") == quote and (o.get("pr") != a.pr or o.get("head") not in (None, head))
+                         for x in snap["units"].values() for o in x.get("owner_orders") or []):
+        print("refused: these words are already recorded for another PR or head: an approval needs the owner's new "
+              "message, quoted whole", file=sys.stderr)
+        return 2
+    cl.append("owner.order", unit=a.id, pr=a.pr, quote=quote, by=by, head=head,
+              **({"approve": True} if a.approve else {}))
     out = {"ordered": a.pr or "every PR this unit opens", "unit": a.id, "by": by}
+    if a.approve:
+        out["act"] = "approve"
     if head:
         out["head"] = head
     print(json.dumps(out, ensure_ascii=False))
@@ -1902,6 +2004,8 @@ def add_unit_cli(u):
     o.add_argument("id")
     o.add_argument("--pr", help="owner/repo#n; omit on a release unit to cover every PR it opens (its prod PR)")
     o.add_argument("--head", help="with --pr: the full 40-hex head the owner allowed to merge without an approving review")
+    o.add_argument("--approve", action="store_true", help="the owner said to approve this PR (never a merge order); "
+                                                          "with --pr, and --head: the head he was shown")
     o.add_argument("--quote", required=True, help="the owner's exact words")
     o.add_argument("--by", choices=["foreman", "owner"], help="foreman relays; owner only from the owner's own input")
     o.set_defaults(func=cmd_order)
