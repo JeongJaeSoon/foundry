@@ -1218,7 +1218,7 @@ def load_config():
         "docker_project_prefix": "foundry-",
         # Lead sessions (`foundry unit launch`).
         "max_concurrent": 8,
-        # The foreman's start line (install.sh prints it); the owner keeps Opus 5.5 at medium.
+        # The foreman's start line (install.sh prints it); the owner keeps the foreman at medium.
         "foreman_effort": "medium",
         "lead_model": "opus", "lead_effort": "medium",
         "boss_model": "sonnet", "boss_effort": "medium",
