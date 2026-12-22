@@ -74,6 +74,9 @@ Linux.
 
 4. Open the board with `/foundry-board`.
 
+A new version of foundry applies only after you update the installed plugin, `claude plugin update foundry@foundry`
+(`foundry@local-foundry` when your marketplace has that name; `claude plugin list` shows it), and restart the sessions.
+
 The foreman's agent file has no `tools:` list, so it gets every tool and MCP server you enabled. A running session
 keeps the tool list it started with; to restart a running foreman after an upgrade: in the foreman, write its handoff (the
 foundry-handoff skill), then `claude stop <id>` with the current foreman's short id (the board's "foreman restart

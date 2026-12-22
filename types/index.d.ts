@@ -280,6 +280,10 @@ export type BoardModel = {
   repo_names?: string[]
   /** absent from an older board.py: the pane falls back to the status view */
   projects?: ProjectBlock[]
+  /** every heading's count summed over the project blocks, without rows */
+  project_totals?: Omit<ProjectGroup, 'rows'>[]
+  /** open PRs no unit tracks: on the PR tab only */
+  unowned_prs?: number
   pr_tab?: PrTabRow[]
   pr_count?: number
   releases?: ReleaseProgress[]
@@ -310,38 +314,41 @@ export interface ProjectUnit {
   closed: boolean
 }
 
-/** One external work item of a project block (board.py `projects[].externals`): read-only, started outside foundry. */
-export interface ProjectExternal {
+/** One item of the project view (projects.py `_row`): each open thing the board knows is exactly one. */
+export interface ProjectItem {
+  kind: 'card' | 'ask' | 'todo' | 'unit' | 'approval' | 'external'
+  /** the card, ask, to-do, unit, approval or external item's id: for presses, never drawn */
   id: string
-  agent: string
+  unit: string | null
   title: string
-  thread_url: string | null
-  prs: string[]
-  session: string | null
-  waiting_on: 'owner' | 'reviewer' | 'agent' | 'none' | null
-  who_ko: string | null
-  summary: string | null
-  last_activity: string | null
-  stale: boolean
-  closed: boolean
+  state: string
+  who: string
+  who_ko: string
+  age_h: number | null
+  refs: { text: string; url: string | null }[]
 }
 
-/** board.py `projects[]`: a project (or the 기타 block, `other`) with its units and what is open on them. */
+/** The items of a project under one heading; `done` has a count and no rows. */
+export interface ProjectGroup {
+  key: 'decide' | 'owner' | 'doing' | 'fixing' | 'review' | 'deploy' | 'wait' | 'done'
+  label: string
+  short: string
+  mark: string
+  n: number
+  rows: ProjectItem[]
+}
+
+/** board.py `projects[]`: a project (or the 기타 block, `other`) and its items by heading. */
 export interface ProjectBlock {
   id: string
   title: string
   other: boolean
   complete: boolean
+  /** nothing for the owner and nothing moving: drawn as its title and counts until opened */
   collapsed: boolean
-  summary: string
+  groups: ProjectGroup[]
   counts: Record<string, number>
   units: ProjectUnit[]
-  /** absent from an older board.py: treated as [] */
-  externals?: ProjectExternal[]
-  decisions: { key: string; unit: string; headline: string }[]
-  owner_todos: { unit: string; text: string; state: string }[]
-  open_prs: number
-  blocked: string[]
   updated: string | null
 }
 
@@ -361,6 +368,7 @@ declare module 'claude-code' {
       metrics: Metrics | null
       escOpen: string | null
       cardOpen: string | null
+      projectsToggled: string[]
       nearmissOpen: boolean
       boardFolded: boolean
       build: { version: string | null; newest: string | null } | null

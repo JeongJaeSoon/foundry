@@ -252,6 +252,18 @@ def unit_url(snap, uid):
     return None
 
 
+def ask_of(snap, ref, reviewers=()):
+    """{ask, ask_at}: a PR's review ask is `scheduled` in Slack (ask_at: when), `pending` in the outbox, `sent` (posted,
+    or a reviewer is requested on GitHub), or there is `none`."""
+    import aging
+    import outbox
+    asks = [o for o in aging._asks(snap, ref, ("review-ask",)) if o["state"] == "pending" or outbox.scheduled_pending(o)]
+    at = max((str(o.get("post_at") or "") for o in asks if o["state"] != "pending"), default=None)
+    if asks:
+        return {"ask": "pending" if at is None else "scheduled", "ask_at": at or None}
+    return {"ask": "sent" if reviewers or aging._ask_thread(snap, ref) else "none", "ask_at": None}
+
+
 def pr_rows(snap, m):
     import aging
     inv = m.get("inventory") or {}
@@ -276,7 +288,8 @@ def pr_rows(snap, m):
                         "state_ko": PR_STATE_KO.get(state, state or "-"), "reviewer": revs or "-",
                         "reviewer_auto": list(r.get("auto_reviewers") or []), "url": r.get("url"),
                         "repo": r["ref"].rpartition("#")[0], "short": short_ref(r["ref"]),
-                        "unit_url": unit_url(snap, r.get("unit")),
+                        "unit_url": unit_url(snap, r.get("unit")), "since": r.get("since"),
+                        "merged_at": r.get("merged_at"), **ask_of(snap, r["ref"], r.get("reviewers")),
                         "age_h": r.get("age_h"), "stale": bool(r.get("stale")), "action": act, "who": who,
                         "who_ko": WHO_KO[who]})
     return sorted(out, key=lambda x: -(x["age_h"] or 0))
@@ -527,6 +540,13 @@ def _cut(x, w):
             break
         out, n = out + c, n + _cols(c)
     return out
+
+
+def fit(x, w):
+    """x in exactly `w` display columns: padded, or cut with …"""
+    x = " ".join(str(x or "").split())
+    x = x if _cols(x) <= w else _cut(x, w - 1) + "…"
+    return x + " " * (w - _cols(x))
 
 
 def short_unit(uid, w=UNIT_CELL):

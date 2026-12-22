@@ -20,7 +20,7 @@ class ConceptDocs(unittest.TestCase):
         doc = read("docs", "snapshots.md")
         self.assertIn("tests/doc_snapshots.py", doc)
         self.assertIn("example-org", doc)
-        for section in ("## Board pane", "## Unit detail", "## PR tab", "## Decision card", "## Handover"):
+        for section in ("## Project view", "## Status view", "## Unit detail", "## PR tab", "## Decision card", "## Handover"):
             body = doc.split(section, 1)[1].split("```text\n", 1)[1].split("```", 1)[0]
             self.assertTrue(body.strip(), section)
         self.assertIsNone(HANGUL.search(doc))

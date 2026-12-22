@@ -5,14 +5,77 @@ Text renders of foundry's screens with example data (example-org, made-up units)
 mounted in `claude plugin test`, laid out as plain text (colours and pills dropped). Regenerate after UI
 changes. See [concepts](concepts.md) for what each part means.
 
-## Board pane
+## Project view
+
+The first view: each open item once, under the heading that says who moves next.
+
+```text
+foundry board  ctrl+x f fold · ↑↓ select · ⏎ details · [/foundry-board close]
+──────────────────────────────────────────────────────────────────────────────────────────────────
+Projects By status By repo PR (2) | all api app docs
+
+◆ decide 1● you 1▶ active 1◇ review 1↑ deploy 1· waiting 1
+
+▾ Public API◆ decide 1▶ active 1
+ ◆ Yours to decide 1
+  ◆ Which default limit should …  recommended A           Owner         0m  PROJ-15
+ ▶ In progress 1
+  ▶ Rate-limit the export API     Token bucket per API …  foundry       0m  PROJ-15
+
+▾ Other● you 1↑ deploy 1· waiting 1
+ ● Waiting on you 1
+  ● Renew the registry token      to do                   Owner         0m
+ ↑ Deploying or waiting to deploy 1
+  ↑ Update the FAQ page           merged, not released    foundry       0m  docs#7
+ · Other waits 1
+  · Bump test dependencies        not started             foundry       0m
+
+▾ Sign-in fixes◇ review 1
+ ◇ Waiting for review 1
+  ◇ Fix the login redirect loop   review asked            Reviewer      0m  app#41
+
+▌  Approvals (1)
+   Unit         tier  Request                                                 Age
+   login-fix    T2    Bash: git push origin login-fix                         0m [allow] [deny]
+
+▌  Next up
+   Unit         repo        Title                                                   Priority  Age
+   deps         app         Bump test dependencies                                  —         0m
+
+▌  Inventory
+   PR 2 · In review 1 · To release 1 · Open the PR tab
+
+     app PR 1 · Worktrees 1
+   Kind         Item                                                Age   Status · waiting
+   📁 worktree  login-fix                                           0m     Team wait
+
+     api Worktrees 1
+   Kind         Item                                                Age   Status · waiting
+   📁 worktree  export-limit                                        0m     In progress
+
+▌  PC load · ok
+   [3h] 6h 24h
+   load/CPU  30         ok  memory    30% free   ok  disk      30G free   ok
+
+   ▃▄                       ▃▄                       ▃▄
+   docker    30% CPU    ok
+
+   ▃▄
+   leads 2/8 · new launch allowed
+   collection stopped (foreman down)
+   last value - · restart with `foundry up`
+
+updated 10:00:00 ([state] lead session, !n approvals pending) [Refresh]
+```
+
+## Status view
 
 Sections by state, an approval waiting on the owner, and the per-repo filter.
 
 ```text
 foundry board  ctrl+x f fold · ↑↓ select · ⏎ details · [/foundry-board close]
 ──────────────────────────────────────────────────────────────────────────────────────────────────
-By status By repo PR (2) | all api app docs
+Projects By status By repo PR (2) | all api app docs
 
 ▌  PC load · ok
    [3h] 6h 24h
@@ -46,8 +109,12 @@ By status By repo PR (2) | all api app docs
    Unit         Title                                          PR       Status                Age
    export-lim…  Rate-limit the export API                      —        In progress           0m
 
-▌  Waiting on owner (0)
-   -
+▌  Waiting on owner (1)
+  ┌──────┬───────┬──────────────────────────────────────────────────────────────────────────────┐
+  │ Unit │ Kind  │ Details                                                                      │
+  ├──────┼───────┼──────────────────────────────────────────────────────────────────────────────┤
+  │ deps │ to-do │ Renew the registry token · Bump test dependencies                            │
+  └──────┴───────┴──────────────────────────────────────────────────────────────────────────────┘
 
 ▌  Team wait (1)
    Unit         Title                                          PR       Status                Age
@@ -121,7 +188,7 @@ Rate-limit the export API
 ```text
 foundry board  ctrl+x f fold · ↑↓ select · ⏎ details · [/foundry-board close]
 ──────────────────────────────────────────────────────────────────────────────────────────────────
-By status By repo PR (2) | all api app docs
+Projects By status By repo PR (2) | all api app docs
 
 ▌  PR (2)
    PR 2 · In review 1 · To release 1
@@ -154,39 +221,31 @@ Recommended: A — Matches the current peak with room to spare
 ## Text board (`foundry board`)
 
 ```text
-foundry board  (2026-11-20T10:00:00+00:00)  view status / repo all
-Owner attention needed | In progress 1  Team wait 1  Queue 1  Merged · release wait 1  Released 0  Done 0  Cancelled 0 | Waiting on owner 0 | Decisions 1 | Approvals 1 | pressure ok | foreman down
+foundry board  (2026-11-20T10:00:00+00:00)  view project / repo all
+Owner attention needed | In progress 1  Team wait 1  Queue 1  Merged · release wait 1  Released 0  Done 0  Cancelled 0 | Waiting on owner 1 | Decisions 1 | Approvals 1 | pressure ok | foreman down
 
-## Decisions (1)
-  export-limit · Which default limit should the export API ship with? · Recommended A (60 requests a minute pe…) · Blocks: export-limit  [d-0001 A/B]
-  Details: foundry decide show <id>
+◆ decide 1  ● you 1  ▶ active 1  ◇ review 1  ↑ deploy 1  · waiting 1
+
+## Public API  ◆ decide 1  ▶ active 1
+  ◆ Yours to decide (1)
+      Which default limit should the export API ship …  recommended A                         Owner               0m  PROJ-15
+  ▶ In progress (1)
+      Rate-limit the export API                         Token bucket per API key drafted; n…  foundry             0m  PROJ-15
+
+## Other  ● you 1  ↑ deploy 1  · waiting 1
+  ● Waiting on you (1)
+      Renew the registry token                          to do                                 Owner               0m
+  ↑ Deploying or waiting to deploy (1)
+      Update the FAQ page                               merged, not released                  foundry             0m  docs#7
+  · Other waits (1)
+      Bump test dependencies                            not started                           foundry             0m
+
+## Sign-in fixes  ◇ review 1
+  ◇ Waiting for review (1)
+      Fix the login redirect loop                       review asked                          Reviewer            0m  app#41
 
 ## Next up (1)
   deps example-org/app Bump test dependencies — no priority, age 0.0h
-
-## In progress (1)
-  export-limit             example-org/api        Rate-limit the export API            Token bucket per API key drafted; needs a limit va (PROJ-15) <blocked by decision:d-0001> [idle]
-
-## Waiting on owner (0)
-  -
-
-## Team wait (1)
-  login-fix                example-org/app        Fix the login redirect loop          pr-review example-org/app#41 (PROJ-12 example-org/app#41) [approvals 1] [launching]
-
-## Queue (1)
-  deps                     example-org/app        Bump test dependencies               
-
-## Merged · release wait (1)
-  faq                      example-org/docs       Update the FAQ page                  #7 (PROJ-9 example-org/docs#7)
-
-## Released (0)
-  -
-
-## Done (0)
-  -
-
-## Cancelled (0)
-  -
 
 ## Approvals (1)
   ap-1 tier 2 login-fix Bash: git push origin login-fix

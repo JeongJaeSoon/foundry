@@ -42,7 +42,10 @@ class OneSection(tf.Base):
         self.assertEqual(m["summary"]["owner_wait"], 1)
 
     def test_text_board_lists_the_decision_once(self):
-        for view in ("project", "status"):  # the project block names the card by its headline, never its id
+        # The project view names the card by its headline, never its id (0.1.191); the status view has the id.
+        for view, want, never in (("project", "PR-E を告知しますか?", "d-0901"), ("status", "d-0901", None)):
             _, out = self.foundry("board", "--format", "text", "--view", view)
             text = out if isinstance(out, str) else ""
-            self.assertEqual(text.count("d-0901"), 1, text)
+            self.assertEqual(text.count(want), 1, text)
+            if never:
+                self.assertNotIn(never, text)

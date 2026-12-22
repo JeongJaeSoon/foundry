@@ -72,10 +72,15 @@ class Releases(test_graph.GraphBase):
     def test_text_board_lists_releases(self):
         self.new("release-app-2")
         self.record("release.unit", id="release-app-2", repo="example-org/app", prs=["example-org/app#7"])
-        r = subprocess.run([sys.executable, os.path.join(self.scripts(), "board.py"), "text"], env=self.env,
-                           capture_output=True, text=True)
-        self.assertIn("## 릴리스 진행 (1)", r.stdout)
-        self.assertIn("release-app-2  태그 대기 (0/1)  PR 1", r.stdout)
+        def text(view):
+            return subprocess.run([sys.executable, os.path.join(self.scripts(), "board.py"), "text", "--view", view],
+                                  env=self.env, capture_output=True, text=True).stdout
+        status = text("status")
+        self.assertIn("## 릴리스 진행 (1)", status)
+        self.assertIn("release-app-2  태그 대기 (0/1)  PR 1", status)
+        project = text("project")  # 0.1.191: a release is a line under its project's deploy heading
+        self.assertIn("배포 진행·대기 (1)", project)
+        self.assertEqual(project.count("태그 대기 (0/1)"), 1, project)
 
 
 class Schedules(unittest.TestCase):
