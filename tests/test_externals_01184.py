@@ -483,7 +483,7 @@ class BoardBlocks(Base):
         _, path = self.foundry("board", "--format", "html")
         with open(path.strip()) as f:
             page = f.read().split("id=tab-project")[1].split("id=tab-pr")[0]
-        for s in ("외부 · devin · 오래됨", THREAD, "app#1", "오너", "h-owner"):
+        for s in ("외부 · devin · 오래됨", THREAD, "app#1", "내 차례", "h-owner"):
             self.assertIn(s, page)
         self.write_prefs({"ui": {"language": "en"}})
         _, text = self.foundry("board")

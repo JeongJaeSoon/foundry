@@ -198,6 +198,7 @@ class ProjectBoard(GraphBase):
         self.assertEqual((g["checkout-sso"], g["billing-alerts"], g["_other"]), ({"doing": ["A"]}, {"fixing": ["C"]}, {"review": ["D"]}))
         d = next(x for b in m["projects"] if b["id"] == "_other" for x in b["groups"][0]["rows"])
         self.assertEqual((d["state"], d["who_ko"], d["refs"][0]["text"]), ("리뷰 의뢰함", "alex", "app#2"))
+        self.assertEqual(d["info"], "alex")  # 0.1.192: beside the badge, only what the badge does not say
         self.assertEqual({t["key"]: t["n"] for t in m["project_totals"] if t["n"]}, {"doing": 1, "fixing": 1, "review": 1, "done": 2})
         ids = [(x["kind"], x["id"]) for b in m["projects"] for h in b["groups"] for x in h["rows"]]
         self.assertEqual(len(ids), len(set(ids)))
@@ -243,7 +244,7 @@ class ProjectBoard(GraphBase):
         m, g = self.groups()
         self.assertEqual(g["audit-log"], {"deploy": ["B"], "done": []})
         row = next(x for b in m["projects"] if b["id"] == "audit-log" for x in b["groups"][0]["rows"])
-        self.assertEqual(row["state"], "머지됨 · 릴리스 전")
+        self.assertEqual((row["state"], row["info"]), ("머지됨 · 릴리스 전",) * 2)
 
     def test_projects_with_something_for_the_owner_come_first(self):
         self.foundry("unit", "set", "c", "--status", "in_progress", "--by", "owner")
@@ -251,6 +252,21 @@ class ProjectBoard(GraphBase):
         m, _ = self.blocks()
         self.assertEqual([(b["id"], b["collapsed"]) for b in m["projects"]],
                          [("checkout-sso", False), ("billing-alerts", False), ("_other", True), ("audit-log", True)])
+
+    def test_html_draws_a_bar_per_project_a_badge_per_item_and_the_card_under_its_row(self):
+        self.foundry("decide", "open", "--id", "d-1", "--unit", "c", "--key", "c:rollout", "--option", "go:ship", "--option",
+                     "hold:wait", "--recommend", "hold", "--asked-by", "line-lead", "--question",
+                     "Roll out <the alerts>?\n- dev is green\n- go: ship today\n- hold: wait a day\n- 추천: hold (no login yet)")
+        _, path = self.foundry("board", "--format", "html")
+        with open(path.strip()) as f:
+            page = f.read()
+        tab = page.split("id=tab-project", 1)[1].split("id=tab-pr", 1)[0]
+        self.assertIn("<span class='chip2 h-decide'>◆ 결정</span>", tab)
+        self.assertNotIn("<h3", tab)  # no line per heading
+        card = tab.split("<div class=brief>", 1)[1].split("</div></td>", 1)[0]
+        for once in ("Roll out &lt;the alerts&gt;?", "dev is green", "ship today", "wait a day", "no login yet", "추천</span>"):
+            self.assertEqual(card.count(once), 1, once)
+        self.assertNotIn("<the alerts>", tab)
 
     def test_heading_colours_read_on_both_themes(self):
         import sys

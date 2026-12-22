@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Approval, BoardModel, BoardRow, Card, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OutlineLine, ProjectGroup, ProjectItem, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
-import { GH_COLOR, GH_NERD, GH_REVIEW, HEADING_COLOR, NOTE_COLOR, PASTEL, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
+import type { Approval, BoardModel, BoardRow, Card, CardBrief, ColumnKey, Escalation, Handover, InventoryItem, Metrics, ProjectGroup, ProjectItem, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
+import { GH_COLOR, GH_NERD, GH_REVIEW, HEADING_BADGE, NOTE_COLOR, PASTEL, PROJECT_BAR, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
 import { declareSlash, ownerRun, slashRun, stateDir } from './slash'
 import { registerSpawn } from './spawn'
 
@@ -26,7 +26,6 @@ export const PANE_KO = {
   btn_parked: '보류',
   build_new: '새 버전 {version} → /reload-plugins',
   build_new_short: '새 버전 {version}',
-  card_detail_cmd: '상세: foundry decide show {id}',
   chain_down: '뒤: {list}',
   chain_up: '앞: {list}',
   chat_answer: '채팅: {id} {key}',
@@ -40,6 +39,7 @@ export const PANE_KO = {
   count_stopped: '멈춘 hand {n}',
   count_timeline: '타임라인 {n}',
   denied: '거부',
+  draw_failed: '화면을 그리지 못했습니다. foundry를 업데이트했다면 /reload-plugins 를 실행하세요. ({why})',
   fail_details: '자세한 내용: {path}',
   flag_mismatch: '상태 불일치 {text}',
   flag_no_wait_target: '대기 대상 없음',
@@ -97,7 +97,8 @@ export const PANE_KO = {
   nearmiss_summary: 'nearmiss {n}건 · {unit} 외',
   no_pr: 'PR 없음',
   not_yet: '아직 아님',
-  option_recommended: '{key} (추천)',
+  option_recommended: '추천',
+  option_why: '추천 이유: {text}',
   own_decision: '결정',
   own_todo: '할 일',
   own_unit: '오너 확인',
@@ -178,7 +179,6 @@ export const PANE_KO = {
   th_kind: '종류',
   th_next_action: '다음 행동 (누가)',
   th_priority: '우선순위',
-  th_pros_cons: '장단점',
   th_question: '질문',
   th_request: '요청',
   th_reviewer: '리뷰어',
@@ -1004,7 +1004,7 @@ export function shortPath(p: string, max = 36) {
 export const shortPaths = (text: string) => text.replace(/(?<![\w:/.#-])[~/][^\s]*\/[^\s]+/g, m => shortPath(m))
 
 const reposOf = (r: BoardRow) => (r.repos?.length ? r.repos : r.repo ? [r.repo] : [])
-const joined = (x: string | string[] | null | undefined) => (Array.isArray(x) ? x.join('; ') : (x ?? ''))
+const listOf = (x: string | string[] | null | undefined) => (Array.isArray(x) ? x : x ? [x] : [])
 
 export const register: Register = (on, options) => {
   registerSpawn(on, options)
@@ -1063,985 +1063,1020 @@ export const register: Register = (on, options) => {
     return <Band m={m} Text={Text} Box={Box} hint={!placed} />
   })
 
+  // The engine leaves the pane blank when its drawing throws. A plugin update can cause that: board.py on disk is the
+  // new version while this session still runs the old pane.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Link } = $.ui.resolve(e)
-    const model = await read($, board)
-    const sel = await read($, selected)
-    const err = await read($, error)
-    const res = await read($, result)
-    const viewPicked = await read($, viewAtom)
-    const repo = await read($, repoAtom)
-    const hours = await read($, loadHours)
-    const escSel = await read($, escOpen)
-    const cardSel = await read($, cardOpen)
-    const nearUnfold = await read($, nearOpen)
-    const met = await read($, metricsAtom)
-    const folded = await read($, foldedAtom)
-    const toggled = await read($, projectsToggled)
-    const t = trOf(model)
-    const build = buildText(await read($, buildAtom), t)
-    if (!model) return err ? <Text color="error">{err}</Text> : <Text dimColor>Loading foundry state...</Text>
-    // A clock time, not an age: a pane nothing refreshes is not drawn again either, so an age would freeze.
-    const at = model.generated.slice(5, 16).replace('T', ' ')
-    const isOld = (await $.clock.now()) - Date.parse(model.generated) > OLD_MS
-    const notice = err ? <Box key="stale-board"><Text color="error">{t('refresh_failed', { at, why: err })}</Text></Box>
-      : isOld ? <Box key="stale-board"><Text color="warning">{t('refresh_old', { at })}</Text></Box> : null
-    // An older board.py has no `projects`, or blocks without groups: the project view is the status view then.
-    const view: View = viewPicked === 'project' && !model.projects?.every(b => b.groups) ? 'status' : viewPicked
-    const byProject = view === 'project'
-    // One title row: the name on the left, the keys dim on the right, a thin rule under it. No printable hotkey: one
-    // only fires while the pane holds the keyboard, and from the prompt the letter is typed into the chat. ctrl+x f
-    // is the owner's Chat binding for /foundry-board.
-    const avail = (e.props.bodyColumns ?? 100) - RIGHT_MARGIN
-    const titleRow = (fold: boolean) => {
-      // A newer build's note shortens before it pushes the close button off the row.
-      const leftOf = (note: string | null | undefined) =>
-        cols('foundry board') + (build ? 1 + cols(build.version) + (note ? 3 + cols(note) : 0) : 0)
-      const stale = [build?.stale, build?.short].find(n => n && leftOf(n) + 2 + cols(t('close')) <= avail) ?? null
-      const left = leftOf(stale)
-      const keys = fitKeys(avail, left, fold, t)
-      return (
-        <Box key="title" flexDirection="column">
-          <Box flexDirection="row" justifyContent="space-between" paddingRight={RIGHT_MARGIN}>
-            <Box flexDirection="row" gap={1}>
-              <Text bold>foundry board</Text>
-              {build && <Text key="version" dimColor>{build.version}</Text>}
-              {stale && <Text key="stale" color="warning">· {stale}</Text>}
-            </Box>
-            <Box flexDirection="row" gap={1}>
-              {keys && <Text dimColor>{keys} ·</Text>}
-              <Button key="close" plain label={t('close')} onPress={() => $.ui.close({ id: PANE })} />
-            </Box>
-          </Box>
-          <Text key="rule" dimColor>{'─'.repeat(Math.max(10, avail))}</Text>
-        </Box>
-      )
-    }
-    if (folded) {
+    try {
+      return await drawPane($, e)
+    } catch (x) {
+      const { Box, Text } = $.ui.resolve(e)
+      const why = (x instanceof Error ? x.message : String(x)).slice(0, 200)
       return (
         <Box flexDirection="column">
-          {titleRow(true)}
-          {notice}
-          <Band m={model} Text={Text} Box={Box} hint={false} pc />
-          <Box key="fold-counts">
-            <Text dimColor>{[...model.sections.map(s => `${s.label} ${s.count}`), ...(model.archived_count ? [t('pill_archived', { n: model.archived_count })] : [])].join(' · ')}</Text>
-          </Box>
+          <Text bold>{TITLE}</Text>
+          <Box key="draw-failed"><Text color="error">{tr(await read($, board), 'draw_failed', { why })}</Text></Box>
         </Box>
       )
     }
+  })
+}
 
-    const approvalRow = (a: Approval) => (
-      <Box key={`a-${a.rid}`} flexDirection="row" gap={1}>
-        <Text color={(a.tier ?? 0) >= 3 ? 'error' : 'warning'}>
-          T{a.tier ?? '?'} {a.unit ?? '-'} {a.tool ?? ''}: {(a.summary ?? '').slice(0, 60)}
-        </Text>
-        <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
-        <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
+async function drawPane($: EngineInterface, e: any) {
+  const { Box, Text, Button, Link } = $.ui.resolve(e) as any
+  const model = await read($, board)
+  const sel = await read($, selected)
+  const err = await read($, error)
+  const res = await read($, result)
+  const viewPicked = await read($, viewAtom)
+  const repo = await read($, repoAtom)
+  const hours = await read($, loadHours)
+  const escSel = await read($, escOpen)
+  const cardSel = await read($, cardOpen)
+  const nearUnfold = await read($, nearOpen)
+  const met = await read($, metricsAtom)
+  const folded = await read($, foldedAtom)
+  const toggled = await read($, projectsToggled)
+  const t = trOf(model)
+  const build = buildText(await read($, buildAtom), t)
+  if (!model) return err ? <Text color="error">{err}</Text> : <Text dimColor>Loading foundry state...</Text>
+  // A clock time, not an age: a pane nothing refreshes is not drawn again either, so an age would freeze.
+  const at = model.generated.slice(5, 16).replace('T', ' ')
+  const isOld = (await $.clock.now()) - Date.parse(model.generated) > OLD_MS
+  const notice = err ? <Box key="stale-board"><Text color="error">{t('refresh_failed', { at, why: err })}</Text></Box>
+    : isOld ? <Box key="stale-board"><Text color="warning">{t('refresh_old', { at })}</Text></Box> : null
+  // An older board.py has no `projects`, or blocks without groups: the project view is the status view then.
+  const view: View = viewPicked === 'project' && !model.projects?.every(b => b.groups) ? 'status' : viewPicked
+  const byProject = view === 'project'
+  // One title row: the name on the left, the keys dim on the right, a thin rule under it. No printable hotkey: one
+  // only fires while the pane holds the keyboard, and from the prompt the letter is typed into the chat. ctrl+x f
+  // is the owner's Chat binding for /foundry-board.
+  const avail = (e.props.bodyColumns ?? 100) - RIGHT_MARGIN
+  const titleRow = (fold: boolean) => {
+    // A newer build's note shortens before it pushes the close button off the row.
+    const leftOf = (note: string | null | undefined) =>
+      cols('foundry board') + (build ? 1 + cols(build.version) + (note ? 3 + cols(note) : 0) : 0)
+    const stale = [build?.stale, build?.short].find(n => n && leftOf(n) + 2 + cols(t('close')) <= avail) ?? null
+    const left = leftOf(stale)
+    const keys = fitKeys(avail, left, fold, t)
+    return (
+      <Box key="title" flexDirection="column">
+        <Box flexDirection="row" justifyContent="space-between" paddingRight={RIGHT_MARGIN}>
+          <Box flexDirection="row" gap={1}>
+            <Text bold>foundry board</Text>
+            {build && <Text key="version" dimColor>{build.version}</Text>}
+            {stale && <Text key="stale" color="warning">· {stale}</Text>}
+          </Box>
+          <Box flexDirection="row" gap={1}>
+            {keys && <Text dimColor>{keys} ·</Text>}
+            <Button key="close" plain label={t('close')} onPress={() => $.ui.close({ id: PANE })} />
+          </Box>
+        </Box>
+        <Text key="rule" dimColor>{'─'.repeat(Math.max(10, avail))}</Text>
       </Box>
     )
-    const status = (
+  }
+  if (folded) {
+    return (
       <Box flexDirection="column">
+        {titleRow(true)}
         {notice}
-        {res && <Box key="result"><Text color={resultOk(res) ? 'success' : 'error'}>{res}</Text></Box>}
-      </Box>
-    )
-    const andon = (model.halts ?? []).map((halt, i) => (
-      <Box key={`halt-${i}`} backgroundColor={PASTEL.alarm.bg}>
-        <Text bold color={PASTEL.alarm.fg}>
-          ANDON {halt.scope ?? '-'}: {halt.reason ?? ''} ({halt.by ?? '-'})
-        </Text>
-      </Box>
-    ))
-
-    // A stalled lead at the top, above everything: what the detector saw, and what recovery did or that it escalated.
-    const stallBanner = model.sections.flatMap(s => s.rows).filter(r => r.stall).map(r => (
-      <Box key={`stall-${r.id}`} flexDirection="column">
-        <Box backgroundColor={PASTEL.alarm.bg} alignSelf="flex-start">
-          <Text bold color={PASTEL.alarm.fg}>{t('stall_banner', { unit: r.id, text: r.stall!.text || r.stall!.kind })}</Text>
-        </Box>
-        {r.stall!.escalated ? <Text dimColor>{'│ '}{t('stall_escalated')}</Text>
-          : r.stall!.action ? <Text dimColor>{'│ '}{t('stall_recovered', { action: r.stall!.action })}</Text> : null}
-      </Box>
-    ))
-
-    const Hang = ({ head, depth = 1, children }: { head?: any; depth?: number; children?: any }) => (
-      <Box flexDirection="row" paddingLeft={2 * depth}>
-        {head && <Box flexShrink={0}>{head}</Box>}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-          {children}
+        <Band m={model} Text={Text} Box={Box} hint={false} pc />
+        <Box key="fold-counts">
+          <Text dimColor>{[...model.sections.map(s => `${s.label} ${s.count}`), ...(model.archived_count ? [t('pill_archived', { n: model.archived_count })] : [])].join(' · ')}</Text>
         </Box>
       </Box>
     )
-    const glyphs: Glyphs = model.glyphs === 'nerd' ? 'nerd' : 'emoji'
-    const rows = model.sections.flatMap(s => s.rows)
-    const repos = knownRepos(model)
-    // A bordered table: link segments are OSC 8 links; a row with a press is drawn as buttons (one per line, the
-    // first keyed by `keys[row]`), whose text keeps the links' labels.
-    const table = (k: string, w: number, head: string[] | null, trs: TCell[][], flex: number,
-      press?: { keys: string[]; on: (i: number) => unknown }, sep?: boolean) => (
-      <Box key={`tbl-${k}`} flexDirection="column">
-        {tableLines(tableWidths(w, head, trs, flex), head, trs, sep).map((ln, j) => {
-          const segs = ln.segs.map((x, n) =>
-            x.href && !(press && ln.row >= 0)
-              ? <Link key={`l${n}`} href={x.href} label={x.t} />
-              : <Text key={`t${n}`} color={x.color} bold={x.bold} dimColor={x.dim}>{x.t}</Text>)
-          return press && ln.row >= 0 ? (
-            <Button key={ln.first ? press.keys[ln.row] : `${press.keys[ln.row]}:${j}`} plain onPress={() => press.on(ln.row)}>{segs}</Button>
+  }
+
+  const approvalRow = (a: Approval) => (
+    <Box key={`a-${a.rid}`} flexDirection="row" gap={1}>
+      <Text color={(a.tier ?? 0) >= 3 ? 'error' : 'warning'}>
+        T{a.tier ?? '?'} {a.unit ?? '-'} {a.tool ?? ''}: {(a.summary ?? '').slice(0, 60)}
+      </Text>
+      <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
+      <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
+    </Box>
+  )
+  const status = (
+    <Box flexDirection="column">
+      {notice}
+      {res && <Box key="result"><Text color={resultOk(res) ? 'success' : 'error'}>{res}</Text></Box>}
+    </Box>
+  )
+  const andon = (model.halts ?? []).map((halt, i) => (
+    <Box key={`halt-${i}`} backgroundColor={PASTEL.alarm.bg}>
+      <Text bold color={PASTEL.alarm.fg}>
+        ANDON {halt.scope ?? '-'}: {halt.reason ?? ''} ({halt.by ?? '-'})
+      </Text>
+    </Box>
+  ))
+
+  // A stalled lead at the top, above everything: what the detector saw, and what recovery did or that it escalated.
+  const stallBanner = model.sections.flatMap(s => s.rows).filter(r => r.stall).map(r => (
+    <Box key={`stall-${r.id}`} flexDirection="column">
+      <Box backgroundColor={PASTEL.alarm.bg} alignSelf="flex-start">
+        <Text bold color={PASTEL.alarm.fg}>{t('stall_banner', { unit: r.id, text: r.stall!.text || r.stall!.kind })}</Text>
+      </Box>
+      {r.stall!.escalated ? <Text dimColor>{'│ '}{t('stall_escalated')}</Text>
+        : r.stall!.action ? <Text dimColor>{'│ '}{t('stall_recovered', { action: r.stall!.action })}</Text> : null}
+    </Box>
+  ))
+
+  const Hang = ({ head, depth = 1, children }: { head?: any; depth?: number; children?: any }) => (
+    <Box flexDirection="row" paddingLeft={2 * depth}>
+      {head && <Box flexShrink={0}>{head}</Box>}
+      <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+        {children}
+      </Box>
+    </Box>
+  )
+  const glyphs: Glyphs = model.glyphs === 'nerd' ? 'nerd' : 'emoji'
+  const rows = model.sections.flatMap(s => s.rows)
+  const repos = knownRepos(model)
+  // A bordered table: link segments are OSC 8 links; a row with a press is drawn as buttons (one per line, the
+  // first keyed by `keys[row]`), whose text keeps the links' labels.
+  const table = (k: string, w: number, head: string[] | null, trs: TCell[][], flex: number,
+    press?: { keys: string[]; on: (i: number) => unknown }, sep?: boolean) => (
+    <Box key={`tbl-${k}`} flexDirection="column">
+      {tableLines(tableWidths(w, head, trs, flex), head, trs, sep).map((ln, j) => {
+        const segs = ln.segs.map((x, n) =>
+          x.href && !(press && ln.row >= 0)
+            ? <Link key={`l${n}`} href={x.href} label={x.t} />
+            : <Text key={`t${n}`} color={x.color} bold={x.bold} dimColor={x.dim}>{x.t}</Text>)
+        return press && ln.row >= 0 ? (
+          <Button key={ln.first ? press.keys[ln.row] : `${press.keys[ln.row]}:${j}`} plain onPress={() => press.on(ln.row)}>{segs}</Button>
+        ) : (
+          <Text key={`tbl-${k}-${j}`}>{segs}</Text>
+        )
+      })}
+    </Box>
+  )
+  const prSeg = (ref: string, url?: string | null, home?: string | null): Seg => {
+    const href = prHref(ref, repos, url, home)
+    return { t: shortRef(ref), ...(href ? { href } : {}), bold: true }
+  }
+  const row: BoardRow | undefined = sel ? rows.find(r => r.id === sel) : undefined
+  if (row) {
+    const v = viewOf(row, t)
+    const tlSel = await read($, timelineOpen)
+    const more = (await read($, detailOpen)) === row.id
+    const tone = PASTEL[STATUS_TONE[row.status] ?? 'others']
+    // The same room as every other table: one more column and the right border wraps under the header rule.
+    const dw = (e.props.bodyColumns ?? 100) - 3 - RIGHT_MARGIN
+    const home = reposOf(row)[0] ?? null
+    const H = ({ t }: { t: string }) => (
+      <Box key={`h-${t}`} marginTop={1}>
+        <Text bold>{t}</Text>
+      </Box>
+    )
+    const sum = statusSummary(v, t)
+    // Waiting on another team: the stopped hands are history, not something to act on.
+    const othersWait = row.status === 'waiting_others' && v.waits.some(w => w.kind === 'team' || !!w.unit)
+    // What it waits on: the unit carrying the work (its status and PRs, each a link), else the wait itself.
+    const waitLines = v.waits.map((w): Seg[][] => {
+      const lines: Seg[][] = []
+      if (w.unit) {
+        lines.push([{ t: w.unit, bold: true }, { t: ` (${w.unit_status_ko ?? w.unit_status ?? '-'})`, dim: true }])
+        for (const p of w.unit_prs ?? []) lines.push([{ t: '· ', dim: true }, prSeg(p.ref, p.url, home), { t: ' ' }, ...prStateSegs(p, t)])
+      } else {
+        const ref = w.ref && /#\d+$/.test(w.ref) ? w.ref : null
+        lines.push(ref ? [{ t: `${w.text.replace(w.ref!, '').trim()} `, color: w.stale ? 'warning' : undefined }, prSeg(ref, null, home)]
+          : [{ t: w.text, color: w.stale ? 'warning' : undefined }])
+      }
+      lines[0]!.push({ t: ` · ${fmtAge(w.age_h)}`, dim: true })
+      if (w.note) lines.push([{ t: w.note, dim: true }])
+      if (w.stale) lines.push([{ t: `stale: ${w.stale_text ?? ''}`, color: 'warning' }])
+      return lines
+    })
+    const prList = v.prs.length ? v.prs : (row.prs ?? []).map(ref => ({ ref, url: null }) as UnitView['prs'][number])
+    const facts: [string, TCell][] = [
+      [t('label_status'), [[{ t: sum.line, bold: true, color: STATUS_COLOR[row.status] }]]],
+      ...(waitLines.length ? [[t('label_wait'), waitLines.flat()] as [string, TCell]] : []),
+      ...(sum.blocked.length ? [[t('label_blocked'), [[{ t: sum.blocked.join(' / '), color: 'warning' }]]] as [string, TCell]] : []),
+      ['repo', reposOf(row).length ? gitIcon(glyphs, 'repo') + reposOf(row).join(', ') : '-'],
+      [t('label_ticket'), v.tracker ?? '-'],
+      ...(v.prs.length ? [] : prList.length || !v.related_prs?.length
+        ? [['PR', prList.length ? [prList.flatMap((p, i) => [...(i ? [{ t: ', ' }] : []), prSeg(p.ref, p.url, home)])] : '-'] as [string, TCell]]
+        : [[t('label_related_pr'), [v.related_prs.flatMap((p, i) => [...(i ? [{ t: ', ' }] : []), prSeg(p.ref, p.url, home)])]] as [string, TCell]]),
+      ...(row.session ? [[t('label_session'), `${row.session.name} (${row.session.state})`] as [string, TCell]] : []),
+      ...(v.branch || v.worktree
+        ? [['branch', `${gitIcon(glyphs, 'branch')}${v.branch ?? '-'}${v.worktree ? ` · ${shortPath(v.worktree, 60)}` : ''}`] as [string, TCell]] : []),
+      ...(v.worktree_note ? [['worktree', [[{ t: v.worktree_note, color: v.worktree_kept ? 'warning' : undefined }]]] as [string, TCell]] : []),
+      ...(v.chain ? [[t('label_chain'), v.chain] as [string, TCell]] : []),
+      ...(row.held ? [[t('label_held'), [[{ t: row.held.reason ?? '-', color: 'warning' }]]] as [string, TCell]] : []),
+      ...(rowFlags(row, t).length ? [[t('label_caution'), [rowFlags(row, t).map(f => ({ t: f + ' ', color: 'warning' }))]] as [string, TCell]] : []),
+    ]
+    // One row per PR: the ref (a link), GitHub's state and review mark (CI / conflict only when an open PR has
+    // trouble), the title.
+    const prTable = v.prs.map((p): TCell[] => [[[prSeg(p.ref, p.url, home)]], [prStateSegs(p, t)], p.title ?? ''])
+    const failure = res && !resultOk(res) ? res : null
+    const stopped = othersWait ? [] : v.hands_stopped_list ?? []
+    // The stale state tail is stripped from the title; the original sits under ▸ 자세히.
+    const origTitle = row.title_full && row.title_full !== row.title ? row.title_full : null
+    const counts = [
+      row.inbox.length && t('count_inbox', { n: row.inbox.length }), v.dispatcher.length && `dispatcher ${v.dispatcher.length}`,
+      row.todos.length && t('count_steps', { n: row.todos.length }), v.timeline.length && t('count_timeline', { n: v.timeline.length }),
+      stopped.length && t('count_stopped', { n: stopped.length }),
+      (v.decisions ?? []).some(d => d.open && d.outline.length > DEC_LINES) && t('h_decision'),
+      origTitle && t('label_title_full'),
+    ].filter(Boolean)
+    return (
+      <Box flexDirection="column">
+        {andon}
+        <Box key="detail-head" flexDirection="row" gap={1} backgroundColor={tone.bg} paddingX={1}>
+          <Button key="back" plain onPress={() => update($, selected, () => null)}>
+            <Text color={tone.fg}>{'< back'}</Text>
+          </Button>
+          <Text bold color={tone.fg}>{row.id}</Text>
+          <Box key="badge" backgroundColor={tone.fg} paddingX={1}>
+            <Text bold color={tone.bg}>{statusWord(t, row.status)}</Text>
+          </Box>
+        </Box>
+        <Text key="detail-title" bold>{row.title}</Text>
+        {table('facts', dw, [t('th_field'), t('th_value')], facts.map(([k, val]) => [k, val]), 1)}
+        {v.prs.length > 0 && <H t={`PR (${v.prs.length})`} />}
+        {v.prs.length > 0 && table('prs', dw, ['PR', t('th_status'), t('th_title')], prTable, 2)}
+        {v.approvals.length > 0 && <H t={t('h_approval_requests')} />}
+        {v.approvals.map(a => (
+          <Box key={`a-${a.rid}`} flexDirection="column" paddingLeft={2}>
+            <Text color={(a.tier ?? 0) >= 3 ? 'error' : 'warning'}>T{a.tier ?? '?'} {a.command}</Text>
+            <Box flexDirection="row" gap={1}>
+              {a.ready ? (
+                <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
+              ) : (
+                <Text key={`notyet:${a.rid}`} color="warning">{a.why ?? t('not_yet')}</Text>
+              )}
+              <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
+            </Box>
+          </Box>
+        ))}
+        {v.owner_todos.length > 0 && <H t={t('h_owner_todos')} />}
+        {v.owner_todos.map((x, i) => (
+          <Text key={`todo-${i}`}>  - {x}</Text>
+        ))}
+        {v.decisions ? (() => {
+          // Open asks as an outline (the first lines, the rest under ▸ 자세히); answered ones as one line each.
+          const open = v.decisions.filter(d => d.open)
+          const done = v.decisions.filter(d => !d.open)
+          return (
+            <Box key="decisions" flexDirection="column">
+              {open.length > 0 && <H t={t('h_decision')} />}
+              {open.map(d => (
+                <Box key={`dec-${d.key}`} flexDirection="column" paddingLeft={2}>
+                  <Text bold color="warning">{d.key}</Text>
+                  {(more ? d.outline : d.outline.slice(0, DEC_LINES)).map((x, i) => (
+                    <Text key={`o${i}`}>{'  '.repeat(x.depth + 1)}- {x.text}</Text>
+                  ))}
+                  {!more && d.outline.length > DEC_LINES && <Text dimColor>  {t('fold_more')}</Text>}
+                </Box>
+              ))}
+              {done.length > 0 && <H t={t('h_decisions_answered')} />}
+              {done.map(d => (
+                <Text key={`dec-${d.key}`} dimColor>  {d.key} → {d.answer ?? '-'}{d.answered ? ` · ${d.answered}` : ''}</Text>
+              ))}
+            </Box>
+          )
+        })() : (
+          <Box key="decisions" flexDirection="column">
+            {row.decisions.length > 0 && <H t={t('h_decision')} />}
+            {row.decisions.map(d => (
+              <Text key={`dec-${d.key}`} color={d.answer === null ? 'warning' : undefined}>
+                {'  '}
+                {d.key}: {d.question ?? ''} → {d.answer ?? t('answer_open')}
+              </Text>
+            ))}
+          </Box>
+        )}
+        {v.hands_running.length > 0 && <H t={t('h_hands_running')} />}
+        {v.hands_running.map(hand => (
+          <Text key={`hand-${hand.name}`}>
+            {'  '}
+            {hand.name ?? '?'} ({hand.role ?? '-'})
+          </Text>
+        ))}
+        {failure && <Box key="result"><Text color="error">{failure}</Text></Box>}
+        <Box key="actions" flexDirection="row" gap={2} marginTop={1}>
+          {v.closed ? (
+            <Button key="set:queue" label={t('btn_reopen')} variant="secondary" onPress={() => setStatus($, row.id, 'queue')} />
           ) : (
-            <Text key={`tbl-${k}-${j}`}>{segs}</Text>
+            <>
+              <Button key="set:done" label={t('btn_done')} variant="primary" onPress={() => setStatus($, row.id, 'done')} />
+              <Button key="set:parked" label={t('btn_parked')} variant="secondary" onPress={() => setStatus($, row.id, 'parked')} />
+              <Button key="set:cancelled" label={t('btn_cancelled')} variant="secondary" onPress={() => setStatus($, row.id, 'cancelled')} />
+            </>
+          )}
+        </Box>
+        {counts.length > 0 && (
+          <Box key="details-toggle" marginTop={1}>
+            <Button key="details" plain onPress={() => update($, detailOpen, x => (x === row.id ? null : row.id))}>
+              <Text dimColor>{more ? t('fold_less') : t('fold_more')} · {counts.join(' · ')}</Text>
+            </Button>
+          </Box>
+        )}
+        {more && origTitle && <Text key="title-full" dimColor>  {t('label_title_full')}: {origTitle}</Text>}
+        {more && row.inbox.length > 0 && <H t={t('h_inbox')} />}
+        {more && row.inbox.map((i, n) => (
+          <Hang key={`inbox-${n}`} head={<Text dimColor>{(i.ts ?? '').slice(5, 16).replace('T', ' ')} </Text>}>
+            <Text>{shortPaths(i.text)}</Text>
+          </Hang>
+        ))}
+        {more && v.dispatcher.length > 0 && <H t={t('h_dispatcher')} />}
+        {more && v.dispatcher.map((x, i) => (
+          <Text key={`disp-${i}`}>  - {x}</Text>
+        ))}
+        {more && row.todos.length > 0 && <H t={t('h_steps')} />}
+        {more && row.todos.map((x, i) => (
+          <Text key={`step-${i}`} dimColor={x.status === 'completed'}>
+            {'  '}[{x.status}] {x.subject ?? ''}
+          </Text>
+        ))}
+        {more && stopped.length > 0 && <H t={t('h_hands_stopped')} />}
+        {more && stopped.map((hd, i) => (
+          <Text key={`stopped-${i}`} dimColor>
+            {'  '}
+            {hd.name ?? '?'} ({hd.role ?? '-'}) · {hd.state ?? 'stopped'} {(hd.ts ?? '').slice(5, 16).replace('T', ' ')}
+          </Text>
+        ))}
+        {more && v.timeline.length > 0 && <H t={t('h_timeline')} />}
+        {more && v.timeline.slice(0, 12).map((tl, i) => {
+          const k = `${row.id}:${i}`
+          return (
+            <Box key={`tl-${i}`} flexDirection="column">
+              <Button key={`tl:${i}`} plain onPress={() => update($, timelineOpen, x => (x === k ? null : k))}>
+                {'  '}
+                <Text dimColor>{(tl.ts ?? '').slice(5, 16).replace('T', ' ')}</Text>
+                {' '}
+                {noteTag(tl.gist).tag && <Text bold color={NOTE_COLOR[noteTag(tl.gist).kind] ?? 'subtle'}>{noteTag(tl.gist).tag}</Text>}
+                {noteTag(tl.gist).tag ? ' ' : ''}
+                {gistOf(noteTag(tl.gist).rest, tl.text)}
+              </Button>
+              {tlSel === k && tl.text !== tl.gist && <Hang depth={2}><Text dimColor>{tl.text}</Text></Hang>}
+            </Box>
           )
         })}
       </Box>
     )
-    const prSeg = (ref: string, url?: string | null, home?: string | null): Seg => {
-      const href = prHref(ref, repos, url, home)
-      return { t: shortRef(ref), ...(href ? { href } : {}), bold: true }
-    }
-    const row: BoardRow | undefined = sel ? rows.find(r => r.id === sel) : undefined
-    if (row) {
-      const v = viewOf(row, t)
-      const tlSel = await read($, timelineOpen)
-      const more = (await read($, detailOpen)) === row.id
-      const tone = PASTEL[STATUS_TONE[row.status] ?? 'others']
-      // The same room as every other table: one more column and the right border wraps under the header rule.
-      const dw = (e.props.bodyColumns ?? 100) - 3 - RIGHT_MARGIN
-      const home = reposOf(row)[0] ?? null
-      const H = ({ t }: { t: string }) => (
-        <Box key={`h-${t}`} marginTop={1}>
-          <Text bold>{t}</Text>
-        </Box>
-      )
-      const sum = statusSummary(v, t)
-      // Waiting on another team: the stopped hands are history, not something to act on.
-      const othersWait = row.status === 'waiting_others' && v.waits.some(w => w.kind === 'team' || !!w.unit)
-      // What it waits on: the unit carrying the work (its status and PRs, each a link), else the wait itself.
-      const waitLines = v.waits.map((w): Seg[][] => {
-        const lines: Seg[][] = []
-        if (w.unit) {
-          lines.push([{ t: w.unit, bold: true }, { t: ` (${w.unit_status_ko ?? w.unit_status ?? '-'})`, dim: true }])
-          for (const p of w.unit_prs ?? []) lines.push([{ t: '· ', dim: true }, prSeg(p.ref, p.url, home), { t: ' ' }, ...prStateSegs(p, t)])
-        } else {
-          const ref = w.ref && /#\d+$/.test(w.ref) ? w.ref : null
-          lines.push(ref ? [{ t: `${w.text.replace(w.ref!, '').trim()} `, color: w.stale ? 'warning' : undefined }, prSeg(ref, null, home)]
-            : [{ t: w.text, color: w.stale ? 'warning' : undefined }])
-        }
-        lines[0]!.push({ t: ` · ${fmtAge(w.age_h)}`, dim: true })
-        if (w.note) lines.push([{ t: w.note, dim: true }])
-        if (w.stale) lines.push([{ t: `stale: ${w.stale_text ?? ''}`, color: 'warning' }])
-        return lines
-      })
-      const prList = v.prs.length ? v.prs : (row.prs ?? []).map(ref => ({ ref, url: null }) as UnitView['prs'][number])
-      const facts: [string, TCell][] = [
-        [t('label_status'), [[{ t: sum.line, bold: true, color: STATUS_COLOR[row.status] }]]],
-        ...(waitLines.length ? [[t('label_wait'), waitLines.flat()] as [string, TCell]] : []),
-        ...(sum.blocked.length ? [[t('label_blocked'), [[{ t: sum.blocked.join(' / '), color: 'warning' }]]] as [string, TCell]] : []),
-        ['repo', reposOf(row).length ? gitIcon(glyphs, 'repo') + reposOf(row).join(', ') : '-'],
-        [t('label_ticket'), v.tracker ?? '-'],
-        ...(v.prs.length ? [] : prList.length || !v.related_prs?.length
-          ? [['PR', prList.length ? [prList.flatMap((p, i) => [...(i ? [{ t: ', ' }] : []), prSeg(p.ref, p.url, home)])] : '-'] as [string, TCell]]
-          : [[t('label_related_pr'), [v.related_prs.flatMap((p, i) => [...(i ? [{ t: ', ' }] : []), prSeg(p.ref, p.url, home)])]] as [string, TCell]]),
-        ...(row.session ? [[t('label_session'), `${row.session.name} (${row.session.state})`] as [string, TCell]] : []),
-        ...(v.branch || v.worktree
-          ? [['branch', `${gitIcon(glyphs, 'branch')}${v.branch ?? '-'}${v.worktree ? ` · ${shortPath(v.worktree, 60)}` : ''}`] as [string, TCell]] : []),
-        ...(v.worktree_note ? [['worktree', [[{ t: v.worktree_note, color: v.worktree_kept ? 'warning' : undefined }]]] as [string, TCell]] : []),
-        ...(v.chain ? [[t('label_chain'), v.chain] as [string, TCell]] : []),
-        ...(row.held ? [[t('label_held'), [[{ t: row.held.reason ?? '-', color: 'warning' }]]] as [string, TCell]] : []),
-        ...(rowFlags(row, t).length ? [[t('label_caution'), [rowFlags(row, t).map(f => ({ t: f + ' ', color: 'warning' }))]] as [string, TCell]] : []),
-      ]
-      // One row per PR: the ref (a link), GitHub's state and review mark (CI / conflict only when an open PR has
-      // trouble), the title.
-      const prTable = v.prs.map((p): TCell[] => [[[prSeg(p.ref, p.url, home)]], [prStateSegs(p, t)], p.title ?? ''])
-      const failure = res && !resultOk(res) ? res : null
-      const stopped = othersWait ? [] : v.hands_stopped_list ?? []
-      // The stale state tail is stripped from the title; the original sits under ▸ 자세히.
-      const origTitle = row.title_full && row.title_full !== row.title ? row.title_full : null
-      const counts = [
-        row.inbox.length && t('count_inbox', { n: row.inbox.length }), v.dispatcher.length && `dispatcher ${v.dispatcher.length}`,
-        row.todos.length && t('count_steps', { n: row.todos.length }), v.timeline.length && t('count_timeline', { n: v.timeline.length }),
-        stopped.length && t('count_stopped', { n: stopped.length }),
-        (v.decisions ?? []).some(d => d.open && d.outline.length > DEC_LINES) && t('h_decision'),
-        origTitle && t('label_title_full'),
-      ].filter(Boolean)
-      return (
-        <Box flexDirection="column">
-          {andon}
-          <Box key="detail-head" flexDirection="row" gap={1} backgroundColor={tone.bg} paddingX={1}>
-            <Button key="back" plain onPress={() => update($, selected, () => null)}>
-              <Text color={tone.fg}>{'< back'}</Text>
-            </Button>
-            <Text bold color={tone.fg}>{row.id}</Text>
-            <Box key="badge" backgroundColor={tone.fg} paddingX={1}>
-              <Text bold color={tone.bg}>{statusWord(t, row.status)}</Text>
-            </Box>
-          </Box>
-          <Text key="detail-title" bold>{row.title}</Text>
-          {table('facts', dw, [t('th_field'), t('th_value')], facts.map(([k, val]) => [k, val]), 1)}
-          {v.prs.length > 0 && <H t={`PR (${v.prs.length})`} />}
-          {v.prs.length > 0 && table('prs', dw, ['PR', t('th_status'), t('th_title')], prTable, 2)}
-          {v.approvals.length > 0 && <H t={t('h_approval_requests')} />}
-          {v.approvals.map(a => (
-            <Box key={`a-${a.rid}`} flexDirection="column" paddingLeft={2}>
-              <Text color={(a.tier ?? 0) >= 3 ? 'error' : 'warning'}>T{a.tier ?? '?'} {a.command}</Text>
-              <Box flexDirection="row" gap={1}>
-                {a.ready ? (
-                  <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
-                ) : (
-                  <Text key={`notyet:${a.rid}`} color="warning">{a.why ?? t('not_yet')}</Text>
-                )}
-                <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
-              </Box>
-            </Box>
-          ))}
-          {v.owner_todos.length > 0 && <H t={t('h_owner_todos')} />}
-          {v.owner_todos.map((x, i) => (
-            <Text key={`todo-${i}`}>  - {x}</Text>
-          ))}
-          {v.decisions ? (() => {
-            // Open asks as an outline (the first lines, the rest under ▸ 자세히); answered ones as one line each.
-            const open = v.decisions.filter(d => d.open)
-            const done = v.decisions.filter(d => !d.open)
-            return (
-              <Box key="decisions" flexDirection="column">
-                {open.length > 0 && <H t={t('h_decision')} />}
-                {open.map(d => (
-                  <Box key={`dec-${d.key}`} flexDirection="column" paddingLeft={2}>
-                    <Text bold color="warning">{d.key}</Text>
-                    {(more ? d.outline : d.outline.slice(0, DEC_LINES)).map((x, i) => (
-                      <Text key={`o${i}`}>{'  '.repeat(x.depth + 1)}- {x.text}</Text>
-                    ))}
-                    {!more && d.outline.length > DEC_LINES && <Text dimColor>  {t('fold_more')}</Text>}
-                  </Box>
-                ))}
-                {done.length > 0 && <H t={t('h_decisions_answered')} />}
-                {done.map(d => (
-                  <Text key={`dec-${d.key}`} dimColor>  {d.key} → {d.answer ?? '-'}{d.answered ? ` · ${d.answered}` : ''}</Text>
-                ))}
-              </Box>
-            )
-          })() : (
-            <Box key="decisions" flexDirection="column">
-              {row.decisions.length > 0 && <H t={t('h_decision')} />}
-              {row.decisions.map(d => (
-                <Text key={`dec-${d.key}`} color={d.answer === null ? 'warning' : undefined}>
-                  {'  '}
-                  {d.key}: {d.question ?? ''} → {d.answer ?? t('answer_open')}
-                </Text>
-              ))}
-            </Box>
-          )}
-          {v.hands_running.length > 0 && <H t={t('h_hands_running')} />}
-          {v.hands_running.map(hand => (
-            <Text key={`hand-${hand.name}`}>
-              {'  '}
-              {hand.name ?? '?'} ({hand.role ?? '-'})
-            </Text>
-          ))}
-          {failure && <Box key="result"><Text color="error">{failure}</Text></Box>}
-          <Box key="actions" flexDirection="row" gap={2} marginTop={1}>
-            {v.closed ? (
-              <Button key="set:queue" label={t('btn_reopen')} variant="secondary" onPress={() => setStatus($, row.id, 'queue')} />
-            ) : (
-              <>
-                <Button key="set:done" label={t('btn_done')} variant="primary" onPress={() => setStatus($, row.id, 'done')} />
-                <Button key="set:parked" label={t('btn_parked')} variant="secondary" onPress={() => setStatus($, row.id, 'parked')} />
-                <Button key="set:cancelled" label={t('btn_cancelled')} variant="secondary" onPress={() => setStatus($, row.id, 'cancelled')} />
-              </>
-            )}
-          </Box>
-          {counts.length > 0 && (
-            <Box key="details-toggle" marginTop={1}>
-              <Button key="details" plain onPress={() => update($, detailOpen, x => (x === row.id ? null : row.id))}>
-                <Text dimColor>{more ? t('fold_less') : t('fold_more')} · {counts.join(' · ')}</Text>
-              </Button>
-            </Box>
-          )}
-          {more && origTitle && <Text key="title-full" dimColor>  {t('label_title_full')}: {origTitle}</Text>}
-          {more && row.inbox.length > 0 && <H t={t('h_inbox')} />}
-          {more && row.inbox.map((i, n) => (
-            <Hang key={`inbox-${n}`} head={<Text dimColor>{(i.ts ?? '').slice(5, 16).replace('T', ' ')} </Text>}>
-              <Text>{shortPaths(i.text)}</Text>
-            </Hang>
-          ))}
-          {more && v.dispatcher.length > 0 && <H t={t('h_dispatcher')} />}
-          {more && v.dispatcher.map((x, i) => (
-            <Text key={`disp-${i}`}>  - {x}</Text>
-          ))}
-          {more && row.todos.length > 0 && <H t={t('h_steps')} />}
-          {more && row.todos.map((x, i) => (
-            <Text key={`step-${i}`} dimColor={x.status === 'completed'}>
-              {'  '}[{x.status}] {x.subject ?? ''}
-            </Text>
-          ))}
-          {more && stopped.length > 0 && <H t={t('h_hands_stopped')} />}
-          {more && stopped.map((hd, i) => (
-            <Text key={`stopped-${i}`} dimColor>
-              {'  '}
-              {hd.name ?? '?'} ({hd.role ?? '-'}) · {hd.state ?? 'stopped'} {(hd.ts ?? '').slice(5, 16).replace('T', ' ')}
-            </Text>
-          ))}
-          {more && v.timeline.length > 0 && <H t={t('h_timeline')} />}
-          {more && v.timeline.slice(0, 12).map((tl, i) => {
-            const k = `${row.id}:${i}`
-            return (
-              <Box key={`tl-${i}`} flexDirection="column">
-                <Button key={`tl:${i}`} plain onPress={() => update($, timelineOpen, x => (x === k ? null : k))}>
-                  {'  '}
-                  <Text dimColor>{(tl.ts ?? '').slice(5, 16).replace('T', ' ')}</Text>
-                  {' '}
-                  {noteTag(tl.gist).tag && <Text bold color={NOTE_COLOR[noteTag(tl.gist).kind] ?? 'subtle'}>{noteTag(tl.gist).tag}</Text>}
-                  {noteTag(tl.gist).tag ? ' ' : ''}
-                  {gistOf(noteTag(tl.gist).rest, tl.text)}
-                </Button>
-                {tlSel === k && tl.text !== tl.gist && <Hang depth={2}><Text dimColor>{tl.text}</Text></Hang>}
-              </Box>
-            )
-          })}
-        </Box>
-      )
-    }
+  }
 
-    // A section: a mid-tone bar down its left edge, its heading as a pastel chip, its items indented one step.
-    // Item lines hang: a fixed-width head (kind, unit) and a body whose wrapped rows stay under the body.
-    const Section = ({ tone, title, children }: { tone: Tone; title: string; children?: any }) => (
-      <Box key={`sec-${title}`} flexDirection="row" marginTop={1}>
-        <Box width={1} flexShrink={0} backgroundColor={PASTEL[tone].bar} />
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} paddingLeft={1}>
-          <Box alignSelf="flex-start" backgroundColor={PASTEL[tone].bg} paddingX={1}>
-            <Text bold color={PASTEL[tone].fg}>{title}</Text>
-          </Box>
-          {children}
+  // A section: a mid-tone bar down its left edge, its heading as a pastel chip, its items indented one step.
+  // Item lines hang: a fixed-width head (kind, unit) and a body whose wrapped rows stay under the body.
+  const Section = ({ tone, title, children }: { tone: Tone; title: string; children?: any }) => (
+    <Box key={`sec-${title}`} flexDirection="row" marginTop={1}>
+      <Box width={1} flexShrink={0} backgroundColor={PASTEL[tone].bar} />
+      <Box flexDirection="column" flexGrow={1} flexShrink={1} paddingLeft={1}>
+        <Box alignSelf="flex-start" backgroundColor={PASTEL[tone].bg} paddingX={1}>
+          <Text bold color={PASTEL[tone].fg}>{title}</Text>
         </Box>
+        {children}
       </Box>
-    )
+    </Box>
+  )
 
-    // The section's bar and indent take two columns and the row's leading space one; the right margin stays free.
-    const width = (e.props.bodyColumns ?? 100) - 3 - RIGHT_MARGIN
-    const unitCols = layout(UNIT_COLS(t), width)
-    const escCols = layout(ESC_COLS(t), width, 16)
-    const invCols = layout(INV_COLS(t), width)
-    const decCols = layout(DEC_COLS(t), width)
-    const ownCols = layout(OWN_COLS(t), width)
-    const aprCols = layout(APR_COLS(t), width - APR_BUTTONS)
-    const nextCols = layout(NEXT_COLS(t), width)
-    const ageOf = (ts?: string | null) => ({ t: fmtAge(hoursSince(ts, model.generated)), dim: true })
-    const oneLine = (x?: string | null) => shortPaths(x ?? '').replace(/\s+/g, ' ').trim()
-    const Head = ({ cs, k }: { cs: (Col & { w: number })[]; k: string }) => (
-      <Box key={`head-${k}`}>
-        <Text dimColor>
-          {' '}
-          {cs.map(c => pad(c.h, c.w)).join(' '.repeat(GUTTER)).trimEnd()}
-        </Text>
-      </Box>
-    )
-    const cells = (cs: (Col & { w: number })[], vals: Record<string, Cell | undefined>) =>
-      cs.flatMap((c, i) => {
-        const raw = vals[c.k]
-        const v = typeof raw === 'object' ? raw : { t: raw ?? '' }
-        const padded = pad(v.sub ? `${v.t} ${v.sub}` : v.t, c.w)
-        const head = padded.startsWith(v.t) ? v.t : padded
-        const tail = padded.slice(head.length)
-        const drawn = <Text color={v.color} backgroundColor={v.bg} bold={v.bold} dimColor={v.dim}>{head}</Text>
-        return [
-          i ? ' '.repeat(GUTTER) : '',
-          v.href ? <Link href={v.href} label={head} /> : drawn,
-          tail ? <Text color={v.subColor} dimColor={!v.subColor}>{i === cs.length - 1 ? tail.trimEnd() : tail}</Text> : '',
-        ]
-      })
-    // A press on a PR row opens its page in the browser; the ref cell is also an OSC 8 link (cmd+click).
-    const openUrl = (url?: string | null) => (openable(url) ? $.process.run(['open', url!], { timeoutMs: 5000 }) : undefined)
-    // A table line that opens `url`: cells with href are OSC 8 links (cmd+click); the first other cell after the
-    // first is a button whose Enter or click runs `open`. A Button holds only Text, so links sit in the Text around it.
-    const linkedLine = (key: string, cs: (Col & { w: number })[], vals: Record<string, Cell | undefined>, url?: string, openKey = `open:${key}`) => {
-      const parts = cells(cs, vals)
-      const at = url ? cs.findIndex((c, i) => i > 0 && !(typeof vals[c.k] === 'object' && (vals[c.k] as any).href)) : -1
-      const [before, press, after] = at < 0 ? [parts, [], []] : [parts.slice(0, at * 3 + 1), parts.slice(at * 3 + 1, at * 3 + 3), parts.slice(at * 3 + 3)]
-      return (
-        <Box key={key} flexDirection="row">
-          <Text>{' '}{before}</Text>
-          {press.length > 0 && <Button key={openKey} plain onPress={() => openUrl(url)}>{press}</Button>}
-          {after.length > 0 && <Text>{after}</Text>}
-        </Box>
-      )
-    }
-    // A repo block's header: the GitHub mark (Nerd Font), the name bold on the repo's accent, then its counts.
-    const repoHead = (b: RepoBlock, k: string) => (
-      <Box key={`repohead-${k}-${b.repo}`} flexDirection="row" gap={1} marginTop={1}>
-        <Text> </Text>
-        <Box backgroundColor={b.accent.bg} paddingX={1}>
-          <Text bold color={b.accent.fg}>{glyphs === 'nerd' ? `${GIT_ICON.github} ` : ''}{b.short}</Text>
-        </Box>
-        <Text dimColor>{b.counts}</Text>
-      </Box>
-    )
-    const keep = (r: BoardRow) => repo === 'all' || reposOf(r).includes(repo)
-    const repoNames = model.repo_names ?? [...new Set(rows.flatMap(reposOf))].sort()
-    const prAll = prTabOf(model, t).filter(p => repo === 'all' || p.ref.startsWith(`${repo}#`))
-    const tabs = fitTabs(repoNames, repo, avail, `PR (${prAll.length})`, t)
-    const decisionsOpen = model.summary?.decisions ?? model.cards_open ?? (model.cards ?? []).length
-    // A unit row: its title (the branch is foundry/<KEY>, the key again, so it stays in the detail view).
-    const boardRow = (r: BoardRow, section?: string) => (
-      <Button key={r.id} plain onPress={() => update($, selected, () => r.id)}>
+  // The section's bar and indent take two columns and the row's leading space one; the right margin stays free.
+  const width = (e.props.bodyColumns ?? 100) - 3 - RIGHT_MARGIN
+  const unitCols = layout(UNIT_COLS(t), width)
+  const escCols = layout(ESC_COLS(t), width, 16)
+  const invCols = layout(INV_COLS(t), width)
+  const decCols = layout(DEC_COLS(t), width)
+  const ownCols = layout(OWN_COLS(t), width)
+  const aprCols = layout(APR_COLS(t), width - APR_BUTTONS)
+  const nextCols = layout(NEXT_COLS(t), width)
+  const ageOf = (ts?: string | null) => ({ t: fmtAge(hoursSince(ts, model.generated)), dim: true })
+  const oneLine = (x?: string | null) => shortPaths(x ?? '').replace(/\s+/g, ' ').trim()
+  const Head = ({ cs, k }: { cs: (Col & { w: number })[]; k: string }) => (
+    <Box key={`head-${k}`}>
+      <Text dimColor>
         {' '}
-        {cells(unitCols, {
-          id: r.id, title: r.title || r.id, pr: { t: prOf(r), dim: true }, st: stateOf(r, t, section),
-          age: { t: fmtAge(hoursSince(r.updated, model.generated)), dim: true },
-        })}
-      </Button>
+        {cs.map(c => pad(c.h, c.w)).join(' '.repeat(GUTTER)).trimEnd()}
+      </Text>
+    </Box>
+  )
+  const cells = (cs: (Col & { w: number })[], vals: Record<string, Cell | undefined>) =>
+    cs.flatMap((c, i) => {
+      const raw = vals[c.k]
+      const v = typeof raw === 'object' ? raw : { t: raw ?? '' }
+      const padded = pad(v.sub ? `${v.t} ${v.sub}` : v.t, c.w)
+      const head = padded.startsWith(v.t) ? v.t : padded
+      const tail = padded.slice(head.length)
+      const drawn = <Text color={v.color} backgroundColor={v.bg} bold={v.bold} dimColor={v.dim}>{head}</Text>
+      return [
+        i ? ' '.repeat(GUTTER) : '',
+        v.href ? <Link href={v.href} label={head} /> : drawn,
+        tail ? <Text color={v.subColor} dimColor={!v.subColor}>{i === cs.length - 1 ? tail.trimEnd() : tail}</Text> : '',
+      ]
+    })
+  // A press on a PR row opens its page in the browser; the ref cell is also an OSC 8 link (cmd+click).
+  const openUrl = (url?: string | null) => (openable(url) ? $.process.run(['open', url!], { timeoutMs: 5000 }) : undefined)
+  // A table line that opens `url`: cells with href are OSC 8 links (cmd+click); the first other cell after the
+  // first is a button whose Enter or click runs `open`. A Button holds only Text, so links sit in the Text around it.
+  const linkedLine = (key: string, cs: (Col & { w: number })[], vals: Record<string, Cell | undefined>, url?: string, openKey = `open:${key}`) => {
+    const parts = cells(cs, vals)
+    const at = url ? cs.findIndex((c, i) => i > 0 && !(typeof vals[c.k] === 'object' && (vals[c.k] as any).href)) : -1
+    const [before, press, after] = at < 0 ? [parts, [], []] : [parts.slice(0, at * 3 + 1), parts.slice(at * 3 + 1, at * 3 + 3), parts.slice(at * 3 + 3)]
+    return (
+      <Box key={key} flexDirection="row">
+        <Text>{' '}{before}</Text>
+        {press.length > 0 && <Button key={openKey} plain onPress={() => openUrl(url)}>{press}</Button>}
+        {after.length > 0 && <Text>{after}</Text>}
+      </Box>
     )
-    const unitTable = (k: string, rs: BoardRow[], section?: string) =>
-      [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section))]
-    const units =
-      view === 'project'
-        ? null
-        : view === 'repo'
-        ? (repo === 'all' ? [...repoNames, '-'] : [repo]).map(name => {
-            const rs = rows.filter(r => (name === '-' ? reposOf(r).length === 0 : reposOf(r).includes(name)))
-            return rs.length === 0 ? null : (
-              <Section key={`g-${name}`} tone="others" title={`${name} (${rs.length})`}>
-                {unitTable(`g-${name}`, rs)}
-              </Section>
-            )
-          })
-        : model.sections.map(s => {
-            // 오너 대기 lists summary.owner_wait's own union (board.py owner_items): one row per card, ask, owner
-            // to-do or bare waiting_owner unit, so its header always equals the band's 오너 대기 pill.
-            if (s.items)
-              return (
-                <Section key={`s-${s.key}`} tone={SECTION_TONE[s.key] ?? 'others'} title={`${s.label} (${s.items.length})`}>
-                  {s.items.length === 0 ? (
-                    <Text dimColor> -</Text>
-                  ) : (
-                    table(`own-${s.key}`, width, [t('th_unit'), t('th_kind'), t('th_content')], s.items.map((x): TCell[] => {
-                      // state is `<kind label>: <what>` in ui.language, or the bare owner-check label for a unit
-                      const what = x.kind === 'unit' ? '' : x.state.replace(/^[^:]*:\s*/, '')
-                      return [x.unit ? shortUnit(x.unit) : '-', [[{ t: wordOf(t, 'own', x.kind) ?? x.kind, bold: true }]],
-                        oneLine([what, x.title].filter(Boolean).join(' · ') || x.state)]
-                    }), 2)
-                  )}
-                </Section>
-              )
-            const rs = s.rows.filter(keep)
+  }
+  // A repo block's header: the GitHub mark (Nerd Font), the name bold on the repo's accent, then its counts.
+  const repoHead = (b: RepoBlock, k: string) => (
+    <Box key={`repohead-${k}-${b.repo}`} flexDirection="row" gap={1} marginTop={1}>
+      <Text> </Text>
+      <Box backgroundColor={b.accent.bg} paddingX={1}>
+        <Text bold color={b.accent.fg}>{glyphs === 'nerd' ? `${GIT_ICON.github} ` : ''}{b.short}</Text>
+      </Box>
+      <Text dimColor>{b.counts}</Text>
+    </Box>
+  )
+  const keep = (r: BoardRow) => repo === 'all' || reposOf(r).includes(repo)
+  const repoNames = model.repo_names ?? [...new Set(rows.flatMap(reposOf))].sort()
+  const prAll = prTabOf(model, t).filter(p => repo === 'all' || p.ref.startsWith(`${repo}#`))
+  const tabs = fitTabs(repoNames, repo, avail, `PR (${prAll.length})`, t)
+  const decisionsOpen = model.summary?.decisions ?? model.cards_open ?? (model.cards ?? []).length
+  // A unit row: its title (the branch is foundry/<KEY>, the key again, so it stays in the detail view).
+  const boardRow = (r: BoardRow, section?: string) => (
+    <Button key={r.id} plain onPress={() => update($, selected, () => r.id)}>
+      {' '}
+      {cells(unitCols, {
+        id: r.id, title: r.title || r.id, pr: { t: prOf(r), dim: true }, st: stateOf(r, t, section),
+        age: { t: fmtAge(hoursSince(r.updated, model.generated)), dim: true },
+      })}
+    </Button>
+  )
+  const unitTable = (k: string, rs: BoardRow[], section?: string) =>
+    [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section))]
+  const units =
+    view === 'project'
+      ? null
+      : view === 'repo'
+      ? (repo === 'all' ? [...repoNames, '-'] : [repo]).map(name => {
+          const rs = rows.filter(r => (name === '-' ? reposOf(r).length === 0 : reposOf(r).includes(name)))
+          return rs.length === 0 ? null : (
+            <Section key={`g-${name}`} tone="others" title={`${name} (${rs.length})`}>
+              {unitTable(`g-${name}`, rs)}
+            </Section>
+          )
+        })
+      : model.sections.map(s => {
+          // 오너 대기 lists summary.owner_wait's own union (board.py owner_items): one row per card, ask, owner
+          // to-do or bare waiting_owner unit, so its header always equals the band's 오너 대기 pill.
+          if (s.items)
             return (
-              <Section key={`s-${s.key}`} tone={SECTION_TONE[s.key] ?? 'others'} title={`${s.label} (${rs.length})`}>
-                {rs.length === 0 ? <Text dimColor> -</Text> : unitTable(`s-${s.key}`, rs, s.key)}
+              <Section key={`s-${s.key}`} tone={SECTION_TONE[s.key] ?? 'others'} title={`${s.label} (${s.items.length})`}>
+                {s.items.length === 0 ? (
+                  <Text dimColor> -</Text>
+                ) : (
+                  table(`own-${s.key}`, width, [t('th_unit'), t('th_kind'), t('th_content')], s.items.map((x): TCell[] => {
+                    // state is `<kind label>: <what>` in ui.language, or the bare owner-check label for a unit
+                    const what = x.kind === 'unit' ? '' : x.state.replace(/^[^:]*:\s*/, '')
+                    return [x.unit ? shortUnit(x.unit) : '-', [[{ t: wordOf(t, 'own', x.kind) ?? x.kind, bold: true }]],
+                      oneLine([what, x.title].filter(Boolean).join(' · ') || x.state)]
+                  }), 2)
+                )}
               </Section>
             )
-          })
+          const rs = s.rows.filter(keep)
+          return (
+            <Section key={`s-${s.key}`} tone={SECTION_TONE[s.key] ?? 'others'} title={`${s.label} (${rs.length})`}>
+              {rs.length === 0 ? <Text dimColor> -</Text> : unitTable(`s-${s.key}`, rs, s.key)}
+            </Section>
+          )
+        })
 
-    // PR refs a decision's text names, as links (a ref the model cannot place stays text).
-    const prRefsLine = (text: string, home: string | null | undefined, k: string) => {
-      const refs = [...new Set(text.match(PR_REF_RE) ?? [])]
-      return refs.length === 0 ? null : (
-        <Text key={`prrefs-${k}`}>
-          <Text dimColor>PR </Text>
-          {refs.flatMap((r, i) => {
-            const href = prHref(r, repos, null, home)
-            return [i ? <Text key={`c${i}`}>, </Text> : null, href ? <Link key={`p${i}`} href={href} label={shortRef(r)} /> : <Text key={`p${i}`}>{shortRef(r)}</Text>]
-          })}
-        </Text>
-      )
+  // PR refs a decision's text names, as links (a ref the model cannot place stays text).
+  const prRefsLine = (text: string, home: string | null | undefined, k: string) => {
+    const refs = [...new Set(text.match(PR_REF_RE) ?? [])]
+    return refs.length === 0 ? null : (
+      <Text key={`prrefs-${k}`}>
+        <Text dimColor>PR </Text>
+        {refs.flatMap((r, i) => {
+          const href = prHref(r, repos, null, home)
+          return [i ? <Text key={`c${i}`}>, </Text> : null, href ? <Link key={`p${i}`} href={href} label={shortRef(r)} /> : <Text key={`p${i}`}>{shortRef(r)}</Text>]
+        })}
+      </Text>
+    )
+  }
+  // An open card or ask as one block behind a coloured left bar: the question (unless the row above shows it whole),
+  // the facts, then one line per option, its key the button that picks it. Each thing once (views.card_brief).
+  const briefOf = (d: { question: string | null; brief?: CardBrief; outline?: CardBrief['facts']; options?: Card['options']; recommended?: string | null; reason?: string | null }): CardBrief =>
+    d.brief ?? {
+      question: d.question ?? '', facts: (d.outline ?? []).slice(1),
+      options: (d.options ?? []).map(o => ({
+        key: o.key, text: o.label ?? '', notes: [o.description, o.preview].filter((x): x is string => !!x), pros: listOf(o.pros), cons: listOf(o.cons),
+        recommended: o.key === d.recommended, why: o.key === d.recommended ? d.reason ?? null : null,
+      })),
     }
-    // A decision's text as bullets, one line each, items indented under their section; one line stays plain text.
-    const outlineOf = (ol: OutlineLine[] | undefined, text: string, id: string) =>
-      (ol ?? []).length <= 1 ? (
-        <Text>{shortPaths(text)}</Text>
-      ) : (
-        <Box key={`outline-${id}`} flexDirection="column">
-          {(ol ?? []).map((x, i) => (
-            <Hang key={`ol-${id}-${i}`} depth={x.depth} head={<Text dimColor>{x.depth ? '◦ ' : '• '}</Text>}>
-              <Text bold={!x.depth && !x.text.includes(':')}>{shortPaths(x.text)}</Text>
+  const openCard = (kind: 'card' | 'ask', id: string, b: CardBrief, showQuestion: boolean, choose: (key: string) => unknown, home: string | null | undefined, foot: string) => {
+    const keyW = Math.max(0, ...b.options.map(o => cols(o.key))) + 4
+    return (
+      <Box key={`${kind}-detail-${id}`} flexDirection="row">
+        <Box width={1} flexShrink={0} backgroundColor={PASTEL.alarm.bar} />
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} paddingLeft={1}>
+          {showQuestion && <Text key="q" bold>{shortPaths(b.question)}</Text>}
+          {b.facts.map((x, i) => (
+            <Hang key={`f${i}`} depth={x.depth} head={<Text dimColor>{x.depth ? '◦ ' : '• '}</Text>}>
+              <Text>{shortPaths(x.text)}</Text>
             </Hang>
           ))}
-        </Box>
-      )
-    const cardDetail = (c: Card) => (
-      <Box key={`card-detail-${c.id}`} flexDirection="column" paddingLeft={2}>
-        <Text bold>
-          {c.id}
-          {c.repo ? ` (${c.repo})` : ''}
-        </Text>
-        {outlineOf(c.outline, c.question ?? '', `card-${c.id}`)}
-        {prRefsLine(`${c.question ?? ''} ${c.context ?? ''}`, c.repo, `card-${c.id}`)}
-        {c.reason && <Text dimColor>{c.reason}</Text>}
-        <Text dimColor>{t('card_detail_cmd', { id: c.id })}</Text>
-        {(c.options ?? []).length > 0 && table(`opt-${c.id}`, width - 2, [t('th_choice'), t('th_content'), t('th_pros_cons')], (c.options ?? []).map((o): TCell[] => [
-          [[{ t: o.key === c.recommended ? t('option_recommended', { key: o.key }) : o.key, bold: o.key === c.recommended }]],
-          [[{ t: o.label ?? '', bold: o.key === c.recommended }], ...(o.description ? [[{ t: o.description, dim: true }]] : []),
-            ...(o.preview ? [[{ t: shortPaths(o.preview), dim: true }]] : [])],
-          [...(o.pros ? [[{ t: '+ ', color: 'success' }, { t: joined(o.pros) }]] : []),
-            ...(o.cons ? [[{ t: '- ', color: 'error' }, { t: joined(o.cons) }]] : [])],
-        ]), 1)}
-        {(c.options ?? []).length > 0 && (
-          <Box key={`picks-${c.id}`} flexDirection="row" gap={1}>
-            {(c.options ?? []).map(o => (
-              <Button key={`pick:${c.id}:${o.key}`} label={o.key === c.recommended ? t('option_recommended', { key: o.key }) : o.key} onPress={() => pick($, c.id, o.key)} />
-            ))}
-          </Box>
-        )}
-        {(c.options ?? []).length > 0 && (
-          <Text dimColor>
-            {'  '}
-            {t('chat_answer', { id: c.id, key: c.recommended ?? c.options?.[0]?.key ?? '' })}
-          </Text>
-        )}
-      </Box>
-    )
-
-    const askDetail = (d: NonNullable<BoardModel['asks']>[number]) => (
-      <Box key={`ask-detail-${d.key}`} flexDirection="column" paddingLeft={2}>
-        <Text bold>{d.key}</Text>
-        {outlineOf(d.outline, d.question, `ask-${d.key}`)}
-        {prRefsLine(d.question, reposOf(rows.find(r => r.id === d.unit) ?? ({} as BoardRow))[0], `ask-${d.key}`)}
-        {(d.options ?? []).length > 0 && table(`opt-${d.key}`, width - 2, [t('th_choice'), t('th_content')],
-          (d.options ?? []).map((o): TCell[] => [[[{ t: o.key }]], [[{ t: o.label ?? '' }]]]), 1)}
-        {(d.options ?? []).length > 0 && (
-          <Box key={`picks-${d.key}`} flexDirection="row" gap={1}>
-            {(d.options ?? []).map(o => (
-              <Button key={`pick:${d.key}:${o.key}`} label={o.key} onPress={() => pickAsk($, d.key, o.key, o.answer)} />
-            ))}
-          </Box>
-        )}
-        <Text dimColor>/foundry decide answer {d.key} "…"</Text>
-      </Box>
-    )
-    // 결정 필요: cards then asks, one bordered table; ⏎ on a row opens it under the table.
-    const decItems = [
-      ...(model.cards ?? []).filter(c => repo === 'all' || !c.repo || c.repo === repo)
-        .map(c => ({ id: c.id, unit: c.unit, q: c.headline ?? c.question ?? '', ts: c.opened, detail: () => cardDetail(c) })),
-      ...(model.asks ?? []).map(d => ({ id: d.key, unit: d.unit, q: d.headline ?? d.question, ts: d.asked, detail: () => askDetail(d) })),
-    ]
-    const decOpen = decItems.find(x => x.id === cardSel)
-    // The request: the tool, then the summary unless the summary already names the tool.
-    const readyOf = (rid: string) => rows.flatMap(r => r.view?.approvals ?? []).find(x => x.rid === rid)?.ready ?? true
-    const reqOf = (a: Approval) =>
-      !a.tool ? (a.summary ?? '') : !a.summary ? a.tool : a.summary.startsWith(`${a.tool}:`) ? a.summary : `${a.tool}: ${a.summary}`
-    // An approval: unit, tier, the request on one line, its age, then [allow] [deny].
-    const aprRow = (a: Approval) => (
-      <Box key={`apr-${a.rid}`} flexDirection="row" gap={1}>
-        <Text>
-          {' '}
-          {cells(aprCols, {
-            unit: a.unit ?? '-', tier: { t: `T${a.tier ?? '?'}`, color: (a.tier ?? 0) >= 3 ? 'error' : 'warning', bold: true },
-            req: oneLine(reqOf(a)), age: ageOf(a.asked),
-          })}
-          {a.queued ? <Text dimColor>{` ${t('approval_queued')}`}</Text> : ''}
-        </Text>
-        {readyOf(a.rid) ? (
-          <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
-        ) : (
-          <Text key={`notyet:${a.rid}`} color="warning">{t('not_yet')}</Text>
-        )}
-        <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
-      </Box>
-    )
-    // A tier-3 request as a card: why it is the owner's, the unit and the exact request, the evidence and the
-    // advisor's line when someone attached them, the buttons and when the waiting hook denies and queues it.
-    const aprCard = (a: Approval) => {
-      const mins = a.auto_deny && !a.queued
-        ? Math.max(0, Math.ceil((Date.parse(a.auto_deny) - Date.parse(model.generated)) / 60000)) : null
-      return (
-        <Box key={`aprc-${a.rid}`} flexDirection="column" borderStyle="round" borderColor={PASTEL.alarm.bar} paddingX={1}>
-          <Text bold color={PASTEL.alarm.fg}>{t('apr_card_head', { tier: a.tier ?? 3, why: a.why ?? '-' })}</Text>
-          <Text><Text bold>{a.unit ?? '-'}</Text>{'  '}{oneLine(reqOf(a))}</Text>
-          {a.evidence ? <Text dimColor>{t('apr_evidence', { text: oneLine(a.evidence) })}</Text> : null}
-          {a.advisor ? <Text>{t('apr_advisor', { text: oneLine(a.advisor) })}</Text> : null}
-          <Box flexDirection="row" gap={1}>
-            {readyOf(a.rid) ? (
-              <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
-            ) : (
-              <Text key={`notyet:${a.rid}`} color="warning">{t('not_yet')}</Text>
-            )}
-            <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
-            {a.queued ? <Text dimColor>{t('approval_queued')}</Text>
-              : mins != null ? <Text dimColor>{t('apr_auto_deny', { n: mins })}</Text> : null}
-          </Box>
-        </Box>
-      )
-    }
-    // The project view: a totals line, then a block per project, its items one line each under coloured headings.
-    const counts = (gs: Omit<ProjectGroup, 'rows'>[]) => gs.filter(g => g.n > 0).map(g => (
-      <Text key={`n-${g.key}`} color={HEADING_COLOR[g.key]} dimColor={g.key === 'done'}>{g.mark} {g.short} {g.n}</Text>
-    ))
-    // The state and the age never leave the line; the link, then who, give way in a narrow pane.
-    const itemCols = layout([{ k: 'title', h: '' }, { k: 'st', h: '', w: width >= 120 ? 34 : 22 }, { k: 'who', h: '', w: 12, drop: 2 },
-      { k: 'age', h: '', w: 4 }, { k: 'ref', h: '', w: 18, drop: 3 }], width - 3, 28)
-    const textCols = itemCols.filter(c => c.k !== 'ref')
-    const itemRow = (g: ProjectGroup, x: ProjectItem) => {
-      const apr = x.kind === 'approval' ? model.approvals.find(a => a.rid === x.id) : undefined
-      if (apr) return aprCard(apr)  // the request, its evidence and the allow / deny buttons
-      const color = HEADING_COLOR[g.key]
-      const dec = decItems.find(d => d.id === x.id)
-      const line = cells(textCols, {
-        title: oneLine(x.title), st: { t: oneLine(x.state), color }, who: x.who_ko, age: ageCell(x.age_h),
-      })
-      const press = dec ? () => update($, cardOpen, v => (v === x.id ? null : x.id))
-        : rows.some(r => r.id === x.unit) ? () => update($, selected, () => x.unit) : null
-      const ref = itemCols.some(c => c.k === 'ref') ? x.refs[0] : undefined
-      return (
-        <Box key={`pi-${x.kind}-${x.id}`} flexDirection="column">
-          <Box flexDirection="row">
-            <Text color={color}>{` ${g.mark} `}</Text>
-            {press ? <Button key={`p:${x.kind}:${x.id}`} plain onPress={press}>{line}</Button> : <Text>{line}</Text>}
-            {ref && <Text>{'  '}{ref.url ? <Link href={ref.url} label={fitRef(ref.text, x.refs.length > 1 ? 15 : 18)} /> : fitRef(ref.text, x.refs.length > 1 ? 15 : 18)}{x.refs.length > 1 ? ` +${x.refs.length - 1}` : ''}</Text>}
-          </Box>
-          {dec && cardSel === x.id && dec.detail()}
-        </Box>
-      )
-    }
-    const projectBlocks = !byProject ? null : [
-      <Box key="p-totals" flexDirection="row" flexWrap="wrap" columnGap={2} marginTop={1}>{counts(model.project_totals ?? [])}</Box>,
-      ...(model.projects ?? []).map(b => {
-        const groups = repo === 'all' ? b.groups : b.groups
-          .map(g => ({ ...g, rows: g.rows.filter(x => rows.some(r => r.id === x.unit && keep(r))) }))
-          .map(g => ({ ...g, n: g.rows.length })).filter(g => g.n > 0)
-        if (repo !== 'all' && groups.length === 0) return null
-        const open = b.collapsed === toggled.includes(b.id)
-        return (
-          <Box key={`p-${b.id}`} flexDirection="column" marginTop={1}>
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-              <Button key={`fold:${b.id}`} plain onPress={() => update($, projectsToggled, v => (v.includes(b.id) ? v.filter(k => k !== b.id) : [...v, b.id]))}>
-                <Text bold>{open ? '▾' : '▸'} {b.title}</Text>
-              </Button>
-              {counts(groups)}
-            </Box>
-            {open && groups.filter(g => g.rows.length > 0).map(g => (
-              <Box key={`pg-${b.id}-${g.key}`} flexDirection="column" paddingLeft={1}>
-                <Text bold color={HEADING_COLOR[g.key]}>{g.mark} {g.label} {g.n}</Text>
-                {g.rows.map(x => itemRow(g, x))}
+          {prRefsLine([b.question, ...b.facts.map(x => x.text)].join(' '), home, `${kind}-${id}`)}
+          {b.options.map(o => (
+            <Box key={`opt-${o.key}`} flexDirection="row">
+              <Box width={keyW + 1} flexShrink={0}>
+                <Button key={`pick:${id}:${o.key}`} label={o.key} onPress={() => choose(o.key)} />
               </Box>
-            ))}
-          </Box>
-        )
-      }),
-    ]
-    const nextRow = (n: NonNullable<BoardModel['next']>[number]) => (
-      <Box key={`next-${n.unit}`}>
-        <Text>
-          {' '}
-          {cells(nextCols, {
-            unit: n.unit, repo: { t: (n.repo ?? '-').split('/').pop()!, dim: true }, title: oneLine(n.title || n.unit),
-            pri: n.priority == null ? { t: '—', dim: true } : `P${n.priority}`, age: ageOf(n.created),
-          })}
-        </Text>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                <Text bold={o.recommended}>
+                  {o.recommended && <Text color={PASTEL.done.fg} backgroundColor={PASTEL.done.bg}>{` ✓ ${t('option_recommended')} `}</Text>}
+                  {o.recommended ? ' ' : ''}{shortPaths(o.text)}
+                </Text>
+                {o.why && <Text dimColor>{t('option_why', { text: shortPaths(o.why) })}</Text>}
+                {o.notes.map((x, i) => <Text key={`n${i}`} dimColor>{shortPaths(x)}</Text>)}
+                {o.pros.length > 0 && <Text><Text color="success">+ </Text>{o.pros.join('; ')}</Text>}
+                {o.cons.length > 0 && <Text><Text color="error">- </Text>{o.cons.join('; ')}</Text>}
+              </Box>
+            </Box>
+          ))}
+          <Text key="foot" dimColor>{foot}</Text>
+        </Box>
       </Box>
     )
+  }
+  const cardDetail = (c: Card, showQuestion = true) => {
+    const b = briefOf(c)
+    const key = (b.options.find(o => o.recommended) ?? b.options[0])?.key ?? ''
+    return openCard('card', c.id, b, showQuestion, k => pick($, c.id, k), c.repo, t('chat_answer', { id: c.id, key }).trim())
+  }
+  const askDetail = (d: NonNullable<BoardModel['asks']>[number], showQuestion = true) =>
+    openCard('ask', d.key, briefOf(d), showQuestion,
+      k => { const o = (d.options ?? []).find(x => x.key === k); return o && pickAsk($, d.key, o.key, o.answer) },
+      reposOf(rows.find(r => r.id === d.unit) ?? ({} as BoardRow))[0], `/foundry decide answer ${d.key} "…"`)
+  // 결정 필요: cards then asks, one bordered table; ⏎ on a row opens it under the table.
+  const decItems = [
+    ...(model.cards ?? []).filter(c => repo === 'all' || !c.repo || c.repo === repo)
+      .map(c => ({ id: c.id, unit: c.unit, q: c.headline ?? c.question ?? '', question: c.brief?.question ?? c.question, ts: c.opened, detail: (q?: boolean) => cardDetail(c, q) })),
+    ...(model.asks ?? []).map(d => ({ id: d.key, unit: d.unit, q: d.headline ?? d.question, question: d.brief?.question ?? d.question, ts: d.asked, detail: (q?: boolean) => askDetail(d, q) })),
+  ]
+  const decOpen = decItems.find(x => x.id === cardSel)
+  // The request: the tool, then the summary unless the summary already names the tool.
+  const readyOf = (rid: string) => rows.flatMap(r => r.view?.approvals ?? []).find(x => x.rid === rid)?.ready ?? true
+  const reqOf = (a: Approval) =>
+    !a.tool ? (a.summary ?? '') : !a.summary ? a.tool : a.summary.startsWith(`${a.tool}:`) ? a.summary : `${a.tool}: ${a.summary}`
+  // An approval: unit, tier, the request on one line, its age, then [allow] [deny].
+  const aprRow = (a: Approval) => (
+    <Box key={`apr-${a.rid}`} flexDirection="row" gap={1}>
+      <Text>
+        {' '}
+        {cells(aprCols, {
+          unit: a.unit ?? '-', tier: { t: `T${a.tier ?? '?'}`, color: (a.tier ?? 0) >= 3 ? 'error' : 'warning', bold: true },
+          req: oneLine(reqOf(a)), age: ageOf(a.asked),
+        })}
+        {a.queued ? <Text dimColor>{` ${t('approval_queued')}`}</Text> : ''}
+      </Text>
+      {readyOf(a.rid) ? (
+        <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
+      ) : (
+        <Text key={`notyet:${a.rid}`} color="warning">{t('not_yet')}</Text>
+      )}
+      <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
+    </Box>
+  )
+  // A tier-3 request as a card: why it is the owner's, the unit and the exact request, the evidence and the
+  // advisor's line when someone attached them, the buttons and when the waiting hook denies and queues it.
+  const aprCard = (a: Approval) => {
+    const mins = a.auto_deny && !a.queued
+      ? Math.max(0, Math.ceil((Date.parse(a.auto_deny) - Date.parse(model.generated)) / 60000)) : null
+    return (
+      <Box key={`aprc-${a.rid}`} flexDirection="column" borderStyle="round" borderColor={PASTEL.alarm.bar} paddingX={1}>
+        <Text bold color={PASTEL.alarm.fg}>{t('apr_card_head', { tier: a.tier ?? 3, why: a.why ?? '-' })}</Text>
+        <Text><Text bold>{a.unit ?? '-'}</Text>{'  '}{oneLine(reqOf(a))}</Text>
+        {a.evidence ? <Text dimColor>{t('apr_evidence', { text: oneLine(a.evidence) })}</Text> : null}
+        {a.advisor ? <Text>{t('apr_advisor', { text: oneLine(a.advisor) })}</Text> : null}
+        <Box flexDirection="row" gap={1}>
+          {readyOf(a.rid) ? (
+            <Button key={`allow:${a.rid}`} label="allow" onPress={() => answer($, 'allow', a.rid)} />
+          ) : (
+            <Text key={`notyet:${a.rid}`} color="warning">{t('not_yet')}</Text>
+          )}
+          <Button key={`deny:${a.rid}`} label="deny" onPress={() => answer($, 'deny', a.rid)} />
+          {a.queued ? <Text dimColor>{t('approval_queued')}</Text>
+            : mins != null ? <Text dimColor>{t('apr_auto_deny', { n: mins })}</Text> : null}
+        </Box>
+      </Box>
+    )
+  }
+  // The project view: totals, then per project a full-width bar with its counts and one line per item, which starts
+  // with its state as a badge. A project with nothing for the owner and nothing moving is one plain line until opened.
+  const badgeText = (g: Omit<ProjectGroup, 'rows'>, n?: number) => ` ${g.mark} ${g.short}${n == null ? '' : ` ${n}`} `
+  const badge = (g: Omit<ProjectGroup, 'rows'>, text: string, k?: string) => {
+    const c = HEADING_BADGE[g.key]
+    return <Text key={k} bold={!!c?.strong} color={c?.fg} backgroundColor={c?.bg} dimColor={!c?.bg}>{text}</Text>
+  }
+  // Counts in at most `room` columns: with their words, else the marks alone.
+  const counts = (gs: Omit<ProjectGroup, 'rows'>[], room: number, onBar = false) => {
+    const some = gs.filter(g => g.n > 0)
+    const long = some.reduce((n, g) => n + cols(badgeText(g, g.n)) + 1, 0) <= room
+    return some.map(g => {
+      const text = long ? badgeText(g, g.n) : ` ${g.mark}${g.n} `
+      return onBar && !HEADING_BADGE[g.key]?.bg
+        ? <Text key={`n-${g.key}`} color={PROJECT_BAR.fg}>{text}</Text> : badge(g, text, `n-${g.key}`)
+    })
+  }
+  // Badge, title, what the badge does not say, age, link. The title takes every column the others leave, and the
+  // third column's too when the row has nothing for it.
+  const badgeW = Math.max(...(byProject ? model.projects ?? [] : []).flatMap(b => b.groups).map(g => cols(badgeText(g))), 0)
+  const refW = avail >= 112 ? 18 : 0
+  const restW = avail - badgeW - 1 - 6 - (refW && refW + 2)
+  const infoW = restW - 22 < 20 ? 0 : avail >= 120 ? 34 : 20
+  const itemRow = (g: ProjectGroup, x: ProjectItem) => {
+    const apr = x.kind === 'approval' ? model.approvals.find(a => a.rid === x.id) : undefined
+    if (apr) return aprCard(apr)  // the request, its evidence and the allow / deny buttons
+    const dec = decItems.find(d => d.id === x.id)
+    const info = infoW ? oneLine(x.info ?? x.state) : ''
+    const titleW = info ? restW - infoW - 2 : restW
+    const title = oneLine(x.title)
+    const strong = !!HEADING_BADGE[g.key]?.strong
+    const line = [
+      <Text key="t" bold={strong}>{pad(title, titleW)}</Text>,
+      info ? <Text key="i" dimColor={!strong}>{`  ${pad(info, infoW)}`}</Text> : null,
+      <Text key="a" dimColor>{`  ${fmtAge(x.age_h).padStart(4)}`}</Text>,
+    ]
+    const press = dec ? () => update($, cardOpen, v => (v === x.id ? null : x.id))
+      : rows.some(r => r.id === x.unit) ? () => update($, selected, () => x.unit) : null
+    const ref = refW ? x.refs[0] : undefined
+    const more = x.refs.length > 1 ? ` +${x.refs.length - 1}` : ''
+    const whole = cols(title) <= titleW && title === oneLine(dec?.question)
+    return (
+      <Box key={`pi-${x.kind}-${x.id}`} flexDirection="column">
+        <Box flexDirection="row">
+          {badge(g, pad(badgeText(g), badgeW))}
+          <Text> </Text>
+          {press ? <Button key={`p:${x.kind}:${x.id}`} plain onPress={press}>{line}</Button> : <Text>{line}</Text>}
+          {ref && <Text>{'  '}{ref.url ? <Link href={ref.url} label={fitRef(ref.text, refW - cols(more))} /> : fitRef(ref.text, refW - cols(more))}{more}</Text>}
+        </Box>
+        {dec && cardSel === x.id && dec.detail(!whole)}
+      </Box>
+    )
+  }
+  const projectBlocks = !byProject ? null : [
+    <Box key="p-totals" flexDirection="row" flexWrap="wrap" columnGap={1} marginTop={1}>{counts(model.project_totals ?? [], Infinity)}</Box>,
+    ...(model.projects ?? []).map(b => {
+      const groups = repo === 'all' ? b.groups : b.groups
+        .map(g => ({ ...g, rows: g.rows.filter(x => rows.some(r => r.id === x.unit && keep(r))) }))
+        .map(g => ({ ...g, n: g.rows.length })).filter(g => g.n > 0)
+      if (repo !== 'all' && groups.length === 0) return null
+      const open = b.collapsed === toggled.includes(b.id)
+      const title = cols(b.title) > avail / 2 ? pad(b.title, Math.floor(avail / 2)).trimEnd() : b.title
+      const fold = (text: any) => (
+        <Button key={`fold:${b.id}`} plain onPress={() => update($, projectsToggled, v => (v.includes(b.id) ? v.filter(k => k !== b.id) : [...v, b.id]))}>
+          {text}
+        </Button>
+      )
+      const chips = counts(groups, avail - cols(title) - 4, open)
+      return (
+        <Box key={`p-${b.id}`} flexDirection="column" marginTop={open ? 1 : 0}>
+          {open ? (
+            <Box key={`bar-${b.id}`} flexDirection="row" justifyContent="space-between" width={avail} backgroundColor={PROJECT_BAR.bg}>
+              {fold(<Text bold color={PROJECT_BAR.fg} backgroundColor={PROJECT_BAR.bg}>{` ▾ ${title}`}</Text>)}
+              <Box flexDirection="row" flexShrink={0} columnGap={1}>{chips}</Box>
+            </Box>
+          ) : (
+            <Box flexDirection="row" columnGap={1}>{fold(<Text dimColor>{` ▸ ${title}`}</Text>)}{chips}</Box>
+          )}
+          {open && groups.flatMap(g => g.rows.map(x => itemRow(g, x)))}
+        </Box>
+      )
+    }),
+  ]
+  const nextRow = (n: NonNullable<BoardModel['next']>[number]) => (
+    <Box key={`next-${n.unit}`}>
+      <Text>
+        {' '}
+        {cells(nextCols, {
+          unit: n.unit, repo: { t: (n.repo ?? '-').split('/').pop()!, dim: true }, title: oneLine(n.title || n.unit),
+          pri: n.priority == null ? { t: '—', dim: true } : `P${n.priority}`, age: ageOf(n.created),
+        })}
+      </Text>
+    </Box>
+  )
 
-    const inv = model.inventory
-    const invAll = Object.entries(inv?.repos ?? {}).filter(([name]) => repo === 'all' || name === repo)
-    const invRepos = invAll.map(([n, its]) => [n, its.filter(it => it.kind !== 'pr')] as const).filter(([, its]) => its.length > 0)
-    const prRows = prAll
-    const revMax = Math.max(0, ...(inv?.reviewers ?? []).map(x => x.mine ?? x.pending))
-    const barCols = layout(BAR_COLS, width, 6)
-    // Two columns stay for a reviewer's ⚠ after the bar.
-    const barW = Math.min(BAR_MAX, barCols[2]!.w - 2)
-    const barRow = (key: string, label: string, n: number, max: number, color: string, warn = false) => (
-      <Box key={`bar-${key}`}>
+  const inv = model.inventory
+  const invAll = Object.entries(inv?.repos ?? {}).filter(([name]) => repo === 'all' || name === repo)
+  const invRepos = invAll.map(([n, its]) => [n, its.filter(it => it.kind !== 'pr')] as const).filter(([, its]) => its.length > 0)
+  const prRows = prAll
+  const revMax = Math.max(0, ...(inv?.reviewers ?? []).map(x => x.mine ?? x.pending))
+  const barCols = layout(BAR_COLS, width, 6)
+  // Two columns stay for a reviewer's ⚠ after the bar.
+  const barW = Math.min(BAR_MAX, barCols[2]!.w - 2)
+  const barRow = (key: string, label: string, n: number, max: number, color: string, warn = false) => (
+    <Box key={`bar-${key}`}>
+      <Text>
+        {' '}
+        {cells(barCols, {
+          label, n: { t: String(n).padStart(3), bold: warn },
+          bar: { t: bar(n, max, barW), color, sub: warn ? ICONS[glyphs].warn : '', subColor: color },
+        })}
+      </Text>
+    </Box>
+  )
+  // 내 의뢰 (the owner's PRs asking this person) is the bar; 참고 (their other direct requests) trails it, dim.
+  const revW = Math.max(4, barW - 9)
+  const revRow = (x: ReviewerLoad) => {
+    const color = x.warn ? levelColor('warn') : PASTEL.stock.bar
+    return (
+      <Box key={`bar-rev-${x.login}`}>
         <Text>
           {' '}
           {cells(barCols, {
-            label, n: { t: String(n).padStart(3), bold: warn },
-            bar: { t: bar(n, max, barW), color, sub: warn ? ICONS[glyphs].warn : '', subColor: color },
+            label: x.login, n: { t: String(x.mine ?? x.pending).padStart(3), bold: x.warn },
+            bar: { t: bar(x.mine ?? x.pending, revMax, revW), color,
+                   sub: `${x.warn ? ICONS[glyphs].warn + ' ' : ''}${t('reviewer_others', { n: x.others ?? '-' })}`,
+                   subColor: x.warn ? color : undefined },
           })}
         </Text>
       </Box>
     )
-    // 내 의뢰 (the owner's PRs asking this person) is the bar; 참고 (their other direct requests) trails it, dim.
-    const revW = Math.max(4, barW - 9)
-    const revRow = (x: ReviewerLoad) => {
-      const color = x.warn ? levelColor('warn') : PASTEL.stock.bar
-      return (
-        <Box key={`bar-rev-${x.login}`}>
-          <Text>
-            {' '}
-            {cells(barCols, {
-              label: x.login, n: { t: String(x.mine ?? x.pending).padStart(3), bold: x.warn },
-              bar: { t: bar(x.mine ?? x.pending, revMax, revW), color,
-                     sub: `${x.warn ? ICONS[glyphs].warn + ' ' : ''}${t('reviewer_others', { n: x.others ?? '-' })}`,
-                     subColor: x.warn ? color : undefined },
-            })}
-          </Text>
-        </Box>
-      )
-    }
-    const invRow = (name: string) => (it: InventoryItem, i: number) => {
-      const num = it.kind === 'pr' ? it.ref.split('#').pop() : null
-      const base = it.ref.split('/').filter(Boolean).pop()
-      const ref = it.kind === 'pr' ? `#${num} ${it.title ?? it.unit ?? ''}` :
-        it.kind === 'worktree' && it.unit && base === it.unit ? it.unit : shortPath(it.ref)
-      const st: Cell = it.kind === 'pr'
-        ? staleCell(ghCell(glyphs, it.gh ?? ghOfStage(it.stage), it.gh_review, wordOf(t, 'prstate', it.stage), false, t), it.stale)
-        : it.kind === 'branch'
-          ? it.gh ? ghCell(glyphs, it.gh, it.gh_review, `${wordOf(t, 'gh', it.gh) ?? it.gh} ${it.pr ? '#' + it.pr.split('#').pop() : ''}`.trim(), false, t) : { t: t('no_pr'), dim: true }
-          : wtState(it, t) ?? { t: wordOf(t, 'waiton', it.waits_on) ?? (it.waits_on ?? '—') }
-      if (it.kind === 'branch' && typeof st === 'object' && it.ahead) st.sub = `${st.sub ? st.sub + ' ' : ''}+${it.ahead}`
-      // A branch's (or worktree's) PR opens from the row: its state cell links to it, the row's press opens it.
-      const url = it.kind !== 'pr' && it.pr ? prHref(it.pr, repos, it.url, name) : undefined
-      // The ref cell is the link (the state cell keeps GitHub's colours); a worktree also names its PR's number.
-      const stc: Cell = url && it.kind === 'worktree' && typeof st === 'object'
-        ? { ...st, sub: `${st.sub ? st.sub + ' ' : ''}#${it.pr!.split('#').pop()}` } : st
-      return linkedLine(`inv-${it.ref}-${i}`, invCols, { kind: invKind(glyphs, it.kind, it.stage, t), ref: url ? { t: ref, href: url } : ref, age: ageCell(it.age_h), st: stc }, url)
-    }
-    const escRow = (x: Escalation) => (
-      <Box key={`esc-${x.id}`} flexDirection="column">
-        <Button key={`esc:${x.id}`} plain onPress={() => update($, escOpen, v => (v === x.id ? null : x.id))}>
-          {' '}
-          {cells(escCols, { kind: { t: x.kind, bold: true }, unit: x.unit ?? '-', text: shortPaths(x.text).replace(/\s+/g, ' ') })}
-        </Button>
-        {escSel === x.id && <Hang depth={1}><Text dimColor>{shortPaths(x.text)}</Text></Hang>}
-      </Box>
-    )
-    // 인계: the 08:00 snapshot as sections of `unit — one line`; 결정 대기 is board.py's live count, never the
-    // snapshot's. A line opens its unit's detail, where the full text lives; the raw markdown is never drawn.
-    const handover = (ho: Handover) => {
-      const meta = [ho.at && t('handover_at', { at: ho.at }), ho.changes ? t('handover_changes', { n: ho.changes }) : null].filter(Boolean).join(' · ')
-      return (
-        <Section key="handover" tone="others" title={meta ? t('handover_title', { meta }) : t('handover')}>
-          {(ho.sections ?? []).map(sec => (
-            <Box key={`ho-${sec.title}`} flexDirection="column">
-              <Text bold>
-                {' '}
-                {sec.title} <Text dimColor>{sec.live ? t('handover_live', { n: sec.count }) : String(sec.count)}</Text>
-              </Text>
-              {sec.items.map((x, i) => (
-                <Button key={`ho:${sec.title}:${i}`} plain onPress={() => x.unit && update($, selected, () => x.unit)}>
-                  {'   '}
-                  {x.unit ? <Text bold>{x.unit}</Text> : null}
-                  {x.unit ? <Text dimColor>{' — '}</Text> : null}
-                  {oneLine(x.line)}
-                </Button>
-              ))}
-              {sec.link === 'pr' && (
-                <Button key={`ho:${sec.title}:more`} plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
-                  {'   '}
-                  {sec.more ? <Text dimColor>{t('more_n', { n: sec.more })} · </Text> : null}
-                  <Text color="suggestion">{t('pr_tab_all')}</Text>
-                </Button>
-              )}
-            </Box>
-          ))}
-        </Section>
-      )
-    }
-    const near = model.escalations.filter(x => x.kind === 'nearmiss')
-    const loud = model.escalations.filter(x => x.kind !== 'nearmiss')
-    const prCols = layout(PR_COLS(t), width)
-    const prSum = prSummaryOf(model, prRows, t)
-    const blocks = repoBlocksOf(model, prAll, t).filter(x => repo === 'all' || x.repo === repo)
-    const bucketMax = Math.max(0, ...prSum.buckets.map(x => x.n))
-    // A PR row: the ref and the unit are OSC 8 links (cmd+click opens GitHub / Jira); the title is a button whose
-    // Enter or click opens the PR with `open`. A Button holds only Text, so the links sit in the Text around it.
-    const prRow = (p: PrTabRow) => {
-      const refW = prCols.find(c => c.k === 'ref')?.w ?? 16
-      const icon = gitIcon(glyphs, 'pr')
-      const short = p.short ?? p.ref.split('/').pop()!
-      const url = prHref(p.ref, repos, p.url)
-      const vals: Record<string, Exclude<Cell, string>> = {
-        ref: { t: icon + fitRef(short, refW - cols(icon)), href: url },
-        title: { t: oneLine(p.title || p.unit || '') },
-        unit: { t: p.unit ?? '-', dim: !p.unit_url, href: openable(p.unit_url) ? p.unit_url! : undefined },
-        st: staleCell(ghCell(glyphs, p.gh ?? ghOfStage(p.state), p.gh_review, p.state_ko, true, t), p.stale),
-        rev: { t: p.reviewer, bold: p.reviewer !== '-', sub: (p.reviewer_auto ?? []).join(', ') },
-        age: ageCell(p.age_h),
-        act: { t: p.action, sub: `(${p.who_ko})` },
-      }
-      return linkedLine(`pr-${p.ref}`, prCols, vals, url, `open:${p.ref}`)
-    }
-    const prTab = (
-      <Section key="pr-tab" tone="stock" title={`PR (${prRows.length})`}>
-        <Box key="pr-sum"><Text bold> {prSum.text}{prSum.stale ? <Text color="warning"> · {t('stale_n', { n: prSum.stale })}</Text> : null}</Text></Box>
-        {prSum.buckets.map(x => barRow(`stage-${x.key}`, x.label, x.n, bucketMax, PASTEL.stock.bar))}
-        {(inv?.reviewers ?? []).length > 0 && <Text key="rev-head" bold> {t('reviewer_load')}</Text>}
-        {(inv?.reviewers ?? []).length > 0 && <Text key="rev-legend" dimColor>   {t('reviewer_legend')}</Text>}
-        {(inv?.reviewers ?? []).map(revRow)}
-        {prRows.length === 0 && <Text dimColor> -</Text>}
-        {blocks.filter(x => prRows.some(p => p.ref.startsWith(`${x.repo}#`))).map(x => (
-          <Box key={`prblock-${x.repo}`} flexDirection="column">
-            {repoHead(x, 'pr')}
-            <Head k={`pr-${x.repo}`} cs={prCols} />
-            {prRows.filter(p => p.ref.startsWith(`${x.repo}#`)).map(prRow)}
+  }
+  const invRow = (name: string) => (it: InventoryItem, i: number) => {
+    const num = it.kind === 'pr' ? it.ref.split('#').pop() : null
+    const base = it.ref.split('/').filter(Boolean).pop()
+    const ref = it.kind === 'pr' ? `#${num} ${it.title ?? it.unit ?? ''}` :
+      it.kind === 'worktree' && it.unit && base === it.unit ? it.unit : shortPath(it.ref)
+    const st: Cell = it.kind === 'pr'
+      ? staleCell(ghCell(glyphs, it.gh ?? ghOfStage(it.stage), it.gh_review, wordOf(t, 'prstate', it.stage), false, t), it.stale)
+      : it.kind === 'branch'
+        ? it.gh ? ghCell(glyphs, it.gh, it.gh_review, `${wordOf(t, 'gh', it.gh) ?? it.gh} ${it.pr ? '#' + it.pr.split('#').pop() : ''}`.trim(), false, t) : { t: t('no_pr'), dim: true }
+        : wtState(it, t) ?? { t: wordOf(t, 'waiton', it.waits_on) ?? (it.waits_on ?? '—') }
+    if (it.kind === 'branch' && typeof st === 'object' && it.ahead) st.sub = `${st.sub ? st.sub + ' ' : ''}+${it.ahead}`
+    // A branch's (or worktree's) PR opens from the row: its state cell links to it, the row's press opens it.
+    const url = it.kind !== 'pr' && it.pr ? prHref(it.pr, repos, it.url, name) : undefined
+    // The ref cell is the link (the state cell keeps GitHub's colours); a worktree also names its PR's number.
+    const stc: Cell = url && it.kind === 'worktree' && typeof st === 'object'
+      ? { ...st, sub: `${st.sub ? st.sub + ' ' : ''}#${it.pr!.split('#').pop()}` } : st
+    return linkedLine(`inv-${it.ref}-${i}`, invCols, { kind: invKind(glyphs, it.kind, it.stage, t), ref: url ? { t: ref, href: url } : ref, age: ageCell(it.age_h), st: stc }, url)
+  }
+  const escRow = (x: Escalation) => (
+    <Box key={`esc-${x.id}`} flexDirection="column">
+      <Button key={`esc:${x.id}`} plain onPress={() => update($, escOpen, v => (v === x.id ? null : x.id))}>
+        {' '}
+        {cells(escCols, { kind: { t: x.kind, bold: true }, unit: x.unit ?? '-', text: shortPaths(x.text).replace(/\s+/g, ' ') })}
+      </Button>
+      {escSel === x.id && <Hang depth={1}><Text dimColor>{shortPaths(x.text)}</Text></Hang>}
+    </Box>
+  )
+  // 인계: the 08:00 snapshot as sections of `unit — one line`; 결정 대기 is board.py's live count, never the
+  // snapshot's. A line opens its unit's detail, where the full text lives; the raw markdown is never drawn.
+  const handover = (ho: Handover) => {
+    const meta = [ho.at && t('handover_at', { at: ho.at }), ho.changes ? t('handover_changes', { n: ho.changes }) : null].filter(Boolean).join(' · ')
+    return (
+      <Section key="handover" tone="others" title={meta ? t('handover_title', { meta }) : t('handover')}>
+        {(ho.sections ?? []).map(sec => (
+          <Box key={`ho-${sec.title}`} flexDirection="column">
+            <Text bold>
+              {' '}
+              {sec.title} <Text dimColor>{sec.live ? t('handover_live', { n: sec.count }) : String(sec.count)}</Text>
+            </Text>
+            {sec.items.map((x, i) => (
+              <Button key={`ho:${sec.title}:${i}`} plain onPress={() => x.unit && update($, selected, () => x.unit)}>
+                {'   '}
+                {x.unit ? <Text bold>{x.unit}</Text> : null}
+                {x.unit ? <Text dimColor>{' — '}</Text> : null}
+                {oneLine(x.line)}
+              </Button>
+            ))}
+            {sec.link === 'pr' && (
+              <Button key={`ho:${sec.title}:more`} plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
+                {'   '}
+                {sec.more ? <Text dimColor>{t('more_n', { n: sec.more })} · </Text> : null}
+                <Text color="suggestion">{t('pr_tab_all')}</Text>
+              </Button>
+            )}
           </Box>
         ))}
       </Section>
     )
-    const mon = model.monitor
-    // The project view draws the owner's requests as items of their project; the foreman's stay in their section.
-    const approvals = model.approvals.filter(a => !byProject || (a.tier ?? 0) < 3)
-    const tiles: Tile[] = met?.tiles ?? []
-    const setHours = async (hrs: Hours) => {
-      await update($, loadHours, () => hrs)
-      await loadMetrics($, hrs)
+  }
+  const near = model.escalations.filter(x => x.kind === 'nearmiss')
+  const loud = model.escalations.filter(x => x.kind !== 'nearmiss')
+  const prCols = layout(PR_COLS(t), width)
+  const prSum = prSummaryOf(model, prRows, t)
+  const blocks = repoBlocksOf(model, prAll, t).filter(x => repo === 'all' || x.repo === repo)
+  const bucketMax = Math.max(0, ...prSum.buckets.map(x => x.n))
+  // A PR row: the ref and the unit are OSC 8 links (cmd+click opens GitHub / Jira); the title is a button whose
+  // Enter or click opens the PR with `open`. A Button holds only Text, so the links sit in the Text around it.
+  const prRow = (p: PrTabRow) => {
+    const refW = prCols.find(c => c.k === 'ref')?.w ?? 16
+    const icon = gitIcon(glyphs, 'pr')
+    const short = p.short ?? p.ref.split('/').pop()!
+    const url = prHref(p.ref, repos, p.url)
+    const vals: Record<string, Exclude<Cell, string>> = {
+      ref: { t: icon + fitRef(short, refW - cols(icon)), href: url },
+      title: { t: oneLine(p.title || p.unit || '') },
+      unit: { t: p.unit ?? '-', dim: !p.unit_url, href: openable(p.unit_url) ? p.unit_url! : undefined },
+      st: staleCell(ghCell(glyphs, p.gh ?? ghOfStage(p.state), p.gh_review, p.state_ko, true, t), p.stale),
+      rev: { t: p.reviewer, bold: p.reviewer !== '-', sub: (p.reviewer_auto ?? []).join(', ') },
+      age: ageCell(p.age_h),
+      act: { t: p.action, sub: `(${p.who_ko})` },
     }
-
-    const pcLoad = mon && (
-          <Section tone={LEVEL_TONE[mon.status] ?? 'alarm'} title={t('pc_load', { level: wordOf(t, 'level', mon.status) ?? mon.status })}>
-            <Box key="pc-body" flexDirection="column" paddingLeft={1}>
-            <Box flexDirection="row" gap={1}>
-              {([3, 6, 24] as const).map(x => (
-                  <Button key={`hours:${x}`} plain onPress={() => setHours(x)}>
-                    <Text bold={hours === x} dimColor={hours !== x}>{hours === x ? `[${x}h]` : `${x}h`}</Text>
-                  </Button>
-                ))}
-              {mon.last_sample_age_s != null && <Text dimColor>{t('sample_age', { n: mon.last_sample_age_s })}</Text>}
-            </Box>
-            {tiles.length === 0 && <Text dimColor>{t('metrics_loading')}</Text>}
-            {// The section's bar, indent and the rows' leading column take three of the pane's columns.
-              chunk(tiles, tileColumns((e.props.bodyColumns ?? 0) - 3 - RIGHT_MARGIN, tiles.length)).map((line, li) => (
-                <Box key={`tiles-${li}`} flexDirection="row" gap={TILE_GAP}>
-                  {line.map(tile => (
-                    <Box key={`tile-${tile.name}`} flexDirection="column" width={TILE_W} flexShrink={0}>
-                      <Text>
-                        {pad(tileLabel(t, tile.name), 9)} {pad(tileValue(tile.name, tile.value, t, tile.extra), 10)}{' '}
-                        <Text bold color={levelColor(tile.status)}>
-                          {wordOf(t, 'level', tile.status) ?? '-'}
-                        </Text>
-                      </Text>
-                      <Text dimColor>
-                        {tile.peak != null ? `${tile.worse === 'low' ? 'low' : 'peak'} ${tile.peak} ${hhmm(tile.peak_ts)}` : ' '}
-                      </Text>
-                      <Text>
-                        {runs(tile.glyphs ?? '', tile.levels ?? []).map(r => (
-                          <Text color={r.lv ? levelColor(r.lv) : undefined} dimColor={!r.lv}>
-                            {r.s}
-                          </Text>
-                        ))}
-                      </Text>
-                    </Box>
-                  ))}
-                </Box>
-              ))}
-            {mon.leads && (
-              <Text>
-                {t('leads', { live: mon.leads.live, cap: mon.leads.cap })}{' '}
-                <Text bold color={mon.leads.launch ? levelColor('ok') : levelColor('danger')}>
-                  {mon.leads.launch ? t('launch_allowed') : t('launch_held')}
-                </Text>
-              </Text>
-            )}
-            {mon.collecting ? (
-              met && <Text dimColor>{t('metrics_note', { min: met.bucket_min, n: met.samples })}</Text>
-            ) : (
-              <Box flexDirection="column">
-                <Text bold color="error">{t('collect_stopped')}</Text>
-                <Text dimColor>{t('collect_restart', { at: hhmm(mon.last_ts) })}</Text>
-              </Box>
-            )}
-            </Box>
-          </Section>
-    )
-
-    return (
-      <Box flexDirection="column">
-        {andon}
-        {stallBanner}
-        {titleRow(false)}
-        <Box key="tabs" flexDirection="row" gap={1}>
-          <Button key="view:project" plain onPress={() => update($, viewAtom, () => 'project' as View)}>
-            <Text bold={view === 'project'} dimColor={view !== 'project'}>{t('tab_project')}</Text>
-          </Button>
-          <Button key="view:status" plain onPress={() => update($, viewAtom, () => 'status' as View)}>
-            <Text bold={view === 'status'} dimColor={view !== 'status'}>{t('tab_status')}</Text>
-          </Button>
-          <Button key="view:repo" plain onPress={() => update($, viewAtom, () => 'repo' as View)}>
-            <Text bold={view === 'repo'} dimColor={view !== 'repo'}>{t('tab_repo')}</Text>
-          </Button>
-          <Button key="view:pr" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
-            <Text bold={view === 'pr'} dimColor={view !== 'pr'}>PR ({prRows.length})</Text>
-          </Button>
-          <Text dimColor>|</Text>
-          {tabs.shown.map(n => (
-            <Button key={`repo:${n}`} plain onPress={() => update($, repoAtom, () => n)}>
-              {n === 'all'
-                ? <Text bold={repo === n} dimColor={repo !== n}>{tabs.label(n)}</Text>
-                : <Text bold={repo === n} color={repoAccent(n, model.repo_accents).fg} backgroundColor={repoAccent(n, model.repo_accents).bg}>{repo === n ? `[${tabs.label(n)}]` : tabs.label(n)}</Text>}
-            </Button>
-          ))}
-          {tabs.more > 0 && <Text key="tabs-more" dimColor>+{tabs.more}</Text>}
+    return linkedLine(`pr-${p.ref}`, prCols, vals, url, `open:${p.ref}`)
+  }
+  const prTab = (
+    <Section key="pr-tab" tone="stock" title={`PR (${prRows.length})`}>
+      <Box key="pr-sum"><Text bold> {prSum.text}{prSum.stale ? <Text color="warning"> · {t('stale_n', { n: prSum.stale })}</Text> : null}</Text></Box>
+      {prSum.buckets.map(x => barRow(`stage-${x.key}`, x.label, x.n, bucketMax, PASTEL.stock.bar))}
+      {(inv?.reviewers ?? []).length > 0 && <Text key="rev-head" bold> {t('reviewer_load')}</Text>}
+      {(inv?.reviewers ?? []).length > 0 && <Text key="rev-legend" dimColor>   {t('reviewer_legend')}</Text>}
+      {(inv?.reviewers ?? []).map(revRow)}
+      {prRows.length === 0 && <Text dimColor> -</Text>}
+      {blocks.filter(x => prRows.some(p => p.ref.startsWith(`${x.repo}#`))).map(x => (
+        <Box key={`prblock-${x.repo}`} flexDirection="column">
+          {repoHead(x, 'pr')}
+          <Head k={`pr-${x.repo}`} cs={prCols} />
+          {prRows.filter(p => p.ref.startsWith(`${x.repo}#`)).map(prRow)}
         </Box>
-        {view === 'pr' && prTab}
-        {!byProject && view !== 'pr' && pcLoad}
-        {view !== 'pr' && (
-        <Box key="main-tab" flexDirection="column">
-        {byProject && status}
-        {projectBlocks}
-        {decisionsOpen > 0 && !byProject && (
-          <Section tone="decide" title={t('sec_decisions', { n: decisionsOpen })}>
-            {table('dec', width, [t('th_unit'), t('th_question'), t('th_age')], decItems.map((x): TCell[] => [x.unit ? shortUnit(x.unit) : '-', oneLine(x.q), ageOf(x.ts).t]), 1,
-              { keys: decItems.map(x => `dec:${x.id}`), on: i => update($, cardOpen, v => (v === decItems[i]!.id ? null : decItems[i]!.id)) })}
-            {decOpen && decOpen.detail()}
-          </Section>
-        )}
-        {(model.releases ?? []).length > 0 && !byProject && (
-          <Section tone="run" title={t('sec_releases', { n: model.releases!.length })}>
-            {table('rel', width, [t('th_unit'), t('th_stage'), 'PR', t('th_tag')], model.releases!.map((x): TCell[] =>
-              [shortUnit(x.unit), x.stage_ko, String(x.prs.length), x.tag ?? '-']), 1)}
-          </Section>
-        )}
-        {approvals.length > 0 && (
-          <Section tone="approve" title={t('sec_approvals', { n: approvals.length })}>
-            {approvals.filter(a => (a.tier ?? 0) >= 3).map(aprCard)}
-            {approvals.some(a => (a.tier ?? 0) < 3) && <Head k="apr" cs={aprCols} />}
-            {approvals.filter(a => (a.tier ?? 0) < 3).map(aprRow)}
-          </Section>
-        )}
-        {!byProject && status}
-        {(model.next ?? []).length > 0 && (
-          <Section tone="next" title={t('sec_next')}>
-            <Head k="next" cs={nextCols} />
-            {(model.next ?? []).map(nextRow)}
-          </Section>
-        )}
-        {model.escalations.length > 0 && (
-          <Section tone="caution" title={t('sec_escalations', { n: model.escalations.length })}>
-            <Head k="esc" cs={escCols} />
-            {loud.slice(0, 8).map(escRow)}
-            {near.length > 1 && (
-              <Button key="esc:nearmiss" plain onPress={() => update($, nearOpen, v => !v)}>
-                {' '}
-                {cells(escCols, {
-                  kind: { t: 'nearmiss', bold: true }, unit: near[0]!.unit ?? '-',
-                  text: { t: t('nearmiss_summary', { n: near.length, unit: near[0]!.unit ?? '-' }), sub: nearUnfold ? t('fold_less') : t('unfold_enter') },
-                })}
-              </Button>
-            )}
-            {(near.length === 1 || nearUnfold) && near.map(escRow)}
-          </Section>
-        )}
-        {units}
-        {(invRepos.length > 0 || prRows.length > 0) && (
-          <Section tone="stock" title={t('sec_inventory')}>
-            {prRows.length > 0 && (
-              <Button key="pr-pointer" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
-                {' '}{prSum.text} · <Text color="suggestion">{t('pr_tab_view')}</Text>
-              </Button>
-            )}
-            {invRepos.map(([name, items]) => (
-              <Box key={`inv-${name}`} flexDirection="column">
-                {repoHead(blocks.find(x => x.repo === name) ?? repoBlocksOf({ ...model, repo_blocks: undefined }, [], t).find(x => x.repo === name)!, 'inv')}
-                <Head k={`inv-${name}`} cs={invCols} />
-                {items.map(invRow(name))}
+      ))}
+    </Section>
+  )
+  const mon = model.monitor
+  // The project view draws the owner's requests as items of their project; the foreman's stay in their section.
+  const approvals = model.approvals.filter(a => !byProject || (a.tier ?? 0) < 3)
+  const tiles: Tile[] = met?.tiles ?? []
+  const setHours = async (hrs: Hours) => {
+    await update($, loadHours, () => hrs)
+    await loadMetrics($, hrs)
+  }
+
+  const pcLoad = mon && (
+        <Section tone={LEVEL_TONE[mon.status] ?? 'alarm'} title={t('pc_load', { level: wordOf(t, 'level', mon.status) ?? mon.status })}>
+          <Box key="pc-body" flexDirection="column" paddingLeft={1}>
+          <Box flexDirection="row" gap={1}>
+            {([3, 6, 24] as const).map(x => (
+                <Button key={`hours:${x}`} plain onPress={() => setHours(x)}>
+                  <Text bold={hours === x} dimColor={hours !== x}>{hours === x ? `[${x}h]` : `${x}h`}</Text>
+                </Button>
+              ))}
+            {mon.last_sample_age_s != null && <Text dimColor>{t('sample_age', { n: mon.last_sample_age_s })}</Text>}
+          </Box>
+          {tiles.length === 0 && <Text dimColor>{t('metrics_loading')}</Text>}
+          {// The section's bar, indent and the rows' leading column take three of the pane's columns.
+            chunk(tiles, tileColumns((e.props.bodyColumns ?? 0) - 3 - RIGHT_MARGIN, tiles.length)).map((line, li) => (
+              <Box key={`tiles-${li}`} flexDirection="row" gap={TILE_GAP}>
+                {line.map(tile => (
+                  <Box key={`tile-${tile.name}`} flexDirection="column" width={TILE_W} flexShrink={0}>
+                    <Text>
+                      {pad(tileLabel(t, tile.name), 9)} {pad(tileValue(tile.name, tile.value, t, tile.extra), 10)}{' '}
+                      <Text bold color={levelColor(tile.status)}>
+                        {wordOf(t, 'level', tile.status) ?? '-'}
+                      </Text>
+                    </Text>
+                    <Text dimColor>
+                      {tile.peak != null ? `${tile.worse === 'low' ? 'low' : 'peak'} ${tile.peak} ${hhmm(tile.peak_ts)}` : ' '}
+                    </Text>
+                    <Text>
+                      {runs(tile.glyphs ?? '', tile.levels ?? []).map(r => (
+                        <Text color={r.lv ? levelColor(r.lv) : undefined} dimColor={!r.lv}>
+                          {r.s}
+                        </Text>
+                      ))}
+                    </Text>
+                  </Box>
+                ))}
               </Box>
             ))}
-          </Section>
-        )}
-        {model.handover?.text && handover(model.handover)}
-        {model.kaizen && (
-          <Section key="kaizen" tone="done" title={t('sec_kaizen', { at: model.kaizen.at ?? '-' })}>
-            {model.kaizen.lines.map((x, i) =>
-              x.head ? <Text key={`kz-${i}`} bold>{' '}{x.text}</Text> : <Text key={`kz-${i}`}>{'   • '}{oneLine(x.text)}</Text>)}
-          </Section>
-        )}
-        {byProject && pcLoad}
-        {model.intake_status && <Text dimColor>{t('intake_line', { ...model.intake_status })}</Text>}
-        </Box>
-        )}
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          {model.foreman_restart && <Text color="warning">{t('foreman_restart')} ({model.foreman_stop ?? 'claude stop foreman'})</Text>}
-          <Text dimColor>{t('updated_legend', { at: model.generated.slice(11, 19) })}</Text>
-          <Button key="refresh" plain dimColor onPress={() => refresh($)}>
-            {t('refresh')}
+          {mon.leads && (
+            <Text>
+              {t('leads', { live: mon.leads.live, cap: mon.leads.cap })}{' '}
+              <Text bold color={mon.leads.launch ? levelColor('ok') : levelColor('danger')}>
+                {mon.leads.launch ? t('launch_allowed') : t('launch_held')}
+              </Text>
+            </Text>
+          )}
+          {mon.collecting ? (
+            met && <Text dimColor>{t('metrics_note', { min: met.bucket_min, n: met.samples })}</Text>
+          ) : (
+            <Box flexDirection="column">
+              <Text bold color="error">{t('collect_stopped')}</Text>
+              <Text dimColor>{t('collect_restart', { at: hhmm(mon.last_ts) })}</Text>
+            </Box>
+          )}
+          </Box>
+        </Section>
+  )
+
+  return (
+    <Box flexDirection="column">
+      {andon}
+      {stallBanner}
+      {titleRow(false)}
+      <Box key="tabs" flexDirection="row" gap={1}>
+        <Button key="view:project" plain onPress={() => update($, viewAtom, () => 'project' as View)}>
+          <Text bold={view === 'project'} dimColor={view !== 'project'}>{t('tab_project')}</Text>
+        </Button>
+        <Button key="view:status" plain onPress={() => update($, viewAtom, () => 'status' as View)}>
+          <Text bold={view === 'status'} dimColor={view !== 'status'}>{t('tab_status')}</Text>
+        </Button>
+        <Button key="view:repo" plain onPress={() => update($, viewAtom, () => 'repo' as View)}>
+          <Text bold={view === 'repo'} dimColor={view !== 'repo'}>{t('tab_repo')}</Text>
+        </Button>
+        <Button key="view:pr" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
+          <Text bold={view === 'pr'} dimColor={view !== 'pr'}>PR ({prRows.length})</Text>
+        </Button>
+        <Text dimColor>|</Text>
+        {tabs.shown.map(n => (
+          <Button key={`repo:${n}`} plain onPress={() => update($, repoAtom, () => n)}>
+            {n === 'all'
+              ? <Text bold={repo === n} dimColor={repo !== n}>{tabs.label(n)}</Text>
+              : <Text bold={repo === n} color={repoAccent(n, model.repo_accents).fg} backgroundColor={repoAccent(n, model.repo_accents).bg}>{repo === n ? `[${tabs.label(n)}]` : tabs.label(n)}</Text>}
           </Button>
-        </Box>
+        ))}
+        {tabs.more > 0 && <Text key="tabs-more" dimColor>+{tabs.more}</Text>}
       </Box>
-    )
-  })
+      {view === 'pr' && prTab}
+      {!byProject && view !== 'pr' && pcLoad}
+      {view !== 'pr' && (
+      <Box key="main-tab" flexDirection="column">
+      {byProject && status}
+      {projectBlocks}
+      {decisionsOpen > 0 && !byProject && (
+        <Section tone="decide" title={t('sec_decisions', { n: decisionsOpen })}>
+          {table('dec', width, [t('th_unit'), t('th_question'), t('th_age')], decItems.map((x): TCell[] => [x.unit ? shortUnit(x.unit) : '-', oneLine(x.q), ageOf(x.ts).t]), 1,
+            { keys: decItems.map(x => `dec:${x.id}`), on: i => update($, cardOpen, v => (v === decItems[i]!.id ? null : decItems[i]!.id)) })}
+          {decOpen && decOpen.detail()}
+        </Section>
+      )}
+      {(model.releases ?? []).length > 0 && !byProject && (
+        <Section tone="run" title={t('sec_releases', { n: model.releases!.length })}>
+          {table('rel', width, [t('th_unit'), t('th_stage'), 'PR', t('th_tag')], model.releases!.map((x): TCell[] =>
+            [shortUnit(x.unit), x.stage_ko, String(x.prs.length), x.tag ?? '-']), 1)}
+        </Section>
+      )}
+      {approvals.length > 0 && (
+        <Section tone="approve" title={t('sec_approvals', { n: approvals.length })}>
+          {approvals.filter(a => (a.tier ?? 0) >= 3).map(aprCard)}
+          {approvals.some(a => (a.tier ?? 0) < 3) && <Head k="apr" cs={aprCols} />}
+          {approvals.filter(a => (a.tier ?? 0) < 3).map(aprRow)}
+        </Section>
+      )}
+      {!byProject && status}
+      {(model.next ?? []).length > 0 && (
+        <Section tone="next" title={t('sec_next')}>
+          <Head k="next" cs={nextCols} />
+          {(model.next ?? []).map(nextRow)}
+        </Section>
+      )}
+      {model.escalations.length > 0 && (
+        <Section tone="caution" title={t('sec_escalations', { n: model.escalations.length })}>
+          <Head k="esc" cs={escCols} />
+          {loud.slice(0, 8).map(escRow)}
+          {near.length > 1 && (
+            <Button key="esc:nearmiss" plain onPress={() => update($, nearOpen, v => !v)}>
+              {' '}
+              {cells(escCols, {
+                kind: { t: 'nearmiss', bold: true }, unit: near[0]!.unit ?? '-',
+                text: { t: t('nearmiss_summary', { n: near.length, unit: near[0]!.unit ?? '-' }), sub: nearUnfold ? t('fold_less') : t('unfold_enter') },
+              })}
+            </Button>
+          )}
+          {(near.length === 1 || nearUnfold) && near.map(escRow)}
+        </Section>
+      )}
+      {units}
+      {(invRepos.length > 0 || prRows.length > 0) && (
+        <Section tone="stock" title={t('sec_inventory')}>
+          {prRows.length > 0 && (
+            <Button key="pr-pointer" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
+              {' '}{prSum.text} · <Text color="suggestion">{t('pr_tab_view')}</Text>
+            </Button>
+          )}
+          {invRepos.map(([name, items]) => (
+            <Box key={`inv-${name}`} flexDirection="column">
+              {repoHead(blocks.find(x => x.repo === name) ?? repoBlocksOf({ ...model, repo_blocks: undefined }, [], t).find(x => x.repo === name)!, 'inv')}
+              <Head k={`inv-${name}`} cs={invCols} />
+              {items.map(invRow(name))}
+            </Box>
+          ))}
+        </Section>
+      )}
+      {model.handover?.text && handover(model.handover)}
+      {model.kaizen && (
+        <Section key="kaizen" tone="done" title={t('sec_kaizen', { at: model.kaizen.at ?? '-' })}>
+          {model.kaizen.lines.map((x, i) =>
+            x.head ? <Text key={`kz-${i}`} bold>{' '}{x.text}</Text> : <Text key={`kz-${i}`}>{'   • '}{oneLine(x.text)}</Text>)}
+        </Section>
+      )}
+      {byProject && pcLoad}
+      {model.intake_status && <Text dimColor>{t('intake_line', { ...model.intake_status })}</Text>}
+      </Box>
+      )}
+      <Box flexDirection="row" gap={1} marginTop={1}>
+        {model.foreman_restart && <Text color="warning">{t('foreman_restart')} ({model.foreman_stop ?? 'claude stop foreman'})</Text>}
+        <Text dimColor>{t('updated_legend', { at: model.generated.slice(11, 19) })}</Text>
+        <Button key="refresh" plain dimColor onPress={() => refresh($)}>
+          {t('refresh')}
+        </Button>
+      </Box>
+    </Box>
+  )
 }

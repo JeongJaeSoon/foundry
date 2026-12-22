@@ -76,6 +76,8 @@ Linux.
 
 A new version of foundry applies only after you update the installed plugin, `claude plugin update foundry@foundry`
 (`foundry@local-foundry` when your marketplace has that name; `claude plugin list` shows it), and restart the sessions.
+In a session you keep open, the board pane can go blank or say it could not be drawn, because the session still runs the
+old pane on the new data: run `/reload-plugins`, close the pane with `/foundry-board close`, and open it with `/foundry-board`.
 
 The foreman's agent file has no `tools:` list, so it gets every tool and MCP server you enabled. A running session
 keeps the tool list it started with; to restart a running foreman after an upgrade: in the foreman, write its handoff (the

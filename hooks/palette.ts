@@ -45,12 +45,14 @@ export const STATUS_TONE: Record<string, Tone> = {
   cancelled: 'others',
 }
 
-// The project view's headings, in the theme's own named colours so each reads on light and dark: the owner's red and
-// orange, active blue, review feedback yellow, waiting for review purple, deploy cyan, other waits grey, done green.
-// Never the only sign: the heading's mark and label stand beside it. board.html has the same hues (board.py HEADING_*).
-export const HEADING_COLOR: Record<string, string> = {
-  decide: 'error', owner: 'claude', doing: 'suggestion', fixing: 'warning', review: 'merged', deploy: 'cyan',
-  wait: 'inactive', done: 'success',
+// The project view: a project's bar, and each heading as a badge (a mark and a word, so never colour alone). What the
+// owner has to act on is `strong`: a tone's dark shade behind its light one. Waiting and done have no background, so
+// they stay quiet. board.html has the same map (board.py HEADING_LIGHT / HEADING_DARK).
+export const PROJECT_BAR = { bg: PASTEL.others.fg, fg: PASTEL.others.bg }
+const strong = (t: Tone) => ({ bg: PASTEL[t].fg, fg: PASTEL[t].bg, strong: true })
+export const HEADING_BADGE: Record<string, { bg?: string; fg?: string; strong?: boolean }> = {
+  decide: strong('alarm'), owner: strong('owner'), doing: PASTEL.next, fixing: PASTEL.caution, review: PASTEL.decide,
+  deploy: PASTEL.stock, wait: {}, done: {},
 }
 
 // Timeline kinds: a note's leading `[report]` / `[lead]` / `intake` tag. Drawn on the terminal's own background,

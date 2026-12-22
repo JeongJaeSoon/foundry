@@ -35,7 +35,7 @@ class Labels(Mapping):
         return len(self._keys)
 
 
-SHA = re.compile(r"\b[0-9a-f]{12,40}\b")
+SHA = re.compile(r"\b(?=\d*[a-f])[0-9a-f]{12,40}\b")  # digits alone are a date or a tag, not a SHA
 HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
 SENT = re.compile(r"(?<=[.!?。])\s+")
 GREEN = ("success", "pass", "none")
@@ -171,6 +171,58 @@ def outline(text):
         out.append({"depth": 0, "text": f"{m.group(1)}: {lead}" if lead else m.group(1)})
         out += [{"depth": 1, "text": x} for x in items]
     return out
+
+
+OPTIONS_HEAD = re.compile(r"(?i)^(?:선택지|옵션|options?|choices|選択肢)\s*[:：]?$")
+REC_LINE = re.compile(r"(?i)^(?:추천|권장|recommend(?:ed|ation)?|推奨|おすすめ)\s*[:：]\s*(.+)$")
+
+
+def card_brief(d):
+    """An open card or ask with each thing said once, for the pane and board.html: {question, facts: [{depth, text}],
+    options: [{key, text, notes, pros, cons, recommended, why}]}. The question's text usually lists the options and the
+    recommendation again; those lines move into the option they are about. A line that matches no option stays a fact."""
+    ol = d.get("outline") or outline(d.get("question"))
+    question, rest = (ol[0]["text"], ol[1:]) if ol else (str(d.get("question") or ""), [])
+    many = lambda x: [str(y) for y in (x if isinstance(x, list) else [x]) if y]  # noqa: E731
+    opts = [{"key": str(o.get("key")), "text": "", "label": str(o.get("label") or ""), "notes": many([o.get("description"), o.get("preview")]),
+             "pros": many(o.get("pros")), "cons": many(o.get("cons")), "recommended": False, "why": None}
+            for o in d.get("options") or []]
+    by = {o["key"].lower(): o for o in opts}
+    keys = "|".join(re.escape(k) for k in sorted(by, key=len, reverse=True))
+    opt_line = re.compile(rf"(?i)^(?:(?:옵션|선택지|option|選択肢)\s*)?({keys})\s*[:：]\s*(.+)$") if keys else None
+    pick, why, facts, under = str(d.get("recommended") or "").lower(), None, [], None
+    for x in rest:
+        if under and x["depth"] > under[1]:
+            under[0]["notes"].append(x["text"])
+            continue
+        under = None
+        m = opt_line and opt_line.match(x["text"])
+        if m and not by[m[1].lower()]["text"]:
+            under = (by[m[1].lower()], x["depth"])
+            under[0]["text"] = m[2].strip()
+            continue
+        r = REC_LINE.match(x["text"]) if opts else None
+        k = re.match(rf"(?i)({keys})(?![\w-])", r[1]) if r else None
+        if k and pick in ("", k[1].lower()):
+            pick, why = k[1].lower(), r[1][k.end():].strip(" .,:·-—")
+            continue
+        facts.append(x)
+    if opts:
+        facts = [x for i, x in enumerate(facts) if not (OPTIONS_HEAD.match(x["text"]) and (
+            i + 1 == len(facts) or facts[i + 1]["depth"] <= x["depth"]))]
+    if why and why[0] == "(" and why[-1] == ")":
+        why = why[1:-1]
+    reason = str(d.get("reason") or "").strip()
+    why = " · ".join(dict.fromkeys(x for x in (why, reason) if x and (x == why or x not in (why or ""))))
+    said = " ".join([question, *(x["text"] for x in facts)])
+    for o in opts:
+        label = o.pop("label")
+        if label and label.lower() not in o["text"].lower():
+            o["text"] = f"{label} · {o['text']}" if o["text"] else label
+        o["notes"] = [n for n in dict.fromkeys(o["notes"]) if n not in o["text"] and n not in said]
+        if o["key"].lower() == pick:
+            o["recommended"], o["why"] = True, why or None
+    return {"question": question, "facts": facts, "options": opts}
 
 
 def outline_text(text, indent="  "):
@@ -768,6 +820,8 @@ def board(snap, m):
     for c in m.get("cards") or []:
         c["headline"] = headline(c, snap)
         c["detail_cmd"] = f"foundry decide show {c.get('id')}"
+    for c in (m.get("cards") or []) + (m.get("asks") or []):
+        c["brief"] = card_brief(c)
     for sec in m["sections"]:
         for r in sec["rows"]:
             r["view"] = unit_view(snap, r, t)
