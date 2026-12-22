@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import foundrylib as cl  # noqa: E402
 
-STATE = {"outbox": {}}
+STATE = {"outbox": {}, "unsent_sends": {}}
 KINDS = ("review-ask", "review-remind", "message", "report")
 CHANNEL_RE = re.compile(r"^[CDG][A-Z0-9]{8,}$")
 THREAD_RE = re.compile(r"^\d{10}\.\d{6}$")
@@ -67,13 +67,33 @@ def _op_posted(s, r, ts):
 
 
 def _op_unsent(s, r, ts):
-    o = s["outbox"].get(r.get("oid"))
+    if not r.get("oid"):  # a send with no outbox item: kept under its scheduled-message id, for the undo
+        kept = s.setdefault("unsent_sends", {})
+        kept[r["scheduled_id"]] = {"ts": ts, "by": r.get("by"), "quote": r.get("quote"), "sends": r.get("sends") or []}
+        for k in list(kept)[:max(0, len(kept) - KEEP)]:
+            kept.pop(k)
+        return
+    o = s["outbox"].get(r["oid"])
     if o and o["state"] == "sent":
-        o.update({"state": "unsent", "unsent": ts, "unsent_by": r.get("by"), "unsent_quote": r.get("quote")})
+        o.update({"state": "unsent", "unsent": ts, "unsent_by": r.get("by"), "unsent_quote": r.get("quote"),
+                  "unsent_sends": r.get("sends") or []})
+
+
+def _op_unsent_undone(s, r, ts):
+    if not r.get("oid"):
+        s.setdefault("unsent_sends", {}).pop(r["scheduled_id"], None)
+        return
+    o = s["outbox"].get(r["oid"])
+    if o and o["state"] == "unsent":
+        o.update({"state": "sent", "unsent_undone": ts, "unsent_undone_by": r.get("by"),
+                  "unsent_undone_quote": r.get("quote")})
+        for k in ("unsent", "unsent_by", "unsent_quote", "unsent_sends"):
+            o.pop(k, None)
 
 
 OPS = {"outbox.add": _op_add, "outbox.done": _op_close("sent"), "outbox.failed": _op_close("failed"),
-       "outbox.dropped": _op_close("dropped"), "outbox.posted": _op_posted, "outbox.unsent": _op_unsent}
+       "outbox.dropped": _op_close("dropped"), "outbox.posted": _op_posted, "outbox.unsent": _op_unsent,
+       "outbox.unsent.undone": _op_unsent_undone}
 
 # A send ledger key belongs to an outbox item when it was recorded in the item's channel within this many minutes
 # of the item closing, and names the item's PR (the review-ask rule key) or its channel and thread (the message key).
@@ -103,19 +123,69 @@ def ledger_keys(snap, o):
     return sorted(out)
 
 
-def unsent(oid, by, quote):
-    """The owner deleted a send in Slack (a scheduled message before it posted, or a posted one): the item stops
+SEND_FIELDS = ("channel", "thread", "kind", "tool", "post_at", "scheduled_id")
+
+
+def norm_sid(ref):
+    """A scheduled-message id as Slack returns it; some items were closed with a `scheduled:` prefix."""
+    return str(ref or "").strip().removeprefix("scheduled:")
+
+
+def _items(snap, ref, state):
+    """The outbox items `ref` names in that state: one by its oid, or every one a scheduled message carried."""
+    return [o for o in (snap.get("outbox") or {}).values() if o["state"] == state
+            and (o["oid"] == ref or (o.get("scheduled_id") and norm_sid(o["scheduled_id"]) == norm_sid(ref)))]
+
+
+def unsent(ref, by, quote):
+    """The owner deleted a send in Slack (a scheduled message before it posted, or a posted one): its items stop
     counting as asked (review reminders, the review-ask history) and its ledger keys are released, so the same ask
-    may go again. The owner's act only: by the owner, or the foreman with the owner's exact words."""
+    may go again. `ref` is an outbox id, or the scheduled-message id Slack returned: a message scheduled directly has
+    no outbox item, and one scheduled message may carry several. The owner's act only: by the owner, or the foreman
+    with the owner's exact words. Each record keeps the sends it released, for `unsent --undo`."""
     def step(snap):
-        o = (snap.get("outbox") or {}).get(oid)
-        if not o or o["state"] != "sent":
-            return (1, {"error": f"no sent outbox item {oid}"}), []
-        keys = ledger_keys(snap, o)
-        recs = [("outbox.unsent", {"oid": oid, "by": by, "quote": quote})]
-        recs += [("send.record", {**{f: (snap["sends"].get(k) or {}).get(f) for f in ("channel", "thread", "kind", "tool")},
-                                  "key": k, "state": "released"}) for k in keys]
-        return (0, {"unsent": oid, "released_keys": len(keys)}), recs
+        items = _items(snap, ref, "sent")
+        sends = snap.get("sends") or {}
+        claimed, recs = set(), []
+        for o in items:
+            keys = [k for k in ledger_keys(snap, o) if k not in claimed]
+            claimed |= set(keys)
+            recs.append(("outbox.unsent", {"oid": o["oid"], "by": by, "quote": quote,
+                                           "sends": [{**sends[k], "key": k} for k in keys]}))
+        direct = [k for k, v in sorted(sends.items()) if k not in claimed and v.get("state") == "sent"
+                  and v.get("scheduled_id") and norm_sid(v["scheduled_id"]) == norm_sid(ref)]
+        if direct:
+            recs.append(("outbox.unsent", {"scheduled_id": norm_sid(ref), "by": by, "quote": quote,
+                                           "sends": [{**sends[k], "key": k} for k in direct]}))
+        if not recs:
+            return (1, {"error": f"no sent outbox item or scheduled message {ref}: give the outbox id, or the "
+                                 "scheduled-message id Slack returned"}), []
+        keys = sorted(claimed) + direct
+        recs += [("send.record", {**{f: sends[k].get(f) for f in SEND_FIELDS}, "key": k, "state": "released"})
+                 for k in keys]
+        out = {"unsent": ref, "released_keys": len(keys)}
+        return (0, out | ({"items": [o["oid"] for o in items]} if [o["oid"] for o in items] != [ref] else {})), recs
+
+    return cl.transact(step)[0]
+
+
+def undo_unsent(ref, by, quote):
+    """The message turned out to be in Slack after all: its items count as sent again and the ledger keys `unsent`
+    released block a resend again, from the time of the first send. A key a newer send holds by now is left alone."""
+    def step(snap):
+        items = _items(snap, ref, "unsent")
+        kept = (snap.get("unsent_sends") or {}).get(norm_sid(ref))
+        if not items and not kept:
+            return (1, {"error": f"nothing marked unsent under {ref}"}), []
+        recs = [("outbox.unsent.undone", {"oid": o["oid"], "by": by, "quote": quote}) for o in items]
+        if kept:
+            recs.append(("outbox.unsent.undone", {"scheduled_id": norm_sid(ref), "by": by, "quote": quote}))
+        now = snap.get("sends") or {}
+        back = [x for o in items for x in o.get("unsent_sends") or []] + ((kept or {}).get("sends") or [])
+        back = [x for x in back if (now.get(x["key"]) or {}).get("state") in (None, "released")]
+        recs += [("send.record", {**{f: x.get(f) for f in SEND_FIELDS}, "key": x["key"], "state": "sent",
+                                  "at": x.get("ts")}) for x in back]
+        return (0, {"undone": ref, "items": [o["oid"] for o in items], "restored_keys": len(back)}), recs
 
     return cl.transact(step)[0]
 
@@ -269,9 +339,9 @@ def cmd_outbox(a):
         if err:
             return fail(err)
         if not quote or not (by == "owner" or cl.relay_quote(by, quote)):
-            return fail("refused: only the owner marks a send as deleted (it lets the same ask go again): --by owner, "
-                        "or the foreman with --quote \"<the owner's exact words>\"; --quote is required")
-        rc, out = unsent(a.oid, by, quote)
+            return fail("refused: only the owner marks a send as deleted (it lets the same ask go again) or takes that "
+                        "back: --by owner, or the foreman with --quote \"<the owner's exact words>\"; --quote is required")
+        rc, out = (undo_unsent if a.undo else unsent)(a.oid, by, quote)
         return (emit(out) or 0) if rc == 0 else fail(out["error"])
     o = snap["outbox"].get(a.oid)
     if a.sub == "posted":
@@ -328,7 +398,9 @@ def add_cli(sp):
     fl.add_argument("oid")
     fl.add_argument("--error", required=True)
     un = s.add_parser("unsent", help="the owner deleted this send in Slack: stop counting it and allow it again")
-    un.add_argument("oid")
+    un.add_argument("oid", help="the outbox id, or the scheduled-message id Slack returned (a message scheduled "
+                                "directly has no outbox id)")
+    un.add_argument("--undo", action="store_true", help="the message is in Slack after all: count it as sent again")
     un.add_argument("--by", choices=("owner", "foreman"))
     un.add_argument("--quote", help="the owner's words (required)")
     dr = s.add_parser("drop")

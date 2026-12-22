@@ -16,6 +16,7 @@
  "kept_dirty": "uncommitted changes / untracked files",
  "kept_git_unknown": "could not read git status",
  "kept_hand_running": "a hand is still running",
+ "kept_ignored": "gitignored files left: {files}",
  "kept_in_use": "a process is using this worktree",
  "kept_in_use_unknown": "could not check whether it is in use (lsof)",
  "kept_lead_live": "the lead session is still alive",

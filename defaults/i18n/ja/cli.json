@@ -16,6 +16,7 @@
  "kept_dirty": "未コミットの変更 / untracked ファイルあり",
  "kept_git_unknown": "git の状態を読めない",
  "kept_hand_running": "hand がまだ実行中",
+ "kept_ignored": "gitignore 対象のファイルあり: {files}",
  "kept_in_use": "プロセスがこの worktree を使用中",
  "kept_in_use_unknown": "使用中か確認できない (lsof)",
  "kept_lead_live": "lead セッションがまだ生きている",

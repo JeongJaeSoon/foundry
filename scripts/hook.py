@@ -477,13 +477,13 @@ def signed(ti):
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 
 
-def send_records(keys, kind, state, ti, tool, origin=None):
+def send_records(keys, kind, state, ti, tool, extra=None):
     text = ti.get("message") or ti.get("text") or ti.get("initial_comment") or ""
     post = sg.post_time(tool, ti, cl.now()) if str(tool).endswith("schedule_message") else None
     return [("send.record", {"key": k, "state": state, "channel": ti.get("channel_id"), "thread": ti.get("thread_ts"),
                              "kind": sg.key_kind(k, kind), "tool": tool, "prs": cl.norm_pr(text),
                              "tickets": cl.tickets(text), **({"post_at": post.isoformat()} if post else {}),
-                             **(origin or {})})
+                             **(extra or {})})
             for k in keys]
 
 
@@ -501,7 +501,8 @@ def post_tool_use(inp):
             out({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(notes)}})
     if sg.is_slack_send(tool):
         keys, kind = sg.idempotency_keys(ti, cl.load().get("outbox"))
-        cl.append_many(send_records(keys, kind, sg.send_outcome(resp), ti, tool))
+        sid = sg.scheduled_id(resp) if tool.endswith("schedule_message") else None
+        cl.append_many(send_records(keys, kind, sg.send_outcome(resp), ti, tool, {"scheduled_id": sid} if sid else None))
         return
     if sg.is_slack_draft(tool):
         state, link = sg.draft_outcome(resp)

@@ -322,6 +322,17 @@ def refused_unrun(rec):
     return False
 
 
+SCHEDULED_FIELD_RE = re.compile(r"scheduled_message_id\W{1,8}([A-Za-z0-9]{8,})")
+SCHEDULED_ID_RE = re.compile(r"\b(?:Dr|Q)[0-9A-Z]{8,}\b")
+
+
+def scheduled_id(resp):
+    """The scheduled-message id in a schedule tool's response, or None."""
+    text = _text_of(resp) if not isinstance(resp, (dict, list)) else json.dumps(resp, ensure_ascii=False)
+    m = SCHEDULED_FIELD_RE.search(text)
+    return m.group(1) if m else (SCHEDULED_ID_RE.search(text) or [None])[0]
+
+
 def _text_of(resp):
     if isinstance(resp, str):
         return resp

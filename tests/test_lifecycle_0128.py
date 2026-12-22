@@ -191,6 +191,20 @@ class Reclaim(ts.RepoBase):
         self.assertTrue(os.path.exists(os.path.join(self.dir, "merged-clean")))
         self.assertEqual(self.view("a")["worktree_note"], "남김: 프로세스가 이 worktree 를 쓰는 중")
 
+    def test_a_gitignored_file_keeps_it_until_the_file_goes(self):  # 0.1.190: git deletes ignored files silently
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("local.conf\n")
+        path = os.path.join(self.dir, "merged-clean", "local.conf")
+        with open(path, "w") as f:
+            f.write("only copy")
+        self.script("watch.py", "poll")
+        self.assertTrue(os.path.exists(path))
+        self.assertIn("merged-clean", self.branches())
+        self.assertEqual(self.view("a")["worktree_note"], "남김: gitignore 된 파일 있음: local.conf")
+        os.remove(path)
+        self.script("watch.py", "poll")
+        self.assertFalse(os.path.exists(os.path.dirname(path)))
+
     def test_a_running_unit_is_never_touched(self):
         self.rec("unit.status", id="a", status="in_progress")
         self.script("watch.py", "poll")

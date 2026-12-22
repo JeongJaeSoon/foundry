@@ -489,7 +489,10 @@ def _apply(s, r):
             if not still and u["status"] == "waiting_owner":
                 u["status"] = "waiting_others" if u["waits"] else "in_progress"
     elif op == "send.record":
-        s["sends"][r["key"]] = {k: r.get(k) for k in ("key", "state", "channel", "thread", "kind", "tool", "post_at")} | {"ts": ts}
+        s["sends"][r["key"]] = {k: r.get(k) for k in ("key", "state", "channel", "thread", "kind", "tool", "post_at")} | {
+            "ts": r.get("at") or ts}  # `at`: when a send first went, for a record put back (outbox unsent --undo)
+        if r.get("scheduled_id"):
+            s["sends"][r["key"]]["scheduled_id"] = r["scheduled_id"]
         if r.get("tool_use_id"):
             s["sends"][r["key"]] |= {"tool_use_id": r["tool_use_id"], "transcripts": r.get("transcripts") or []}
     elif op == "send.override":
