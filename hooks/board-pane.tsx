@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Approval, BoardModel, ProjectExternal, BoardRow, Card, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OutlineLine, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
-import { GH_COLOR, GH_NERD, GH_REVIEW, NOTE_COLOR, PASTEL, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
+import type { Approval, BoardModel, BoardRow, Card, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OutlineLine, ProjectGroup, ProjectItem, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
+import { GH_COLOR, GH_NERD, GH_REVIEW, HEADING_COLOR, NOTE_COLOR, PASTEL, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
 import { declareSlash, ownerRun, slashRun, stateDir } from './slash'
 import { registerSpawn } from './spawn'
 
@@ -40,12 +40,6 @@ export const PANE_KO = {
   count_stopped: '멈춘 hand {n}',
   count_timeline: '타임라인 {n}',
   denied: '거부',
-  external_marker: '외부 · {agent}',
-  external_stale: '오래됨',
-  external_wait_agent: '에이전트 작업 중',
-  external_wait_none: '대기 없음',
-  external_wait_owner: '오너 대기',
-  external_wait_reviewer: '리뷰어 대기',
   fail_details: '자세한 내용: {path}',
   flag_mismatch: '상태 불일치 {text}',
   flag_no_wait_target: '대기 대상 없음',
@@ -174,12 +168,6 @@ export const PANE_KO = {
   status_queue: '대기열',
   status_waiting_others: '팀 대기',
   status_waiting_owner: '오너 확인',
-  project_collapsed: '완료 · 유닛 {n}',
-  project_decisions: '결정',
-  project_open_prs: '열린 PR {n}',
-  project_other: '기타',
-  project_owner_todos: '오너 할 일',
-  project_blocked: '막는 것',
   tab_project: '프로젝트',
   tab_repo: '저장소별',
   tab_status: '상태별',
@@ -255,7 +243,7 @@ const PANE = 'foundry-board'
 // A board older than this (four missed refreshes) is marked as old.
 const OLD_MS = 120_000
 const TITLE = 'foundry board'
-const board = atom({ plugin: 'foundry', key: 'board' } as const, null, { shape: 'board-3' })
+const board = atom({ plugin: 'foundry', key: 'board' } as const, null, { shape: 'board-4' })
 const selected = atom({ plugin: 'foundry', key: 'selected' } as const, null)
 const error = atom({ plugin: 'foundry', key: 'error' } as const, null)
 const result = atom({ plugin: 'foundry', key: 'result' } as const, null)
@@ -272,6 +260,8 @@ const escOpen = atom({ plugin: 'foundry', key: 'escOpen' } as const, null)
 const nearOpen = atom({ plugin: 'foundry', key: 'nearmissOpen' } as const, false)
 // The decision (card id or ask key) shown in full: question, reason, options and the recommendation.
 const cardOpen = atom({ plugin: 'foundry', key: 'cardOpen' } as const, null)
+// Projects opened or folded by hand, against the model's own `collapsed`.
+const projectsToggled = atom({ plugin: 'foundry', key: 'projectsToggled' } as const, [] as string[])
 const foldedAtom = atom({ plugin: 'foundry', key: 'boardFolded' } as const, false)
 const buildAtom = atom({ plugin: 'foundry', key: 'build' } as const, null)
 // The timeline entry shown in full in the unit detail (`<unit>:<index>`); the rest stay one line each.
@@ -1087,6 +1077,7 @@ export const register: Register = (on, options) => {
     const nearUnfold = await read($, nearOpen)
     const met = await read($, metricsAtom)
     const folded = await read($, foldedAtom)
+    const toggled = await read($, projectsToggled)
     const t = trOf(model)
     const build = buildText(await read($, buildAtom), t)
     if (!model) return err ? <Text color="error">{err}</Text> : <Text dimColor>Loading foundry state...</Text>
@@ -1095,8 +1086,9 @@ export const register: Register = (on, options) => {
     const isOld = (await $.clock.now()) - Date.parse(model.generated) > OLD_MS
     const notice = err ? <Box key="stale-board"><Text color="error">{t('refresh_failed', { at, why: err })}</Text></Box>
       : isOld ? <Box key="stale-board"><Text color="warning">{t('refresh_old', { at })}</Text></Box> : null
-    // An older board.py has no `projects`: the project view is the status view then.
-    const view: View = viewPicked === 'project' && !model.projects ? 'status' : viewPicked
+    // An older board.py has no `projects`, or blocks without groups: the project view is the status view then.
+    const view: View = viewPicked === 'project' && !model.projects?.every(b => b.groups) ? 'status' : viewPicked
+    const byProject = view === 'project'
     // One title row: the name on the left, the keys dim on the right, a thin rule under it. No printable hotkey: one
     // only fires while the pane holds the keyboard, and from the prompt the letter is typed into the chat. ctrl+x f
     // is the owner's Chat binding for /foundry-board.
@@ -1498,46 +1490,9 @@ export const register: Register = (on, options) => {
     )
     const unitTable = (k: string, rs: BoardRow[], section?: string) =>
       [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section))]
-    // One section per project block: a finished block is one line; an open one its member table, then what is open on it.
-    const projectBlocks = (model.projects ?? []).map(b => {
-      const title = b.other ? t('project_other') : b.title
-      const externals = b.externals ?? []
-      // An external row: marker, title, who it waits on, age of the last activity, a stale badge, PR refs. A closed one is dim.
-      const extRow = (x: ProjectExternal) => {
-        const wait = wordOf(t, 'external_wait', x.waiting_on)
-        const age = x.last_activity ? fmtAge(hoursSince(x.last_activity, model.generated)) : null
-        return (
-          <Text key={`p-${b.id}-x-${x.id}`} dimColor={x.closed}>
-            {' '}<Text color="suggestion">{t('external_marker', { agent: x.agent })}</Text>{` ${oneLine(x.title)}`}
-            {wait ? ` · ${wait}` : ''}{age && age !== '—' ? ` · ${age}` : ''}
-            {x.stale && <Text color="warning">{` · ${t('external_stale')}`}</Text>}
-            {(x.prs ?? []).length > 0 ? ` · ${x.prs.join(' ')}` : ''}
-          </Text>
-        )
-      }
-      if (b.collapsed) return <Section key={`p-${b.id}`} tone="done" title={`${title} · ${t('project_collapsed', { n: b.units.length })}`} />
-      const dim = (k: string, s: string) => <Text key={`p-${b.id}-${k}`} dimColor> {s}</Text>
-      const trs = b.units.map((u): TCell[] => {
-        const c = (s: string): TCell => (u.closed ? [[{ t: s, dim: true }]] : s)
-        return [c(shortUnit(u.id)), c(u.status_label), c(oneLine(u.line)), c(u.next ? `${oneLine(u.next)}${u.who_ko ? ` (${u.who_ko})` : ''}` : '-')]
-      })
-      return (
-        <Section key={`p-${b.id}`} tone={b.other ? 'others' : 'run'} title={title}>
-          {b.summary && <Text dimColor> {b.summary}</Text>}
-          {trs.length > 0 && table(`p-${b.id}`, width, [t('th_unit'), t('th_status'), t('th_content'), t('th_next_action')], trs, 2,
-            // A member opens its detail like a status row; an archived one has no board row to open.
-            { keys: b.units.map(u => `p:${b.id}:${u.id}`), on: i => rows.some(r => r.id === b.units[i]!.id) && update($, selected, () => b.units[i]!.id) })}
-          {externals.map(extRow)}
-          {b.decisions.map((d, i) => dim(`d${i}`, `${t('project_decisions')} · ${shortUnit(d.unit)}: ${oneLine(d.headline)}`))}
-          {b.owner_todos.map((d, i) => dim(`o${i}`, `${t('project_owner_todos')} · ${shortUnit(d.unit)}: ${oneLine(d.text)}`))}
-          {b.open_prs > 0 && dim('prs', t('project_open_prs', { n: b.open_prs }))}
-          {b.blocked.map((x, i) => dim(`b${i}`, `${t('project_blocked')} · ${oneLine(x)}`))}
-        </Section>
-      )
-    })
     const units =
       view === 'project'
-        ? projectBlocks
+        ? null
         : view === 'repo'
         ? (repo === 'all' ? [...repoNames, '-'] : [repo]).map(name => {
             const rs = rows.filter(r => (name === '-' ? reposOf(r).length === 0 : reposOf(r).includes(name)))
@@ -1703,6 +1658,62 @@ export const register: Register = (on, options) => {
         </Box>
       )
     }
+    // The project view: a totals line, then a block per project, its items one line each under coloured headings.
+    const counts = (gs: Omit<ProjectGroup, 'rows'>[]) => gs.filter(g => g.n > 0).map(g => (
+      <Text key={`n-${g.key}`} color={HEADING_COLOR[g.key]} dimColor={g.key === 'done'}>{g.mark} {g.short} {g.n}</Text>
+    ))
+    // The state and the age never leave the line; the link, then who, give way in a narrow pane.
+    const itemCols = layout([{ k: 'title', h: '' }, { k: 'st', h: '', w: width >= 120 ? 34 : 22 }, { k: 'who', h: '', w: 12, drop: 2 },
+      { k: 'age', h: '', w: 4 }, { k: 'ref', h: '', w: 18, drop: 3 }], width - 3, 28)
+    const textCols = itemCols.filter(c => c.k !== 'ref')
+    const itemRow = (g: ProjectGroup, x: ProjectItem) => {
+      const apr = x.kind === 'approval' ? model.approvals.find(a => a.rid === x.id) : undefined
+      if (apr) return aprCard(apr)  // the request, its evidence and the allow / deny buttons
+      const color = HEADING_COLOR[g.key]
+      const dec = decItems.find(d => d.id === x.id)
+      const line = cells(textCols, {
+        title: oneLine(x.title), st: { t: oneLine(x.state), color }, who: x.who_ko, age: ageCell(x.age_h),
+      })
+      const press = dec ? () => update($, cardOpen, v => (v === x.id ? null : x.id))
+        : rows.some(r => r.id === x.unit) ? () => update($, selected, () => x.unit) : null
+      const ref = itemCols.some(c => c.k === 'ref') ? x.refs[0] : undefined
+      return (
+        <Box key={`pi-${x.kind}-${x.id}`} flexDirection="column">
+          <Box flexDirection="row">
+            <Text color={color}>{` ${g.mark} `}</Text>
+            {press ? <Button key={`p:${x.kind}:${x.id}`} plain onPress={press}>{line}</Button> : <Text>{line}</Text>}
+            {ref && <Text>{'  '}{ref.url ? <Link href={ref.url} label={fitRef(ref.text, x.refs.length > 1 ? 15 : 18)} /> : fitRef(ref.text, x.refs.length > 1 ? 15 : 18)}{x.refs.length > 1 ? ` +${x.refs.length - 1}` : ''}</Text>}
+          </Box>
+          {dec && cardSel === x.id && dec.detail()}
+        </Box>
+      )
+    }
+    const projectBlocks = !byProject ? null : [
+      <Box key="p-totals" flexDirection="row" flexWrap="wrap" columnGap={2} marginTop={1}>{counts(model.project_totals ?? [])}</Box>,
+      ...(model.projects ?? []).map(b => {
+        const groups = repo === 'all' ? b.groups : b.groups
+          .map(g => ({ ...g, rows: g.rows.filter(x => rows.some(r => r.id === x.unit && keep(r))) }))
+          .map(g => ({ ...g, n: g.rows.length })).filter(g => g.n > 0)
+        if (repo !== 'all' && groups.length === 0) return null
+        const open = b.collapsed === toggled.includes(b.id)
+        return (
+          <Box key={`p-${b.id}`} flexDirection="column" marginTop={1}>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <Button key={`fold:${b.id}`} plain onPress={() => update($, projectsToggled, v => (v.includes(b.id) ? v.filter(k => k !== b.id) : [...v, b.id]))}>
+                <Text bold>{open ? '▾' : '▸'} {b.title}</Text>
+              </Button>
+              {counts(groups)}
+            </Box>
+            {open && groups.filter(g => g.rows.length > 0).map(g => (
+              <Box key={`pg-${b.id}-${g.key}`} flexDirection="column" paddingLeft={1}>
+                <Text bold color={HEADING_COLOR[g.key]}>{g.mark} {g.label} {g.n}</Text>
+                {g.rows.map(x => itemRow(g, x))}
+              </Box>
+            ))}
+          </Box>
+        )
+      }),
+    ]
     const nextRow = (n: NonNullable<BoardModel['next']>[number]) => (
       <Box key={`next-${n.unit}`}>
         <Text>
@@ -1853,42 +1864,15 @@ export const register: Register = (on, options) => {
       </Section>
     )
     const mon = model.monitor
+    // The project view draws the owner's requests as items of their project; the foreman's stay in their section.
+    const approvals = model.approvals.filter(a => !byProject || (a.tier ?? 0) < 3)
     const tiles: Tile[] = met?.tiles ?? []
     const setHours = async (hrs: Hours) => {
       await update($, loadHours, () => hrs)
       await loadMetrics($, hrs)
     }
 
-    return (
-      <Box flexDirection="column">
-        {andon}
-        {stallBanner}
-        {titleRow(false)}
-        <Box key="tabs" flexDirection="row" gap={1}>
-          <Button key="view:project" plain onPress={() => update($, viewAtom, () => 'project' as View)}>
-            <Text bold={view === 'project'} dimColor={view !== 'project'}>{t('tab_project')}</Text>
-          </Button>
-          <Button key="view:status" plain onPress={() => update($, viewAtom, () => 'status' as View)}>
-            <Text bold={view === 'status'} dimColor={view !== 'status'}>{t('tab_status')}</Text>
-          </Button>
-          <Button key="view:repo" plain onPress={() => update($, viewAtom, () => 'repo' as View)}>
-            <Text bold={view === 'repo'} dimColor={view !== 'repo'}>{t('tab_repo')}</Text>
-          </Button>
-          <Button key="view:pr" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
-            <Text bold={view === 'pr'} dimColor={view !== 'pr'}>PR ({prRows.length})</Text>
-          </Button>
-          <Text dimColor>|</Text>
-          {tabs.shown.map(n => (
-            <Button key={`repo:${n}`} plain onPress={() => update($, repoAtom, () => n)}>
-              {n === 'all'
-                ? <Text bold={repo === n} dimColor={repo !== n}>{tabs.label(n)}</Text>
-                : <Text bold={repo === n} color={repoAccent(n, model.repo_accents).fg} backgroundColor={repoAccent(n, model.repo_accents).bg}>{repo === n ? `[${tabs.label(n)}]` : tabs.label(n)}</Text>}
-            </Button>
-          ))}
-          {tabs.more > 0 && <Text key="tabs-more" dimColor>+{tabs.more}</Text>}
-        </Box>
-        {view === 'pr' && prTab}
-        {view !== 'pr' && mon && (
+    const pcLoad = mon && (
           <Section tone={LEVEL_TONE[mon.status] ?? 'alarm'} title={t('pc_load', { level: wordOf(t, 'level', mon.status) ?? mon.status })}>
             <Box key="pc-body" flexDirection="column" paddingLeft={1}>
             <Box flexDirection="row" gap={1}>
@@ -1943,30 +1927,63 @@ export const register: Register = (on, options) => {
             )}
             </Box>
           </Section>
-        )}
+    )
+
+    return (
+      <Box flexDirection="column">
+        {andon}
+        {stallBanner}
+        {titleRow(false)}
+        <Box key="tabs" flexDirection="row" gap={1}>
+          <Button key="view:project" plain onPress={() => update($, viewAtom, () => 'project' as View)}>
+            <Text bold={view === 'project'} dimColor={view !== 'project'}>{t('tab_project')}</Text>
+          </Button>
+          <Button key="view:status" plain onPress={() => update($, viewAtom, () => 'status' as View)}>
+            <Text bold={view === 'status'} dimColor={view !== 'status'}>{t('tab_status')}</Text>
+          </Button>
+          <Button key="view:repo" plain onPress={() => update($, viewAtom, () => 'repo' as View)}>
+            <Text bold={view === 'repo'} dimColor={view !== 'repo'}>{t('tab_repo')}</Text>
+          </Button>
+          <Button key="view:pr" plain onPress={() => update($, viewAtom, () => 'pr' as View)}>
+            <Text bold={view === 'pr'} dimColor={view !== 'pr'}>PR ({prRows.length})</Text>
+          </Button>
+          <Text dimColor>|</Text>
+          {tabs.shown.map(n => (
+            <Button key={`repo:${n}`} plain onPress={() => update($, repoAtom, () => n)}>
+              {n === 'all'
+                ? <Text bold={repo === n} dimColor={repo !== n}>{tabs.label(n)}</Text>
+                : <Text bold={repo === n} color={repoAccent(n, model.repo_accents).fg} backgroundColor={repoAccent(n, model.repo_accents).bg}>{repo === n ? `[${tabs.label(n)}]` : tabs.label(n)}</Text>}
+            </Button>
+          ))}
+          {tabs.more > 0 && <Text key="tabs-more" dimColor>+{tabs.more}</Text>}
+        </Box>
+        {view === 'pr' && prTab}
+        {!byProject && view !== 'pr' && pcLoad}
         {view !== 'pr' && (
         <Box key="main-tab" flexDirection="column">
-        {decisionsOpen > 0 && (
+        {byProject && status}
+        {projectBlocks}
+        {decisionsOpen > 0 && !byProject && (
           <Section tone="decide" title={t('sec_decisions', { n: decisionsOpen })}>
             {table('dec', width, [t('th_unit'), t('th_question'), t('th_age')], decItems.map((x): TCell[] => [x.unit ? shortUnit(x.unit) : '-', oneLine(x.q), ageOf(x.ts).t]), 1,
               { keys: decItems.map(x => `dec:${x.id}`), on: i => update($, cardOpen, v => (v === decItems[i]!.id ? null : decItems[i]!.id)) })}
             {decOpen && decOpen.detail()}
           </Section>
         )}
-        {(model.releases ?? []).length > 0 && (
+        {(model.releases ?? []).length > 0 && !byProject && (
           <Section tone="run" title={t('sec_releases', { n: model.releases!.length })}>
             {table('rel', width, [t('th_unit'), t('th_stage'), 'PR', t('th_tag')], model.releases!.map((x): TCell[] =>
               [shortUnit(x.unit), x.stage_ko, String(x.prs.length), x.tag ?? '-']), 1)}
           </Section>
         )}
-        {model.approvals.length > 0 && (
-          <Section tone="approve" title={t('sec_approvals', { n: model.approvals.length })}>
-            {model.approvals.filter(a => (a.tier ?? 0) >= 3).map(aprCard)}
-            {model.approvals.some(a => (a.tier ?? 0) < 3) && <Head k="apr" cs={aprCols} />}
-            {model.approvals.filter(a => (a.tier ?? 0) < 3).map(aprRow)}
+        {approvals.length > 0 && (
+          <Section tone="approve" title={t('sec_approvals', { n: approvals.length })}>
+            {approvals.filter(a => (a.tier ?? 0) >= 3).map(aprCard)}
+            {approvals.some(a => (a.tier ?? 0) < 3) && <Head k="apr" cs={aprCols} />}
+            {approvals.filter(a => (a.tier ?? 0) < 3).map(aprRow)}
           </Section>
         )}
-        {status}
+        {!byProject && status}
         {(model.next ?? []).length > 0 && (
           <Section tone="next" title={t('sec_next')}>
             <Head k="next" cs={nextCols} />
@@ -2013,6 +2030,7 @@ export const register: Register = (on, options) => {
               x.head ? <Text key={`kz-${i}`} bold>{' '}{x.text}</Text> : <Text key={`kz-${i}`}>{'   • '}{oneLine(x.text)}</Text>)}
           </Section>
         )}
+        {byProject && pcLoad}
         {model.intake_status && <Text dimColor>{t('intake_line', { ...model.intake_status })}</Text>}
         </Box>
         )}

@@ -46,8 +46,8 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <text class="lbl red" x="480" y="305" text-anchor="middle">✕ no chat</text>
   <path class="e-dash" d="M572,170 L812,258" marker-end="url(#ar-mut)"/>
   <path class="e-dash" d="M360,316 V345 H862 V318" marker-end="url(#ar-mut)"/>
-  <text class="lbl" x="770" y="232">advisor</text>
-  <text class="lbl" x="760" y="340" text-anchor="middle">advisor (shop-boss rarely)</text>
+  <text class="lbl" x="770" y="232">foundry:advisor</text>
+  <text class="lbl" x="760" y="340" text-anchor="middle">foundry:advisor (shop-boss rarely)</text>
   <path class="e-red" d="M410,41 H30 V288 H206" marker-end="url(#ar-red)"/>
   <text class="lbl red" x="215" y="35" text-anchor="middle">✕ owner → lead direct chat</text>
   <text class="lbl red" x="480" y="378" text-anchor="middle">✕ foreman → hand (hook denies)</text>
@@ -59,7 +59,7 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <rect class="box" x="112" y="120" width="170" height="56" rx="8"/>
   <text x="197" y="143" text-anchor="middle" class="t-b">sweeper-judge</text><text x="197" y="162" text-anchor="middle" class="t-s">Haiku · scan / plan only</text>
   <rect class="k-amber" x="796" y="260" width="140" height="56" rx="8"/>
-  <text x="866" y="283" text-anchor="middle" class="t-b">advisor</text><text x="866" y="302" text-anchor="middle" class="t-s">Fable · judgment points</text>
+  <text x="866" y="283" text-anchor="middle" class="t-b">foundry:advisor</text><text x="866" y="302" text-anchor="middle" class="t-s">Fable · hard to undo</text>
   <rect class="k-blue" x="208" y="260" width="204" height="56" rx="8"/>
   <text x="310" y="283" text-anchor="middle" class="t-b">line-lead</text><text x="310" y="302" text-anchor="middle" class="t-s">unit 1:1 · --bg + /goal · Opus</text>
   <rect class="k-blue" x="548" y="260" width="204" height="56" rx="8"/>
@@ -75,5 +75,5 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <text x="694" y="444" text-anchor="middle" class="t-b">hand-heavy</text><text x="694" y="462" text-anchor="middle" class="t-s">Opus · plan · verify-sec</text>
   <line x1="40" y1="520" x2="76" y2="520" class="e"/><text x="84" y="524" class="t-s">allowed call</text>
   <line x1="180" y1="520" x2="216" y2="520" class="e-red"/><text x="224" y="524" class="t-s">denied by the PreToolUse hook</text>
-  <line x1="520" y1="520" x2="556" y2="520" class="e-dash"/><text x="564" y="524" class="t-s">coordination · advisor call (not chat)</text>
+  <line x1="520" y1="520" x2="556" y2="520" class="e-dash"/><text x="564" y="524" class="t-s">coordination · foundry:advisor call (not chat)</text>
 </svg>

@@ -38,7 +38,7 @@ All four: 1M context, 128K output.
 | `release` | `foundry:hand` | Sonnet | medium | release steps |
 | `fixed-edit` | `foundry:hand` | Sonnet | medium | a fully specified edit |
 
-Roles: foreman Opus medium, line-lead Opus medium (a coordinator; implementation goes to hands, so there is no higher-tier lead for hard units, the advisor is consulted instead), shop-boss Sonnet medium, dispatcher Sonnet medium (Haiku's prose was not good enough for outward text), sweeper-judge Haiku low. Scripts (`watch.py`, `housekeep.py scan`) use no model. If a script can do the task, no agent is spawned at all.
+Roles: foreman Opus medium, line-lead Opus medium (a coordinator; implementation goes to hands, so there is no higher-tier lead for hard units; it asks `foundry:advisor` on decisions that are hard to undo), shop-boss Sonnet medium, dispatcher Sonnet medium (Haiku's prose was not good enough for outward text), sweeper-judge Haiku low. Scripts (`watch.py`, `housekeep.py scan`) use no model. If a script can do the task, no agent is spawned at all.
 
 ## Header lines
 
@@ -51,7 +51,7 @@ PR: <owner/repo#n>          (verify and verify-sec only)
 ESCALATION: <reason>        (only for the last step of the ladder)
 ```
 
-Without `KIND:` the kind comes from the agent type: `hand-light` and `Explore` are `lookup`, `hand-heavy` is `plan`, `advisor` is `design`, anything else (built-ins included) is `impl`. An unknown kind is refused with the list. The table's effort is written into the call, except an inline `high` on a Sonnet kind (the escalation step below).
+Without `KIND:` the kind comes from the agent type: `hand-light` and `Explore` are `lookup`, `hand-heavy` is `plan`, `foundry:advisor` is `design`, anything else (built-ins included) is `impl`. An unknown kind is refused with the list. The table's effort is written into the call, except an inline `high` on a Sonnet kind (the escalation step below).
 
 ## One ticket, one implementing hand
 
@@ -65,7 +65,7 @@ When a Sonnet hand fails, climb one step at a time:
 
 1. Sonnet medium (the kind's default).
 2. The same prompt again with the Agent call's `effort: high` ("Tuning effort often works better than switching models", choosing-a-model). The hook passes it as a retry of the same prompt and keeps `high`.
-3. A `plan` hand (Opus) or the `design` advisor (Fable) finds the cause and rewrites the spec.
+3. A `plan` hand (Opus) or `foundry:advisor` (`design`, Fable) finds the cause and rewrites the spec.
 4. A new hand with an `ESCALATION: <reason>` header line, which lets the hook pass a spawn its one-ticket rules would otherwise refuse.
 
 ## Subagents
@@ -77,7 +77,7 @@ To check what actually ran: the subagent transcript (`~/.claude/projects/<projec
 ## When a new model ships
 
 1. Read the models overview and choosing-a-model pages (and the effort page) for the new model's description, default effort and recommended use. Quote them; do not paraphrase from memory.
-2. Decide which row it replaces, using the docs' own recommendations, not the version number: a new Haiku replaces `lookup` and the sweeper judge; a new Sonnet replaces the Sonnet kinds, the shop-boss and the dispatcher; a new Opus replaces `plan`, `verify-sec`, the line-lead and the foreman; a new top model replaces the advisor.
+2. Decide which row it replaces, using the docs' own recommendations, not the version number: a new Haiku replaces `lookup` and the sweeper judge; a new Sonnet replaces the Sonnet kinds, the shop-boss and the dispatcher; a new Opus replaces `plan`, `verify-sec`, the line-lead and the foreman; a new top model replaces the model of `foundry:advisor`.
 3. Change `defaults/models.json`, the `model:`/`effort:` lines in the affected `agents/*.md` frontmatter, and the `foundrylib` config defaults (`lead_model`, `boss_model`, ...). A test keeps these equal. Aliases (`haiku`, `sonnet`, `opus`, `fable`) move with the Claude Code release, not on the model's launch day, and a running session keeps the model it started with until it is restarted; change `effort:` only if the new model's default differs. Lead sessions take their model from `~/.local/state/foundry/config.json`, not frontmatter: update those too.
 4. Update the "Current models" list and the date above.
 5. Run one representative task per changed kind and confirm `message.model` in the transcript.

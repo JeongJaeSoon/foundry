@@ -45,6 +45,14 @@ export const STATUS_TONE: Record<string, Tone> = {
   cancelled: 'others',
 }
 
+// The project view's headings, in the theme's own named colours so each reads on light and dark: the owner's red and
+// orange, active blue, review feedback yellow, waiting for review purple, deploy cyan, other waits grey, done green.
+// Never the only sign: the heading's mark and label stand beside it. board.html has the same hues (board.py HEADING_*).
+export const HEADING_COLOR: Record<string, string> = {
+  decide: 'error', owner: 'claude', doing: 'suggestion', fixing: 'warning', review: 'merged', deploy: 'cyan',
+  wait: 'inactive', done: 'success',
+}
+
 // Timeline kinds: a note's leading `[report]` / `[lead]` / `intake` tag. Drawn on the terminal's own background,
 // so theme keys, which the light and dark themes each resolve to a readable shade, never a fixed pastel.
 export const NOTE_COLOR: Record<string, string> = {

@@ -1,4 +1,5 @@
-"""0.1.183: projects group units above them; `foundry board` draws one block per project by default."""
+"""0.1.183: projects group units above them; `foundry board` draws one block per project by default. 0.1.191: a block's
+items sit under fixed headings, each open thing the board knows exactly once."""
 
 import json
 import os
@@ -130,6 +131,7 @@ class ProjectBoard(GraphBase):
         m, by = self.blocks()
         self.assertEqual(m["view"], "project")
         self.assertEqual([b["id"] for b in m["projects"]], ["billing-alerts", "checkout-sso", "_other", "audit-log"])
+        self.assertTrue(all(b["collapsed"] for b in m["projects"]))  # queued or done only
         self.assertEqual([x["id"] for x in by["_other"]["units"]], ["d"])
         self.assertTrue(by["_other"]["other"])
         self.assertFalse(by["_other"]["complete"])
@@ -159,9 +161,9 @@ class ProjectBoard(GraphBase):
     def test_text_board_defaults_to_projects(self):
         _, text = self.foundry("board")
         self.assertIn("view project", text)
-        self.assertIn("\n## Checkout SSO (1)", text)
-        self.assertRegex(text, r"\n## Audit log \(\S+\)  ")  # complete: one line
-        self.assertNotIn("\n  b ", text)
+        self.assertIn("\n▸ Checkout SSO  · 대기 1", text)  # only a queued unit: nothing moving, folded
+        self.assertIn("\n▸ Audit log  ✓ 완료 2", text)
+        self.assertNotIn("결정 필요 (", text)
         _, status = self.foundry("board", "--view", "status")
         self.assertIn("view status", status)
         self.assertNotIn("Checkout SSO", status)
@@ -172,35 +174,100 @@ class ProjectBoard(GraphBase):
         with open(path.strip()) as f:
             page = f.read()
         for s in ("id=t-project", "id=tab-project", "id=tab-main", "id=tab-pr", "Checkout SSO", "else tab('project')",
-                  "<details class=project>"):
+                  "<details class=project>", "class='chip2 h-wait'"):
             self.assertIn(s, page)
 
-    def test_text_and_html_blocks_carry_every_field(self):
+    def groups(self, *args):
+        """{project id: {heading: [row titles]}} and the model."""
+        m, by = self.blocks(*args)
+        return m, {pid: {g["key"]: [x["title"] for x in g["rows"]] for g in b["groups"]} for pid, b in by.items()}
+
+    def pr(self, uid, n, **over):
+        self.foundry("unit", "keys", uid, "--pr", f"acme/app#{n}")
+        self.record("pr.state", unit=uid, repo="acme/app", number=n, **{"state": "OPEN", "title": f"PR {n}",
+                                                                       "created": "2026-11-18T09:00:00+09:00", **over})
+
+    def test_an_item_sits_under_one_heading_and_the_totals_add_up(self):
+        for uid in "acd":
+            self.foundry("unit", "set", uid, "--status", "in_progress", "--by", "owner")
+        self.pr("c", 1, review="CHANGES_REQUESTED")
+        self.pr("d", 2, review="REVIEW_REQUIRED", reviewers=["alex"])
+        self.foundry("unit", "set", "d", "--status", "waiting_others", "--by", "owner")
+        self.foundry("wait", "add", "d", "--kind", "pr-review", "--ref", "acme/app#2")
+        m, g = self.groups()
+        self.assertEqual((g["checkout-sso"], g["billing-alerts"], g["_other"]), ({"doing": ["A"]}, {"fixing": ["C"]}, {"review": ["D"]}))
+        d = next(x for b in m["projects"] if b["id"] == "_other" for x in b["groups"][0]["rows"])
+        self.assertEqual((d["state"], d["who_ko"], d["refs"][0]["text"]), ("리뷰 의뢰함", "alex", "app#2"))
+        self.assertEqual({t["key"]: t["n"] for t in m["project_totals"] if t["n"]}, {"doing": 1, "fixing": 1, "review": 1, "done": 2})
+        ids = [(x["kind"], x["id"]) for b in m["projects"] for h in b["groups"] for x in h["rows"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_a_review_ask_not_out_yet_says_so(self):
+        self.pr("a", 1, review="REVIEW_REQUIRED", reviewers=["alex"])
+        self.foundry("wait", "add", "a", "--kind", "pr-review", "--ref", "acme/app#1")
+        state = lambda: next(x["state"] for b in self.blocks()[0]["projects"] if b["id"] == "checkout-sso"  # noqa: E731
+                             for h in b["groups"] for x in h["rows"])
+        self.assertEqual(state(), "리뷰 의뢰함")
+        self.pr("d", 5, review="REVIEW_REQUIRED")
+        self.assertIn("의뢰 안 함", [x["state"] for b in self.blocks()[0]["projects"] for h in b["groups"] for x in h["rows"]])
+        _, out = self.foundry("outbox", "add", "a", "--channel", "C0000000001", "--kind", "review-ask", "--text", "please",
+                              "--pr", "acme/app#1", "--to", "U0000000001")
+        self.assertEqual(state(), "의뢰 발송 전")
+        self.foundry("outbox", "done", out["oid"], "--ts", "Q0000000001", "--post-at", "2026-11-19T09:00:00+09:00")
+        self.assertEqual(state(), "의뢰 예약됨 · 11-19 09:00 발송")
+
+    def test_everything_waiting_on_the_owner_is_there_and_matches_owner_wait(self):
         self.foundry("unit", "set", "a", "--status", "waiting_owner", "--by", "owner")
-        self.foundry("decide", "open", "--id", "d-1", "--unit", "a", "--key", "a:rollout", "--option", "a:go",
-                     "--option", "b:hold", "--question", "Roll out the SSO login?", "--asked-by", "line-lead")
-        self.foundry("owner", "todo", "add", "--unit", "a", "--by", "foreman", "--kind", "go", "--text",
-                     "Confirm the rollout window", "--why-owner", "a real choice between options")
-        self.foundry("unit", "block", "c", "--on", "unit:d")
-        _, by = self.blocks()
-        sso, bill = by["checkout-sso"], by["billing-alerts"]
-        self.assertEqual([d["key"] for d in sso["decisions"]], ["d-1"])  # a card by its id, as `decide show` takes
-        self.assertEqual([x["text"] for x in sso["owner_todos"]], ["Confirm the rollout window"])
-        self.assertTrue(any("unit:d" in x or "d" in x for x in bill["blocked"]), bill["blocked"])
-        a = sso["units"][0]
-        self.assertTrue(a["next"] and a["who_ko"], a)
+        self.foundry("decide", "open", "--id", "d-1", "--unit", "c", "--key", "c:rollout", "--option", "a:go",
+                     "--option", "b:hold", "--question", "Roll out the alerts?", "--asked-by", "line-lead")
+        todo = ("owner", "todo", "add", "--by", "foreman", "--kind", "go", "--why-owner", "a real choice between options")
+        self.foundry(*todo, "--unit", "d", "--text", "Confirm the rollout window")
+        self.foundry(*todo, "--unit", "b", "--text", "Look at the audit result")  # its unit is done
+        self.foundry(*todo, "--none", "--text", "Renew the certificate")
+        self.foundry("unit", "set", "d", "--status", "done", "--by", "owner")  # done, and in no project
+        m, g = self.groups()
+        self.assertEqual(g["checkout-sso"]["owner"], ["A"])
+        self.assertEqual(g["billing-alerts"]["decide"], ["Roll out the alerts?"])
+        self.assertEqual(g["audit-log"]["owner"], ["Look at the audit result"])
+        self.assertEqual(sorted(g["_other"]["owner"]), ["Confirm the rollout window", "Renew the certificate"])
+        n = sum(len(x.get("owner", [])) for x in g.values())
+        self.assertEqual((n, m["summary"]["owner_wait"]), (4, 4))
+        self.assertEqual(next(t["n"] for t in m["project_totals"] if t["key"] == "owner"), 4)
         _, text = self.foundry("board")
-        block = text.split("\n## Checkout SSO")[1].split("\n## ")[0]
-        self.assertIn(f"→ {a['next']} ({a['who_ko']})", block)
-        self.assertIn("Roll out the SSO login?", block)
-        self.assertIn("Confirm the rollout window", block)
-        self.assertEqual(text.count("d-1 "), 1)  # the card's id only under 결정 필요
-        self.assertIn(bill["blocked"][0], text.split("\n## Billing alerts")[1])
-        _, path = self.foundry("board", "--format", "html")
-        with open(path.strip()) as f:
-            page = f.read().split("id=tab-project")[1].split("id=tab-pr")[0]
-        for s in ("Roll out the SSO login?", "Confirm the rollout window", a["who_ko"], bill["blocked"][0]):
-            self.assertIn(s, page)
+        self.assertLess(text.index("## 기타"), text.index("\n\n▸") if "\n\n▸" in text else len(text))
+        self.assertEqual(text.count("Roll out the alerts?"), 1)
+        self.assertNotIn("d-1", text)  # no ids in this view
+
+    def test_a_merged_pr_waits_under_deploy_until_production_has_it(self):
+        self.pr("b", 7, state="MERGED")
+        m, g = self.groups()
+        self.assertEqual(g["audit-log"], {"deploy": ["B"], "done": []})
+        row = next(x for b in m["projects"] if b["id"] == "audit-log" for x in b["groups"][0]["rows"])
+        self.assertEqual(row["state"], "머지됨 · 릴리스 전")
+
+    def test_projects_with_something_for_the_owner_come_first(self):
+        self.foundry("unit", "set", "c", "--status", "in_progress", "--by", "owner")
+        self.foundry("unit", "set", "a", "--status", "waiting_owner", "--by", "owner")
+        m, _ = self.blocks()
+        self.assertEqual([(b["id"], b["collapsed"]) for b in m["projects"]],
+                         [("checkout-sso", False), ("billing-alerts", False), ("_other", True), ("audit-log", True)])
+
+    def test_heading_colours_read_on_both_themes(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+        import board
+        import projects
+
+        def lum(h):
+            c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        for theme in (board.HEADING_LIGHT, board.HEADING_DARK):
+            self.assertEqual(set(theme), set(projects.HEADINGS))
+            self.assertEqual(len({fg for fg, _ in theme.values()}), len(theme))
+            for k, (fg, bg) in theme.items():
+                hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+                self.assertGreaterEqual((hi + 0.05) / (lo + 0.05), 4.5, k)
 
     def test_show_and_list(self):
         _, out = self.foundry("project", "show", "audit-log")

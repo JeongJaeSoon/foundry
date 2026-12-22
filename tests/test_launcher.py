@@ -92,7 +92,7 @@ class Launcher(Base):
         self.assertEqual(argv[argv.index("--settings") + 2:], ["--plugin-dir", self.plugin, GOAL.format(u="alpha", n=200)])
         self.assertEqual(settings["env"], {"FOUNDRY_ROLE": "line-lead", "FOUNDRY_UNIT": "alpha", "FOUNDRY_STATE_DIR": self.dir,
                                            "CLAUDE_CONFIG_DIR": self.dir})
-        self.assertEqual(settings["advisorModel"], "claude-fable-5-2")
+        self.assertNotIn("advisorModel", settings)
         for rule in ("Bash(gh pr merge:*)", "Edit(~/.claude/**)", "Read(~/.ssh/**)"):
             self.assertIn(rule, settings["permissions"]["ask"])
         self.assertFalse([r for r in settings["permissions"]["ask"] if r.startswith("mcp__")])

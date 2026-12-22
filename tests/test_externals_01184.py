@@ -399,7 +399,8 @@ class BoardBlocks(Base):
         m, by = self.board_json()
         b = by["p1"]
         self.assertEqual((b["units"], b["complete"], b["collapsed"]), ([], False, False))
-        self.assertRegex(b["summary"], r"1$")
+        self.assertEqual([(g["key"], g["n"]) for g in b["groups"]], [("review", 1)])
+        self.assertEqual(b["groups"][0]["rows"][0]["refs"][0], {"text": "app#1", "url": "https://github.com/acme/app/pull/1"})
         (e,) = b["externals"]
         self.assertEqual(e, {"id": xid, "agent": "devin", "title": "Fix the login", "thread_url": THREAD,
                              "prs": ["acme/app#1", "acme/other#2"], "session": "https://devin.example/session/1",
@@ -477,16 +478,16 @@ class BoardBlocks(Base):
         self.ext("touch", xid, "--at", "2026-11-14T09:00:00+09:00", "--waiting-on", "owner", "--summary", "Waiting for a look")
         _, text = self.foundry("board")
         block = text.split("\n## P1")[1].split("\n## ")[0]
-        self.assertRegex(block, r"\[외부 · devin\] Fix the login — 오너 4d 오래됨")
-        self.assertIn("Waiting for a look", block)
+        self.assertIn("나를 기다리는 것 (1)", block)
+        self.assertRegex(block, r"Fix the login +외부 · devin · 오래됨 +오너 +4d  app#1, 스레드")
         _, path = self.foundry("board", "--format", "html")
         with open(path.strip()) as f:
             page = f.read().split("id=tab-project")[1].split("id=tab-pr")[0]
-        for s in ("class='badge'>외부 · devin", f"href='{THREAD}'", "acme/app#1", "오너", "오래됨", "Waiting for a look"):
+        for s in ("외부 · devin · 오래됨", THREAD, "app#1", "오너", "h-owner"):
             self.assertIn(s, page)
         self.write_prefs({"ui": {"language": "en"}})
         _, text = self.foundry("board")
-        self.assertIn("[External · devin] Fix the login — owner 4d stale", text)
+        self.assertRegex(text, r"Fix the login +External · devin · stale +owner +4d")
 
 
 class BlockedRefs(Base):
@@ -506,9 +507,9 @@ class BlockedRefs(Base):
             self.assertEqual(len(va["blocked"]), len(va["blocked_refs"]), lang)
             self.assertIn("decision:d-1", va["blocked_refs"], lang)
             self.assertIn("unit:d", vc["blocked_refs"], lang)
-            self.assertEqual([x for x in by["p1"]["blocked"] if x.startswith("a:")], [], lang)  # the card lists it
-            self.assertEqual(len([x for x in by["p1"]["blocked"] if x.startswith("c:")]), 1, lang)
-            self.assertEqual(len(by["p1"]["decisions"]), 1, lang)
+            groups = {g["key"]: g["rows"] for g in by["p1"]["groups"]}
+            self.assertEqual([x["id"] for x in groups["decide"]], ["d-1"], lang)
+            self.assertIn("D", next(x for x in groups["wait"] if x["id"] == "c")["state"], lang)  # the blocker by its title
 
 
 class Defaults(unittest.TestCase):
@@ -532,18 +533,13 @@ class Defaults(unittest.TestCase):
         self.assertEqual(prefs.validate({"external": {"agents": []}})[0], "external.agents: must be an object")
 
     def test_every_i18n_key_exists_in_all_languages(self):
-        keys = ("project_externals", "external_marker", "external_stale", "external_wait_owner",
+        keys = ("external_marker", "external_stale", "external_wait_owner",
                 "external_wait_reviewer", "external_wait_agent", "external_wait_none")
         for lang in ("en", "ja", "ko"):
             with open(os.path.join(tf.ROOT, "defaults", "i18n", lang, "board.json"), encoding="utf-8") as f:
                 words = json.load(f)
             for k in keys:
                 self.assertIn(k, words, (lang, k))
-        for lang in ("en", "ja", "ko"):
-            with open(os.path.join(tf.ROOT, "defaults", "i18n", lang, "pane.json"), encoding="utf-8") as f:
-                words = json.load(f)
-            for k in keys[1:]:  # the pane takes the block summary from the model: no count key of its own
-                self.assertIn(k, words, (lang, "pane", k))
 
 
 def load_tests(loader, tests, pattern):

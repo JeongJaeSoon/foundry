@@ -55,7 +55,7 @@ class GitHubOnly(tf.Base):
             page = r.stdout if "<html" in r.stdout.lower() else f.read()
         self.assertFalse([c for c in page if ord(c) in HANGUL][:5])
         _, text = self.foundry("board")
-        self.assertIn("Decisions (1)", text)
+        self.assertIn("Yours to decide (1)", text)
 
 
 if __name__ == "__main__":

@@ -45,12 +45,11 @@ def _read(p):
 LIVE_STATES = ("running", "idle")
 
 
-def _foreman_settings(cfg):
-    """--settings for the foreman: advisorModel from config advisor_model (a user-level one may not exist), and the
-    role (plus CLAUDE_CONFIG_DIR when set) in its env."""
+def _foreman_settings():
+    """--settings for the foreman: its role (plus CLAUDE_CONFIG_DIR when set) in its env."""
     cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR") or ""
     env = '"FOUNDRY_ROLE":"foreman"' + (f',"CLAUDE_CONFIG_DIR":"{cfg_dir}"' if cfg_dir else "")
-    return '{"advisorModel":"%s","env":{%s}}' % (cfg.get("advisor_model") or "claude-fable-5-2", env)
+    return '{"env":{%s}}' % env
 
 
 def foreman_command(cfg):
@@ -61,14 +60,14 @@ def foreman_command(cfg):
     prefix = f'CLAUDE_CONFIG_DIR="{cfg_dir}" ' if cfg_dir else ""
     import launcher
     return (f"cd {d} && {prefix}claude --bg -n {launcher.FOREMAN_NAME} --agent foundry:foreman "
-            f"--model opus --effort {eff} --permission-mode auto --settings '{_foreman_settings(cfg)}'")
+            f"--model opus --effort {eff} --permission-mode auto --settings '{_foreman_settings()}'")
 
 
 def foreman_argv(cfg, prompt=None):
     """(cwd, argv) of the same start line, for running without a shell, the prompt last when given."""
     import launcher
     argv = [*launcher.claude_bin(), "--bg", "-n", launcher.FOREMAN_NAME, "--agent", "foundry:foreman", "--model", "opus", "--effort", cfg.get("foreman_effort") or "medium",
-            "--permission-mode", "auto", "--settings", _foreman_settings(cfg)]
+            "--permission-mode", "auto", "--settings", _foreman_settings()]
     cwd = os.path.expanduser(cfg.get("foreman_dir") or cl.load_config()["foreman_dir"])
     return cwd, argv + ([prompt] if prompt else [])
 

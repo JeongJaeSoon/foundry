@@ -17,7 +17,7 @@ class Foreman(tf.Base):
         self.calls = os.path.join(self.dir, "claude-calls.jsonl")
         self.home = os.path.join(self.dir, "fhome")
         with open(os.path.join(self.dir, "config.json"), "w") as f:
-            json.dump({"foreman_dir": self.home, "advisor_model": "claude-test-advisor"}, f)
+            json.dump({"foreman_dir": self.home, "advisor_model": "claude-old-key"}, f)
         self.agents([])
 
     def agents(self, entries):
@@ -43,7 +43,7 @@ class Foreman(tf.Base):
         line = r.stdout.strip()
         self.assertTrue(line.startswith(f"cd {self.home} && "))
         self.assertIn("--agent foundry:foreman", line)
-        self.assertIn('"advisorModel":"claude-test-advisor"', line)
+        self.assertNotIn("claude-old-key", line)  # a config from before 0.1.191 still loads; the key does nothing
         self.assertEqual(self.launches(), [])
 
     def test_start_runs_argv_and_says_what_next(self):
@@ -56,7 +56,7 @@ class Foreman(tf.Base):
         self.assertEqual(argv[:3], ["--bg", "-n", "foreman"])
         self.assertIn("--agent", argv)
         settings = json.loads(argv[argv.index("--settings") + 1])
-        self.assertEqual(settings["advisorModel"], "claude-test-advisor")
+        self.assertNotIn("advisorModel", settings)
         self.assertEqual(settings["env"]["FOUNDRY_ROLE"], "foreman")
         self.assertEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.home))
 

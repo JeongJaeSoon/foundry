@@ -4,7 +4,7 @@ import {
   failText, FAIL_LOG, knownRepos, prHref, resultLine, RESULT_TTL_MS, shortUnit, tableLines, tableWidths, wrapSegs,
 } from './board-pane'
 import type { TCell } from './board-pane'
-import { contrast, PASTEL, REPO_ACCENT, repoAccent, repoHash, SECTION_TONE } from './palette'
+import { contrast, HEADING_COLOR, PASTEL, REPO_ACCENT, repoAccent, repoHash, SECTION_TONE } from './palette'
 import { slashArgv, splitArgs } from './slash'
 
 const PANE = {
@@ -1573,169 +1573,134 @@ test('0.1.106 a stalled lead: a red pill in the band and a banner at the top wit
   await ui.unmount()
 })
 
-const pUnit = (id: string, over: Record<string, unknown> = {}) => ({
-  id, title: id, status: 'in_progress', status_label: '진행 중', group: 'in_progress', line: `${id} line`, next: '리뷰', who: 'reviewer', who_ko: '리뷰어',
-  closed: false, ...over,
+const pItem = (kind: string, id: string, over: Record<string, unknown> = {}) => ({
+  kind, id, unit: 'alpha', title: `${id} title`, state: `${id} state`, who: 'foundry', who_ko: 'foundry', age_h: 3,
+  refs: [{ text: 'app#1', url: 'https://github.com/acme/app/pull/1' }], ...over,
 })
-const pBlock = (id: string, title: string, over: Record<string, unknown> = {}) => ({
-  id, title, other: false, complete: false, collapsed: false, summary: '진행 중 1', counts: { in_progress: 1 },
-  units: [pUnit('alpha')], decisions: [], owner_todos: [], open_prs: 0, blocked: [], updated: null, ...over,
+const LABELS: Record<string, [string, string, string]> = {
+  decide: ['◆', '내가 결정할 것', '결정'], owner: ['●', '나를 기다리는 것', '내 차례'], doing: ['▶', '진행 중', '진행'],
+  fixing: ['↻', '리뷰 대응 중', '리뷰 대응'], review: ['◇', '리뷰 기다리는 중', '리뷰 대기'], deploy: ['↑', '배포 진행·대기', '배포'],
+  wait: ['·', '그 외 대기', '대기'], done: ['✓', '최근 완료', '완료'],
+}
+const pGroup = (key: string, rows: unknown[], n = rows.length) =>
+  ({ key, mark: LABELS[key]![0], label: LABELS[key]![1], short: LABELS[key]![2], n, rows })
+const pBlock = (id: string, title: string, groups: any[], over: Record<string, unknown> = {}) => ({
+  id, title, other: false, complete: false, collapsed: false, groups, counts: {}, units: [], updated: null, ...over,
 })
 const withProjects = () => Object.assign(model() as any, {
+  asks: [{ key: 'k1', unit: 'alpha', question: 'merge now?', headline: 'merge now?', asked: '2026-11-18T07:00:00+09:00' }],
+  project_totals: [pGroup('decide', [], 1), pGroup('review', [], 2), pGroup('done', [], 3)],
   projects: [
-    pBlock('checkout-sso', 'Checkout SSO', {
-      summary: '진행 중 1 · 완료 1', units: [pUnit('alpha'), pUnit('beta', { closed: true, status_label: '완료', next: null, who: null, who_ko: null })],
-      decisions: [{ key: 'k1', unit: 'alpha', headline: 'merge now?' }],
-      owner_todos: [{ unit: 'alpha', text: 'approve scope', state: 'open' }], open_prs: 2, blocked: ['alpha: waiting on CI'],
-    }),
-    pBlock('_other', '기타', { other: true, units: [pUnit('gamma')] }),
-    pBlock('old-migration', 'Old migration', { complete: true, collapsed: true, units: [pUnit('d1'), pUnit('d2'), pUnit('d3')] }),
+    pBlock('checkout-sso', 'Checkout SSO', [
+      pGroup('decide', [pItem('ask', 'k1', { title: 'merge now?', state: '답 필요', who_ko: '오너' })]),
+      pGroup('review', [pItem('unit', 'alpha', { title: 'Login redirect', state: '리뷰 의뢰함', who_ko: 'alex', age_h: 30 })]),
+    ]),
+    pBlock('_other', '기타', [pGroup('review', [pItem('external', 'x-1', { unit: null, title: 'Outside fix' })])], { other: true }),
+    pBlock('old-migration', 'Old migration', [
+      pGroup('wait', [pItem('unit', 'zeta', { unit: 'zeta', title: 'Parked cleanup' })]), pGroup('done', [], 3),
+    ], { collapsed: true }),
   ],
 })
-
-test('project view is the default: one section per block, its table, then open decisions, to-dos, PRs and blockers', async ($, on) => {
+const mountPane = async ($: any, on: any, m: any, bodyColumns = 100) => {
   const h = harness(on)
-  h.state.model = withProjects()
+  h.state.model = m
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const texts = (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string)
-  const at = (re: RegExp) => texts.findIndex(x => re.test(x))
-  expect(at(/^Checkout SSO$/)).toBeGreaterThan(-1)
-  expect(at(/^Checkout SSO$/)).toBeLessThan(at(/^기타$/))
-  expect(at(/^기타$/)).toBeLessThan(at(/^Old migration/))
-  expect(texts.some(x => /^ 진행 중 1 · 완료 1$/.test(x))).toBe(true)
-  expect(texts.some(x => /^│ 단위 +│ 상태 +│ 내용 +│ 다음 행동 \(누가\) +│$/.test(x))).toBe(true)
-  // Member rows press (they open the unit's detail), so each is a Button keyed p:<block>:<unit>.
-  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:alpha' }))!.text).toMatch(/^│ alpha +│ 진행 중 +│ alpha line +│ 리뷰 \(리뷰어\) +│$/)
-  expect((await ui.find({ type: 'Button', key: 'p:checkout-sso:beta' }))!.text).toMatch(/^│ beta +│ 완료 +│ beta line +│ - +│$/)  // archived member: null next/who
-  expect(texts).toContain(' 결정 · alpha: merge now?')
-  expect(texts).toContain(' 오너 할 일 · alpha: approve scope')
-  expect(texts).toContain(' 열린 PR 2')
-  expect(texts).toContain(' 막는 것 · alpha: waiting on CI')
-  expect(await ui.find({ type: 'Text', text: /진행 중 \(/ })).toBeUndefined()  // not the status sections
-  // A member row opens the unit's detail, as a status row does.
-  await ui.press({ key: 'p:checkout-sso:alpha' })
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'terminal' })
+  return { h, ui, texts: async (): Promise<string[]> => (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string) }
+}
+
+test('0.1.191 project view: totals, then a block per project with coloured headings and one line per item', async ($, on) => {
+  const { ui, texts } = await mountPane($, on, withProjects(), 130)
+  expect((await ui.find({ key: 'p-totals' }))!.text).toBe('◆ 결정 1◇ 리뷰 대기 2✓ 완료 3')
+  const xs = await texts()
+  const at = (re: RegExp) => xs.findIndex(x => re.test(x))
+  expect(at(/^▾ Checkout SSO$/)).toBeGreaterThan(-1)
+  expect(at(/^▾ Checkout SSO$/)).toBeLessThan(at(/^▾ 기타$/))
+  expect((await ui.find({ type: 'Text', text: /^◆ 내가 결정할 것 1$/ }))?.props).toMatchObject({ bold: true, color: 'error' })
+  expect((await ui.find({ type: 'Text', text: /^◇ 리뷰 기다리는 중 1$/ }))?.props).toMatchObject({ color: 'merged' })
+  expect((await ui.find({ type: 'Text', text: /^✓ 완료 3$/ }))?.props).toMatchObject({ color: 'success', dimColor: true })
+  expect((await ui.find({ type: 'Button', key: 'p:unit:alpha' }))!.text).toMatch(/^Login redirect +리뷰 의뢰함 +alex +30h/)
+  expect((await ui.find({ key: 'pi-unit-alpha' }))!.text).toContain('app#1')
+  expect(await ui.find({ key: 'p:external:x-1' })).toBeUndefined()  // nothing to open: a plain line
+  expect(xs.some(x => /Outside fix/.test(x))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /k1|checkout-sso/ })).toBeUndefined()  // no ids in this view
+  expect(await ui.find({ type: 'Text', text: /결정 필요 \(/ })).toBeUndefined()  // decisions are drawn once
+  await ui.unmount()
+})
+
+test('0.1.191 project view: a unit row opens its detail, a decision row opens under itself', async ($, on) => {
+  const { ui } = await mountPane($, on, withProjects())
+  await ui.press({ key: 'p:ask:k1' })
+  expect(await ui.find({ key: 'ask-detail-k1' })).toBeDefined()
+  await ui.press({ key: 'p:ask:k1' })
+  expect(await ui.find({ key: 'ask-detail-k1' })).toBeUndefined()
+  await ui.press({ key: 'p:unit:alpha' })
   expect((await ui.find({ type: 'Text', text: /merge now/ }))?.text).toContain('k1: merge now? → (열림)')
   await ui.unmount()
 })
 
-test('a collapsed block is one line: its title and the unit count, no table', async ($, on) => {
-  const h = harness(on)
-  h.state.model = withProjects()
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /^Old migration/ }))?.text).toBe('Old migration · 완료 · 유닛 3')
-  expect((await ui.findAll({ type: 'Text', text: /^│ d1 / })).length).toBe(0)
+test('0.1.191 a project with nothing for the owner and nothing moving is folded; pressing its title opens it', async ($, on) => {
+  const { ui, texts } = await mountPane($, on, withProjects())
+  expect((await ui.find({ key: 'p-old-migration' }))!.text).toBe('▸ Old migration· 대기 1✓ 완료 3')
+  await ui.press({ key: 'fold:old-migration' })
+  expect((await texts()).some(x => /Parked cleanup/.test(x))).toBe(true)
+  await ui.press({ key: 'fold:checkout-sso' })
+  expect((await texts()).some(x => /Login redirect/.test(x))).toBe(false)
   await ui.unmount()
 })
 
-test('the 기타 block takes its title from the catalog, not the model', async ($, on) => {
-  const h = harness(on)
+test('0.1.191 a narrow pane keeps the state and the age and drops the link and who', async ($, on) => {
+  const { ui } = await mountPane($, on, withProjects(), 56)
+  const line = (await ui.find({ key: 'pi-unit-alpha' }))!.text
+  expect(line).toMatch(/Login/)
+  expect(line).toContain('리뷰 의뢰함')
+  expect(line).toContain('30h')
+  expect(line).not.toContain('app#1')
+  expect(line).not.toContain('alex')
+  await ui.unmount()
+})
+
+test('0.1.191 a tier-3 approval is its card inside its project, once', async ($, on) => {
   const m = withProjects()
-  m.projects[1].title = 'ignored'
-  h.state.model = m
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /^ignored$/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /^기타$/ }))?.text).toBe('기타')
-  expect((await ui.find({ type: 'Button', key: 'p:_other:gamma' }))!.text).toMatch(/^│ gamma /)
+  m.approvals = [{ ...APPROVAL, rid: 'ap-9', summary: 'make deploy', tier: 3 }]
+  m.projects[0].groups.splice(1, 0, pGroup('owner', [pItem('approval', 'ap-9')]))
+  const { ui } = await mountPane($, on, m)
+  expect((await ui.findAll({ key: 'aprc-ap-9' })).length).toBe(1)
+  expect(await ui.find({ key: 'allow:ap-9' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /승인 대기 \(/ })).toBeUndefined()
   await ui.unmount()
 })
 
-test('a model without projects (older board.py) shows the status view; the project tab can still be pressed', async ($, on) => {
-  const h = harness(on)
-  h.state.model = model()
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
-  await ui.press({ key: 'view:project' })
-  expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
-  await ui.unmount()
-})
+for (const [name, projects] of [['no projects', undefined], ['blocks without groups', [{ id: 'p', title: 'P', units: [], decisions: [] }]]] as const)
+  test(`a model with ${name} (older board.py) shows the status view`, async ($, on) => {
+    const { ui } = await mountPane($, on, Object.assign(model() as any, { projects }))
+    expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
+    await ui.unmount()
+  })
 
 test('the tabs lead with 프로젝트 and switching to 상태별 shows the status sections', async ($, on) => {
-  const h = harness(on)
-  h.state.model = withProjects()
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const { ui } = await mountPane($, on, withProjects())
   expect((await ui.find({ key: 'tabs' }))!.text).toMatch(/^프로젝트상태별저장소별/)
   await ui.press({ key: 'view:status' })
   expect((await ui.find({ type: 'Text', text: /^진행 중 \(1\)$/ }))?.text).toBe('진행 중 (1)')
-  expect(await ui.find({ type: 'Text', text: /^Checkout SSO$/ })).toBeUndefined()
+  expect(await ui.find({ key: 'p-checkout-sso' })).toBeUndefined()
   await ui.press({ key: 'view:project' })
-  expect((await ui.find({ type: 'Text', text: /^Checkout SSO$/ }))?.text).toBe('Checkout SSO')
+  expect(await ui.find({ key: 'p-checkout-sso' })).toBeDefined()
   await ui.unmount()
 })
 
-const pExt = (id: string, over: Record<string, unknown> = {}) => ({
-  id, agent: 'example-bot', title: `${id} title`, thread_url: null, prs: ['acme/app#1'], session: null, waiting_on: 'reviewer',
-  who_ko: '리뷰어', summary: null, last_activity: '2026-11-18T07:00:00+09:00', stale: false, closed: false, ...over,
-})
-const withExternals = (blocks: Record<string, unknown>[]) => Object.assign(model() as any, { projects: blocks })
-const extTexts = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((x: any) => x.text as string)
-
-test('external rows: marker, title, waiting-on, age, PR refs; a stale badge only when stale; closed ones dim', async ($, on) => {
-  const h = harness(on)
-  h.state.model = withExternals([pBlock('sso', 'SSO', { externals: [
-    pExt('x-a', { stale: true, waiting_on: 'owner' }), pExt('x-b', { prs: [], waiting_on: null }), pExt('x-c', { closed: true, waiting_on: 'none' }),
-  ] })])
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const texts = await extTexts(ui)
-  const a = texts.find(x => /x-a title/.test(x))!
-  expect(a).toContain('외부 · example-bot')
-  expect(a).toContain('오너 대기')
-  expect(a).toContain('3h')
-  expect(a).toContain('오래됨')
-  expect(a).toContain('acme/app#1')
-  const b = texts.find(x => /x-b title/.test(x))!
-  expect(b).not.toContain('오래됨')
-  expect(b).not.toContain('acme/app#1')
-  expect(b).not.toMatch(/대기/)
-  expect(texts.find(x => /x-c title/.test(x))).toContain('대기 없음')
-  expect((await ui.find({ type: 'Text', text: /x-c title/ }))?.props).toMatchObject({ dimColor: true })
-  expect((await ui.find({ type: 'Text', text: /x-a title/ }))?.props).toMatchObject({ dimColor: false })
+test('0.1.191 every heading draws in its own named colour, never a fixed hex', async ($, on) => {
+  // Drawn, not only listed: the engine refuses the whole pane over one colour name it does not know.
+  const keys = Object.keys(LABELS)
+  const { ui } = await mountPane($, on, Object.assign(withProjects(), {
+    projects: [pBlock('all', 'All', keys.map(k => (k === 'done' ? pGroup(k, [], 1) : pGroup(k, [pItem('unit', `u-${k}`)]))))],
+  }))
+  for (const k of keys)
+    expect((await ui.findAll({ type: 'Text' })).some((x: any) => x.props.color === HEADING_COLOR[k])).toBe(true)
   await ui.unmount()
-})
-
-test('a block with only externals still renders, and an empty-units 기타 block shows them', async ($, on) => {
-  const h = harness(on)
-  h.state.model = withExternals([
-    pBlock('only-ext', 'Only external', { units: [], summary: '외부 1', externals: [pExt('x-1')] }),
-    pBlock('_other', '기타', { other: true, units: [], externals: [pExt('x-2')] }),
-  ])
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const texts = await extTexts(ui)
-  expect(texts).toContain('Only external')
-  expect(texts).toContain('기타')
-  expect(texts.some(x => /x-1 title/.test(x))).toBe(true)
-  expect(texts.some(x => /x-2 title/.test(x))).toBe(true)
-  await ui.unmount()
-})
-
-test('a model block without an externals field (older board.py) renders as before', async ($, on) => {
-  const h = harness(on)
-  h.state.model = withProjects()
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /외부 · / })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /^Checkout SSO$/ }))?.text).toBe('Checkout SSO')
-  await ui.unmount()
-})
-
-test('external words come from the model catalog (en)', async ($, on) => {
-  const h = harness(on)
-  const m = withExternals([pBlock('sso', 'SSO', { externals: [pExt('x-a', { stale: true })] })])
-  m.i18n = { lang: 'en', pane: { external_marker: 'external · {agent}', external_stale: 'stale', external_wait_reviewer: 'waiting on reviewer' } }
-  h.state.model = m
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const line = (await extTexts(ui)).find(x => /x-a title/.test(x))!
-  expect(line).toContain('external · example-bot')
-  expect(line).toContain('waiting on reviewer')
-  expect(line).toContain('stale')
-  await ui.unmount()
+  const cs = keys.map(k => HEADING_COLOR[k]!)
+  expect(new Set(cs).size).toBe(cs.length)
+  expect(cs.some(c => c.startsWith('#'))).toBe(false)
 })
 
 const CUT = { exitCode: 0, stdout: '{"sections": [{"ro', isStdoutTruncated: true }

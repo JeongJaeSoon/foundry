@@ -12,7 +12,7 @@ description: How the foundry foreman creates a unit and launches its line-lead o
 1. Make sure it is new: `foundry unit find --text "<owner's words>" [--ticket PROJ-1] [--pr owner/repo#1] [--topic x]`. Any hit means feedback, not new work: use foundry-feedback.
 2. The repo must be in the registry (`foundry repo list`; add once with `foundry repo add <name> --path <local clone> --tracker jira|linear|github|none`; a tracker is refused unless prefs `trackers` lists it).
 3. Create the unit:
-   - project: `foundry unit new --title "<short title>" --repo <name> [--ticket PROJ-123] [--pr owner/repo#n] [--topic <word>] [--tracker jira|linear|github|none]`.
+   - project: `foundry unit new --title "<one short line in prefs language: what the work is, no id or repo>" --repo <name> [--ticket PROJ-123] [--pr owner/repo#n] [--topic <word>] [--tracker jira|linear|github|none]`.
    - loose task in a repo: the repo's standing unit, created once with `foundry unit new --id repo-<name> --kind repo --repo <name> --title "<name> loose tasks"`; then `foundry inbox route --unit repo-<name> --text "<task>"`.
    `unit new` refuses a ticket or PR another unit already holds, and an `--id` that a settings path deny rule (such as `Edit(**/*token*)`) matches: use the id it suggests. An id made from the title leaves such words out, so read it from the output. A unit on a Jira repo without a ticket: have the dispatcher create one (assigned to the owner).
 4. `foundry unit launch <id>`. It:
@@ -34,7 +34,7 @@ description: How the foundry foreman creates a unit and launches its line-lead o
 
 ## Lead or shop-boss: hands
 
-- Pick by kind (model-selection): a `KIND:` header line in the prompt (`impl`, `fix`, `verify`, `docs`, `lookup`, `plan`, `design`, `verify-sec`...) sets the agent (`foundry:hand-light`, `foundry:hand`, `foundry:hand-heavy`), model and effort. Built-in `Explore` is fine for read-only search. `foundry:advisor` is the judgment-point consultant.
+- Pick by kind (model-selection): a `KIND:` header line in the prompt (`impl`, `fix`, `verify`, `docs`, `lookup`, `plan`, `design`, `verify-sec`...) sets the agent (`foundry:hand-light`, `foundry:hand`, `foundry:hand-heavy`), model and effort. Built-in `Explore` is fine for read-only search. `foundry:advisor` is for decisions that are hard to undo.
 - Give each hand a self-contained task: GOAL (one sentence), absolute paths in your worktree, ACCEPTANCE checks, VERIFY commands, what to REPORT. The acceptance checks are its stop condition; check them when it returns.
 - The worktree is the unit's. For parallel edits give a hand `isolation: "worktree"`; never let two hands edit one tree.
 - Run independent hands in parallel in one message; sequence dependent ones.

@@ -65,8 +65,8 @@ class Surfaces(tf.Base):
         self.foundry("decide", "open", "--question-file", qf, "--option", "A:오늘", "--option", "B:내일",
                      "--recommend", "A", "--asked-by", "lead", "--key", "u1:prod", "--unit", "u1")
 
-    def board(self, fmt):
-        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "board.py"), fmt], env=self.env,
+    def board(self, fmt, *args):
+        r = subprocess.run([sys.executable, os.path.join(tf.SCRIPTS, "board.py"), fmt, *args], env=self.env,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout) if fmt == "json" else r.stdout
@@ -79,7 +79,8 @@ class Surfaces(tf.Base):
         self.assertIn({"depth": 1, "text": "파드 재시작 0"}, card["outline"])
 
     def test_text_board_lists_bullets_under_each_headline(self):
-        lines = self.board("text").splitlines()
+        # The project view (0.1.191) keeps one line per card; the status view has the bullets.
+        lines = self.board("text", "--view", "status").splitlines()
         self.assertIn("      - dev 가 v1.1.37 로 동작(#1627 포함)", lines)
         self.assertIn("    - 확인 불가", lines)
         self.assertIn("    - 추천: A (변경이 태그뿐)", lines)

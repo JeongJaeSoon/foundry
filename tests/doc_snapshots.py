@@ -89,6 +89,8 @@ test('doc snapshots', async ($, on) => {
   harness(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui: any = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await dump('project', ui)
+  await ui.press({ key: 'view:status' })
   await dump('board', ui)
   await ui.press({ key: '__DETAIL__' })
   await dump('detail', ui)
@@ -152,6 +154,11 @@ def build_state(d):
         ("approval.request", {"rid": "ap-1", "key": "k1", "session": "S-login", "unit": "login-fix",
                               "role": "line-lead", "tool": "Bash", "summary": "git push origin login-fix", "tier": 2}),
     ])
+    fm = ("--by", "foreman")
+    run(["project", "new", "sign-in", "--title", "Sign-in fixes", "--unit", "login-fix", *fm], env)
+    run(["project", "new", "public-api", "--title", "Public API", "--unit", "export-limit", *fm], env)
+    run(["owner", "todo", "add", "--unit", "deps", *fm, "--kind", "secret", "--text", "Renew the registry token",
+         "--why-owner", "a secret only the account owner can issue"], env)
     run(["decide", "open", "--unit", "export-limit", "--key", "export-limit:limit", "--asked-by", "line-lead",
          "--question", "Which default limit should the export API ship with?",
          "--option", "A:60 requests a minute per key", "--option", "B:600 requests an hour per key",
@@ -201,7 +208,11 @@ def main():
         "mounted in `claude plugin test`, laid out as plain text (colours and pills dropped). Regenerate after UI",
         "changes. See [concepts](concepts.md) for what each part means.",
         "",
-        "## Board pane",
+        "## Project view",
+        "",
+        "The first view: each open item once, under the heading that says who moves next.",
+        "", block(snaps.get("project", "")),
+        "## Status view",
         "",
         "Sections by state, an approval waiting on the owner, and the per-repo filter.",
         "", block(snaps.get("board", "")),

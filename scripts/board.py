@@ -564,43 +564,37 @@ def review_request_cells(x):
             "rerequested": "-" if x.get("rerequested") is None else tr("rr_yes" if x["rerequested"] else "rr_no")}
 
 
-def project_unit_next(x):
-    """A project member's next action and who does it, `-` when nothing is pending (a finished unit)."""
-    return f"{x['next']} ({x['who_ko']})" if x.get("next") and x["next"] != "-" and x.get("who_ko") else (
-        x.get("next") or "-")
+def _refs_text(refs):
+    return ", ".join(x["text"] for x in refs[:2]) + (f" +{len(refs) - 2}" if len(refs) > 2 else "")
 
 
-def project_extras(b):
-    """A block's open items as (label, text) lines: decision cards, owner to-dos, open PRs, blockers."""
-    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
-    out = [(tr("h_decision"), f"{d['unit']}: {d['headline'] or d['key']}") for d in b["decisions"]]
-    out += [(tr("h_owner_todos"), f"{x['unit']}: {x['text'] or x['state']}") for x in b["owner_todos"]]
-    out += [(tr("project_open_prs", n=b["open_prs"]), "")] if b["open_prs"] else []
-    out += [(tr("project_blocked"), x) for x in b["blocked"]]
-    return out
+def project_counts(groups):
+    """`◆ 결정 1  ◇ 리뷰 대기 3`: each heading's mark, short label and count; the top line sums them over the projects."""
+    return "  ".join(f"{g['mark']} {g['short']} {g['n']}" for g in groups if g["n"])
 
 
 def project_text(m):
-    """The project view's blocks: open projects, 기타, then each complete project on one line. A unit line is its
-    state, what it is doing and its next action with who does it; the block's open items follow."""
+    """The project view: the totals line, then a block per project. A block with nothing for the owner and nothing
+    moving is its title and counts only; another lists its items, one line each, under the headings."""
+    from projects import age_text
+    from views import fit
     tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
-    rows = {r["id"]: r for sec in m["sections"] for r in sec["rows"]}
-    out = [] if m.get("projects") else ["\n  " + tr("project_none")]
+    out = ["", project_counts(m.get("project_totals") or []) or tr("none")]
     for b in m.get("projects") or []:
+        head = f"{b['title']}  {project_counts(b['groups'])}".rstrip()
         if b["collapsed"]:
-            out.append(f"\n## {b['title']} ({tr('project_complete')})  {b['summary']}")
+            out += ([] if out[-1].startswith("▸ ") else [""]) + ["▸ " + head]
             continue
-        out.append("\n## " + tr("h_project", title=b["title"], n=len(b["units"])) + f"  {b['summary']}".rstrip())
-        for x in b["units"]:
-            r = rows.get(x["id"])
-            fl = "".join(f" <{f}>" for f in flags({**r, "blocked_by": []})) if r else ""  # blockers: 막는 것 below
-            sess = f" [{r['session']['state']}]" if r and r.get("session") else ""
-            out.append(f"  {x['id']:<24} {x['status_label'][:12]:<12} {(x['line'] or '')[:40]:<40} → "
-                       f"{project_unit_next(x)[:60]}  {x['title'][:36]}{fl}{sess}")
-        import externals
-        out += [f"  {externals.line_text(x)}" + (f"  {x['summary']}" if x.get("summary") else "")
-                for x in b.get("externals") or []]
-        out += [f"    · {k}" + (f": {v[:120]}" if v else "") for k, v in project_extras(b)]
+        out += ["", "## " + head]
+        for g in b["groups"]:
+            if g["rows"]:
+                out.append(f"  {g['mark']} {g['label']} ({g['n']})")
+            out += [f"      {fit(x['title'], 48)}  {fit(x['state'], 36)}  {fit(x['who_ko'], 16)}  "
+                    f"{age_text(x['age_h']):>4}  {_refs_text(x['refs'])}".rstrip() for x in g["rows"]]
+    if not m.get("projects"):
+        out.append("  " + tr("project_none"))
+    if m.get("unowned_prs"):
+        out += ["", tr("unowned_prs", n=m["unowned_prs"])]
     return out
 
 
@@ -613,7 +607,10 @@ def text_of(m):
         out.append(i18n.t("board.archived_n", n=m["archived_count"]))
     for h in m["halts"]:
         out.append(f"!! ANDON {h.get('scope') or '-'}: {h.get('reason') or ''} ({h.get('by') or '-'})")
-    if m["cards"] or m["asks"]:
+    by_project = m["view"] == "project" and not m.get("archived_view")
+    if by_project:  # first, and the only place its decisions, owner items and releases are drawn
+        out += project_text(m)
+    if (m["cards"] or m["asks"]) and not by_project:
         out.append("\n## " + i18n.t("board.h_decisions", n=m["cards_open"]))
         # One headline each; the full question, options and reason are `foundry decide show <id>`.
         for d in m["asks"]:
@@ -631,7 +628,7 @@ def text_of(m):
             out.append(f"  {x['short']:<26} {c['author']:<16} {c['age']:>6}  {c['draft']}  "
                        f"{i18n.t('board.th_submitted')} {c['submitted']}  {i18n.t('board.th_rerequested')} "
                        f"{c['rerequested']}  {x['unit']}  {x['url'] or ''}")
-    if m.get("releases"):
+    if m.get("releases") and not by_project:
         out.append("\n## " + i18n.t("board.h_releases", n=len(m["releases"])))
         for x in m["releases"]:
             out.append(f"  {x['unit']}  {x['stage_ko']}  PR {len(x['prs'])}  {x.get('tag') or '-'}")
@@ -639,8 +636,8 @@ def text_of(m):
         out.append("\n## " + i18n.t("board.h_next", n=len(m["next"])))
         for n in m["next"]:
             out.append(f"  {n.get('unit')} {n.get('repo') or '-'} {n.get('title') or ''} — {n.get('why') or ''}")
-    if m["view"] == "project" and not m.get("archived_view"):
-        out += project_text(m)
+    if by_project:
+        pass
     elif m["view"] == "repo":
         by_id = {r["id"]: (r, sec["label"]) for sec in m["sections"] for r in sec["rows"]}
         for g in m["repo_groups"]:
@@ -660,10 +657,11 @@ def text_of(m):
                 out.append("  -")
             for r in sec["rows"]:
                 out.append(_row_text(r, ", ".join(r["repos"]) or "-"))
-    if m["approvals"]:
-        out.append("\n## " + i18n.t("board.h_approvals", n=len(m["approvals"])))
+    approvals = [a for a in m["approvals"] if not by_project or (a.get("tier") or 0) < 3]
+    if approvals:
+        out.append("\n## " + i18n.t("board.h_approvals", n=len(approvals)))
         queued = i18n.t("board.queued")
-        for a in m["approvals"]:
+        for a in approvals:
             out.append(f"  {a['rid']} tier {a['tier']} {a['unit'] or '-'} {a['tool'] or ''}: {(a['summary'] or '')[:80]}"
                        + (f" ({queued})" if a.get("queued") else ""))
     if m["escalations"]:
@@ -1045,47 +1043,63 @@ def render_html(snap):
     return html_of(model(snap))
 
 
-def _external_li(x):
-    """One external work item of a project block: marker, title (a link to its thread), who it waits on, age, a stale
-    badge, its PRs and the one-line summary."""
-    import externals
-    e = html.escape
-    tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
-    title = e(x["title"])
-    if str(x.get("thread_url") or "").startswith(("https://", "http://")):
-        title = f"<a href='{e(x['thread_url'], quote=True)}' target=_blank rel=noopener>{title}</a>"
-    prs = " ".join(e(p) for p in x["prs"])
-    return (f"<li class='external{' closed' if x['closed'] else ''}' id='{e(x['id'], quote=True)}'>"
-            f"<span class='badge'>{e(tr('external_marker', agent=x['agent']))}</span> {title} "
-            f"<span class=dim>— {e(x['who_ko'] or '-')} {e(externals.age_text(x))}</span>"
-            + (f" <span class='badge warn'>{e(tr('external_stale'))}</span>" if x["stale"] else "")
-            + (f" <span class=dim>{prs}</span>" if prs else "")
-            + (f"<div class=dim>{e(x['summary'])}</div>" if x.get("summary") else "") + "</li>")
+def _chips(groups):
+    return " ".join(f"<span class='chip2 h-{g['key']}'>{g['mark']} {html.escape(g['short'])} {g['n']}</span>"
+                    for g in groups if g["n"])
 
 
 def project_html(m):
-    """The 프로젝트 tab: a section per open block, a closed <details> line per complete one. A unit row opens the
-    board tab on that unit's detail."""
+    """The 프로젝트 tab: the totals, then a <details> per project (open while something is the owner's or moving), its
+    items one line each under coloured headings. A row opens the board tab on its unit's detail."""
+    from projects import age_text
     e = html.escape
     tr = lambda k, **kw: i18n.t("board." + k, **kw)  # noqa: E731
-    out = []
+    shown = {r["id"] for sec in m["sections"] for r in sec["rows"]}
+    out = [f"<p class=totals>{_chips(m.get('project_totals') or [])}</p>"]
     for b in m.get("projects") or []:
-        rows = "".join(f"<tr class='row' onclick=\"tab('main');toggle('{e(x['id'])}')\"><td title='{e(x['id'])}'>"
-                       f"{e(x['id'])} {_badge(x['status'], x['status_label'])}</td><td>{e(x['title'])}</td>"
-                       f"<td>{e(x['line'] or '')}</td><td>{e(project_unit_next(x))}</td></tr>" for x in b["units"])
-        extra = "".join(f"<li>{e(k)}" + (f": {e(v)}" if v else "") + "</li>" for k, v in project_extras(b))
-        body = (f"<table><thead><tr><th>{tr('th_unit')}</th><th>{tr('th_title')}</th><th>{tr('th_now')}</th>"
-                f"<th>{tr('label_next')} ({tr('th_who')})</th></tr></thead><tbody>{rows}</tbody></table>"
-                if rows else "") + (f"<ul>{extra}</ul>" if extra else "")
-        if b.get("externals"):
-            body += "<ul class=externals>" + "".join(_external_li(x) for x in b["externals"]) + "</ul>"
-        if b["collapsed"]:
-            out.append(f"<details class=project><summary><b>{e(b['title'])}</b> <span class=dim>"
-                       f"({e(tr('project_complete'))}) {e(b['summary'])}</span></summary>{body}</details>")
-        else:
-            out.append(f"<section class=project><h2>{e(tr('h_project', title=b['title'], n=len(b['units'])))} "
-                       f"<span>{e(b['summary'])}</span></h2>{body}</section>")
-    return "".join(out) or f"<p class=dim>{e(tr('project_none'))}</p>"
+        body = ""
+        for g in b["groups"]:
+            if not g["rows"]:
+                continue
+            rows = ""
+            for x in g["rows"]:
+                on = f" class=row onclick=\"tab('main');toggle('{e(x['unit'])}')\"" if x["unit"] in shown else ""
+                refs = " ".join(_link(r["url"], r["text"]) if r["url"] else e(r["text"]) for r in x["refs"])
+                rows += (f"<tr{on}><td class=one title='{e(x['title'], quote=True)}'>{e(x['title'])}</td>"
+                         f"<td class=one title='{e(x['state'], quote=True)}'>{e(x['state'])}</td>"
+                         f"<td class=one>{e(x['who_ko'])}</td><td class=age>{age_text(x['age_h'])}</td>"
+                         f"<td class=one onclick='event.stopPropagation()'>{refs}</td></tr>")
+            body += (f"<h3 class='hd h-{g['key']}'>{g['mark']} {e(g['label'])} {g['n']}</h3>"
+                     f"<table class=pj><tbody>{rows}</tbody></table>")
+        out.append(f"<details class=project{'' if b['collapsed'] else ' open'}><summary><b>{e(b['title'])}</b> "
+                   f"{_chips(b['groups'])}</summary>{body}</details>")
+    if not m.get("projects"):
+        out.append(f"<p class=dim>{e(tr('project_none'))}</p>")
+    if m.get("unowned_prs"):
+        out.append(f"<p class=dim>{e(tr('unowned_prs', n=m['unowned_prs']))}</p>")
+    return "".join(out)
+
+
+# The project view's heading colours, (text, chip background) per theme, every pair ≥ 4.5:1 (tested). The pane uses the
+# theme's named colours of the same hues (palette.ts HEADING_COLOR).
+HEADING_LIGHT = {"decide": ("#A8291F", "#F8E1DE"), "owner": ("#8F4A12", "#FBE3D0"), "doing": ("#2B5E9E", "#DFE9F6"),
+                 "fixing": ("#6E5A06", "#F4F0C4"), "review": ("#5A40A8", "#E6E0F8"), "deploy": ("#14646F", "#D8EFF2"),
+                 "wait": ("#475260", "#E4E7EA"), "done": ("#3E7010", "#E4F2CF")}
+HEADING_DARK = {"decide": ("#FFA198", "#41140F"), "owner": ("#FFB77C", "#3D2406"), "doing": ("#9CC7FF", "#12294A"),
+                "fixing": ("#F0DC6B", "#332C05"), "review": ("#C9A8FF", "#2A1D4A"), "deploy": ("#7FDCEA", "#0B2F36"),
+                "wait": ("#C1C9D2", "#262C33"), "done": ("#A6E08A", "#1C3315")}
+
+
+def _heading_css():
+    one = lambda p: "".join(f".h-{k}{{color:{fg};background:{bg}}}" for k, (fg, bg) in p.items())  # noqa: E731
+    return (one(HEADING_LIGHT) + f"@media (prefers-color-scheme:dark){{{one(HEADING_DARK)}}}"
+            ".chip2{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}"
+            ".h-done{opacity:.75}h3.hd{display:inline-block;padding:2px 10px;border-radius:6px;margin:12px 0 4px}"
+            "details.project{margin:0 0 18px;padding-bottom:6px;border-bottom:1px solid #8b949e33}"
+            "details.project>summary{cursor:pointer;padding:4px 0}details.project>summary b{font-size:15px;margin-right:8px}"
+            "p.totals{position:sticky;top:0;padding:6px 0;margin:0 0 14px;background:Canvas}"
+            "table.pj td:nth-child(1){width:38%}table.pj td:nth-child(2){width:22%}table.pj td:nth-child(3){width:12%}"
+            "table.pj td:nth-child(4){width:6%}td.age{text-align:right;white-space:nowrap}")
 
 
 def html_of(m):
@@ -1162,6 +1176,7 @@ a{{color:var(--run-fg)}} .detail li{{margin:4px 0}} ul.outline li.d1{{margin-lef
 .repohead{{font-size:13px;margin:12px 0 4px}} .chip{{display:inline-block;padding:1px 8px;border-radius:6px}} .repoblock{{margin-bottom:14px}}
 .prsum{{margin:4px 0 8px}} .stalebadge{{background:var(--wait-bg);color:var(--wait-fg);border-radius:8px;padding:0 6px;font-size:11px}}
 {_gh_css()}
+{_heading_css()}
 </style></head><body><h1>foundry board</h1><div class="gen">{gen}</div>
 <div class="gen">{e(band(m))}</div>
 <nav class=tabs><a href='#' id=t-project onclick="tab('project');return false">{tr('view_project')}</a> <a href='#' id=t-main onclick="tab('main');return false">{tr('tab_board')}</a> <a href='#' id=t-pr onclick="tab('pr');return false">PR ({m.get('pr_count') or 0})</a></nav>
