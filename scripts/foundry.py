@@ -80,8 +80,12 @@ def new_unit_dups(snap, a):
 def cmd_unit(a):
     snap = cl.load()
     if a.sub == "new":
-        uid = a.id or slug(a.title)
-        bad = cl.unit_id_error(uid)
+        import unitids
+        uid = a.id or unitids.clean(slug(a.title))
+        bad = cl.unit_id_error(uid) or (a.id and uid not in snap["units"] and unitids.refusal(uid))
+        taken = snap["units"].get(uid)
+        if not a.id and taken and uid != slug(a.title) and taken["title"] != a.title:
+            uid = f"{uid}-{unitids.tag(a.title)}"  # the titles differ in a left-out word
         if bad:
             return emit({"error": bad}) or 2
         if uid in snap["units"]:
@@ -296,8 +300,9 @@ def cmd_inbox(a):
             emit({"ambiguous": [h["id"] for h in hits], "next": "re-run with --unit <id>"})
             return 4
         if a.new:
+            import unitids
             uid = a.new
-            bad = cl.unit_id_error(uid)
+            bad = cl.unit_id_error(uid) or (uid not in snap["units"] and unitids.refusal(uid))
             if bad:
                 emit({"error": bad})
                 return 2

@@ -54,8 +54,10 @@ def _ref_hash(text):
 
 def unit_id_for(source, ref):
     """`<source>-<slug>`. A Slack archive URL is `<channel>-<ts>`; a slug longer than SLUG_MAX keeps a readable
-    prefix plus a hash of the whole ref (a plain cut made every URL of one site the same id). An id is stored with
-    its intake item when the item is added, so a ref seen before keeps the id it got then."""
+    prefix plus a hash of the whole ref (a plain cut made every URL of one site the same id), and so does one that
+    loses a word to a path deny rule (unitids). An id is stored with its intake item when the item is added, so a ref
+    seen before keeps the id it got then."""
+    import unitids
     m = SLACK_ARCHIVE_RE.match(str(ref))
     if m:
         slug = f"{m.group(1)}-{m.group(2)}".lower()
@@ -64,6 +66,9 @@ def unit_id_for(source, ref):
         if len(slug) > SLUG_MAX:
             slug = f"{slug[:SLUG_MAX - 9].rstrip('-')}-{_ref_hash(ref)}"
     uid = f"{source}-{slug}"
+    safe = unitids.clean(uid)
+    if safe != uid:
+        uid = f"{safe[:55].rstrip('-')}-{_ref_hash(ref)}"
     bad = cl.unit_id_error(uid)
     if bad:
         raise ValueError(bad)

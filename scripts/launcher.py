@@ -1312,8 +1312,10 @@ def cmd_adopt(a):
     if e not in free:
         return fail(f"refused: {a.session} is already foundry's (a foundry session, or adopted by a unit)")
     sid = e.get("sessionId") or e.get("id") or a.session
-    uid = a.id or "adopt-" + re.sub(r"[^A-Za-z0-9._-]+", "-", str(e.get("name") or sid)).strip("-.")[:50]
-    bad = cl.unit_id_error(uid)
+    import unitids
+    uid = a.id or unitids.clean(
+        "adopt-" + re.sub(r"[^A-Za-z0-9._-]+", "-", str(e.get("name") or sid)).strip("-.")[:50])
+    bad = cl.unit_id_error(uid) or (a.id and uid not in snap["units"] and unitids.refusal(uid))
     if bad:
         return fail(f"refused: {bad} (pass --id)")
     if uid in snap["units"]:
