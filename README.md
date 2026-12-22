@@ -63,7 +63,7 @@ Linux.
    prints the same start line to run by hand:
 
    ```sh
-   cd ~/work/foundry && claude --bg -n foreman --agent foundry:foreman --model opus --effort medium --permission-mode auto --settings '{"advisorModel":"claude-fable-5-2","env":{"FOUNDRY_ROLE":"foreman"}}'
+   cd ~/work/foundry && claude --bg -n foreman --agent foundry:foreman --model opus --effort medium --permission-mode auto --settings '{"env":{"FOUNDRY_ROLE":"foreman"}}'
    ```
 
    In Orca (or any terminal that sets `CLAUDE_CONFIG_DIR` for you), do not set `CLAUDE_CONFIG_DIR` to
@@ -155,7 +155,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
 - **Git policy guard**: one raw `git -C <abs>` / `gh` command per call; denies chains, default-branch pushes, force
   without lease, night pushes, `--admin` and unpinned merges, owner-only merges, and merges while another unit holds
   an Argo app lock. Each deny returns the corrected command.
-- **Permission tiers**: a PermissionRequest hook answers what policy allows, asks the foreman (with an advisor) for
+- **Permission tiers**: a PermissionRequest hook answers what policy allows, asks the foreman for
   tier 2, and leaves tier 3 to the owner.
 - **Denial triage and near misses**, **intake** (auto-start, plan-mode proposals, listing), **night window** (no
   Slack sends; cards wait for the morning handover; pushes are never held for the time of day).

@@ -343,7 +343,7 @@ def card_payload(denial):
 
 
 def classify(denial, followups=()):
-    """The default triage of one denial; the advisor makes the real call.
+    """The default triage of one denial; the foreman or the lead makes the real call.
 
     1  a safer, different path exists (the deny handed back a correction, or a later attempt took another
        program): the foreman or lead may approve it.

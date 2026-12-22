@@ -1206,8 +1206,6 @@ def load_config():
         "send_unknown_ttl_minutes": 10,
         "review_ask_ttl_hours": 24,
         "retention_days": {"events": 14, "housekeeping": 30, "agents": 30},
-        # Advisor for the foreman's and leads' judgment calls (settings key advisorModel; no frontmatter field).
-        "advisor_model": "claude-fable-5-2",
         # Owner-only categories, as `ask` rules so they reach the PermissionRequest tiers under auto mode.
         # An Edit(path) rule covers every built-in tool that edits files, Write included; Write(path) never matches.
         "lead_ask_rules": [

@@ -4,8 +4,7 @@ foundry's background sessions run in permission mode `auto`. These optional `aut
 `~/.claude/settings.json` spare permission prompts for foundry's own commands. Nothing applies them for you: review
 each one and paste what you want into the `autoMode.allow` array, after `"$defaults"`.
 
-`install.sh` already adds the marketplace and enables the plugin (`extraKnownMarketplaces`, `enabledPlugins`). foundry
-also expects `advisorModel` to be set (the foreman's start command passes it).
+`install.sh` already adds the marketplace and enables the plugin (`extraKnownMarketplaces`, `enabledPlugins`).
 
 Deliberately absent from every rule: `foundry send allow-now`, `foundry send allow-broadcast` and `foundry approve ... --by owner`. Only the owner
 lifts Slack quiet hours and answers tier-3 requests (their own terminal command, the board's approve/deny buttons, or

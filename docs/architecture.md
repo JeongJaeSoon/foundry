@@ -8,12 +8,12 @@ The short reference. [`concepts.md`](concepts.md) explains each part with diagra
 | Role | Runs as | Does | Never |
 | --- | --- | --- | --- |
 | owner | a person | gives instructions, answers decision cards and tier-3 permission requests, merges what policy keeps for them | — |
-| foreman | one background Claude Code session (`--agent foundry:foreman`) | turns instructions into units, launches and resumes leads, answers tier-2 permission requests with the advisor, relays escalations | spawns hands, edits code |
+| foreman | one background Claude Code session (`--agent foundry:foreman`) | turns instructions into units, launches and resumes leads, answers tier-2 permission requests, relays escalations | spawns hands, edits code |
 | line-lead | one background session per project unit, in the unit's worktree | plans, delegates to hands, judges results, opens PRs, records state | talks to the owner directly |
 | shop-boss | one background session per repository | small loose tasks in that repo | long projects |
 | hand (light / normal / heavy) | a subagent inside a lead | one well-specified task | spawns agents |
 | dispatcher | a subagent of the foreman | outward tracking: tracker comments and status, notes, the Slack outbox | spawns agents |
-| advisor, sweeper-judge | subagents | a second opinion; housekeeping verdicts | act |
+| `foundry:advisor`, sweeper-judge | subagents | a second opinion on decisions that are hard to undo; housekeeping verdicts | act |
 
 A unit is one piece of work: one ticket (or none), one worktree, one branch, one lead session.
 
@@ -32,7 +32,7 @@ All state is under `~/.local/state/foundry/` (or `FOUNDRY_STATE_DIR`):
 
 - **PreToolUse**: the chain (who may spawn whom), the git and `gh` policy, the Slack send guard (quiet hours,
   dedup, the appended footer), protected paths.
-- **PermissionRequest**: tiers. Tier 1 is allowed by policy, tier 2 goes to the foreman and advisor, tier 3 waits for
+- **PermissionRequest**: tiers. Tier 1 is allowed by policy, tier 2 goes to the foreman, tier 3 waits for
   the owner (board buttons or a terminal), and a timeout denies and queues the request.
 - **PostToolUse**: journals pushes, opened PRs, merges and sends.
 - **SessionStart**: briefs a lead or the foreman from the journal and its handoff.

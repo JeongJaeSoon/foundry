@@ -619,8 +619,6 @@ def settings_json(cfg, role, uid, config_dir=None):
     rules = cfg["lead_ask_rules"]
     perms["ask"] = [*(perms.get("ask") or []), *[r for r in rules if r not in (perms.get("ask") or [])]]
     out = {**extra, "env": env, "permissions": perms}
-    if cfg.get("advisor_model"):
-        out["advisorModel"] = cfg["advisor_model"]
     return json.dumps(out)
 
 

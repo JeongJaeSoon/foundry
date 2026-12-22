@@ -14,7 +14,8 @@ Calls that break the chain are denied by the PreToolUse hook.
 - The foreman and every lead are independent background sessions. Leads never talk to each other; they coordinate
   through locks, the `repo.main_moved` event and inbox notes.
 - The dispatcher is the foreman's secretary for outward records, not a gate in front of it.
-- The advisor is consulted by the foreman and line-leads at judgment points only.
+- `foundry:advisor`, a subagent, gives the foreman and the leads a second opinion on decisions that are hard to undo.
+  It is not Claude Code's built-in advisor tool, which foundry does not use.
 
 | Role | Does | Cannot |
 | --- | --- | --- |
@@ -71,7 +72,7 @@ Calls that hit an `ask` rule reach the PermissionRequest hook, which always answ
 
 ![Permission tiers and denial triage](img/approval-tiers.svg)
 
-Owner-only (tier 3; neither the foreman nor the advisor answers for the owner):
+Owner-only (tier 3; neither the foreman nor `foundry:advisor` answers for the owner):
 
 | Category | Examples |
 | --- | --- |
@@ -82,7 +83,7 @@ Owner-only (tier 3; neither the foreman nor the advisor answers for the owner):
 | external publishing | `gh release create`, `npm publish`, force-push to the default branch |
 | other | merges in other organizations' repos |
 
-Foreman and advisor answers go into the ledger, so the next identical request ends at tier 1. A guard that reacted
+The foreman's answers go into the ledger, so the next identical request ends at tier 1. A guard that reacted
 to wording rather than danger is a false positive: proceed once with a permitted tool, record it, and fix the
 pattern separately. Classifier denials are never false positives.
 
@@ -128,7 +129,7 @@ is down the streams stop too, and the board says so ("foreman down", "collection
 
 Claude Code features foundry uses: Monitor (foreman streams; lead waits up to 30 minutes), CronCreate (fixed-time
 jobs only, recreated from prefs `schedules`), `/goal` (a lead's first prompt), `--bg` sessions and `claude agents`,
-the advisor model setting, the mod API (pane, band, toasts, `/foundry`, `agent.spawn`), and hooks. Not used: OS
+the mod API (pane, band, toasts, `/foundry`, `agent.spawn`), and hooks. Not used: OS
 services, heartbeat crons or `/loop`, cloud routines (they cannot reach local worktrees), and agent teams (a lead must
 outlive whoever started it).
 

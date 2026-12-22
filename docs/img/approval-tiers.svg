@@ -54,7 +54,7 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <rect class="k-green" x="550" y="349" width="200" height="48" rx="8"/><text x="650" y="378" text-anchor="middle">same answer</text>
   <path class="e" d="M175,398 V422" marker-end="url(#ar)"/><text class="lbl" x="183" y="416">none</text>
   <rect class="box" x="40" y="424" width="270" height="56" rx="8"/>
-  <text x="175" y="447" text-anchor="middle" class="t-b">tier 2 · foreman (+advisor)</text><text x="175" y="466" text-anchor="middle" class="t-xs">allow / deny (foundry approve)</text>
+  <text x="175" y="447" text-anchor="middle" class="t-b">tier 2 · foreman</text><text x="175" y="466" text-anchor="middle" class="t-xs">allow / deny (foundry approve)</text>
   <path class="e-acc" d="M310,468 H548" marker-end="url(#ar-acc)"/><text class="lbl" x="480" y="478" text-anchor="middle">ambiguous</text>
   <rect class="k-acc" x="550" y="424" width="200" height="56" rx="8"/>
   <text x="650" y="447" text-anchor="middle" class="t-b">tier 3 · owner</text><text x="650" y="466" text-anchor="middle" class="t-xs">toast + buttons · ! foundry approve</text>
@@ -71,6 +71,6 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <rect class="k-acc" x="792" y="304" width="186" height="80" rx="6"/>
   <text x="800" y="324" class="t-s">③ same goal, other form</text><text x="800" y="342" class="t-xs">→ owner decision card</text><text x="800" y="358" class="t-xs">  + autoMode rule draft</text><text x="800" y="374" class="t-xs">agents never turn deny into allow</text>
   <text x="40" y="610" class="t-xs">Owner-only: production · secrets and logins · settings and permissions · payments · external publishing · merges in other orgs.</text>
-  <text x="40" y="630" class="t-xs">Foreman and advisor answers go into the approval ledger, so the next identical request ends at tier 1.</text>
+  <text x="40" y="630" class="t-xs">The foreman's answers go into the approval ledger, so the next identical request ends at tier 1.</text>
   <text x="40" y="650" class="t-xs">A guard that reacted to wording only: proceed once with a permitted tool; still blocked → decision card; fix the pattern separately.</text>
 </svg>

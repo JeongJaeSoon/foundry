@@ -50,7 +50,7 @@ text { font-family: var(--sans); fill: var(--fg); font-size: 13px; }
   <text x="450" y="156" text-anchor="middle" class="t-xs">Monitor holds the streams</text>
   <text x="450" y="174" text-anchor="middle" class="t-xs">re-armed every 30 min or less</text>
   <text x="450" y="200" text-anchor="middle" class="t-xs">one line = one reason to wake</text>
-  <text x="450" y="226" text-anchor="middle" class="t-xs">+ advisor at judgment points</text>
+  <text x="450" y="226" text-anchor="middle" class="t-xs">+ foundry:advisor if hard to undo</text>
   <path class="e" d="M450,250 V300" marker-end="url(#ar)"/><text class="lbl" x="458" y="282">event append</text>
   <rect class="box2" x="360" y="302" width="180" height="40" rx="6"/><text x="450" y="327" text-anchor="middle" class="t-m">journal.jsonl</text>
   <path class="e-acc" d="M560,140 H648" marker-end="url(#ar-acc)"/><text class="lbl" x="604" y="132" text-anchor="middle">resume</text>

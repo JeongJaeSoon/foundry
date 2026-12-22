@@ -2,7 +2,7 @@
 
 tier 0: rules (config `approval_rules`, then RULES) -> allow / deny / owner-only
 tier 1: a remembered answer in `approval_ledger`
-tier 2: the foreman answers (with foundry:advisor) while the hook waits
+tier 2: the foreman answers while the hook waits
 tier 3: owner-only; the owner answers (board button, `/foundry approve ...`, or a separate terminal)
 A wait that runs out denies and leaves the request queued. Auto-mode classifier denials never reach this hook.
 A lead or shop-boss session (`claude --bg`) never blocks on tier 3: the request is queued at once, the unit gets an
@@ -754,6 +754,6 @@ def add_cli(sp):
                                     "the board's approval card)")
     nt.add_argument("rid")
     nt.add_argument("--evidence", help="facts the request rests on, one short line (PR merged, dev deploy time, ...)")
-    nt.add_argument("--advisor", help="the foreman's or advisor's one-line view")
+    nt.add_argument("--advisor", help="the foreman's or foundry:advisor's one-line view")
     for p in ap.choices.values():
         p.set_defaults(func=cmd_approve)
