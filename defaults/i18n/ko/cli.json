@@ -16,6 +16,7 @@
  "kept_dirty": "커밋하지 않은 변경 / untracked 파일 있음",
  "kept_git_unknown": "git 상태를 읽지 못함",
  "kept_hand_running": "hand 가 아직 실행 중",
+ "kept_ignored": "gitignore 된 파일 있음: {files}",
  "kept_in_use": "프로세스가 이 worktree 를 쓰는 중",
  "kept_in_use_unknown": "사용 중인지 확인 못 함 (lsof)",
  "kept_lead_live": "lead 세션이 아직 살아 있음",

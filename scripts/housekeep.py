@@ -184,6 +184,17 @@ def worktree_facts(path, branch):
             "pr_state": (pr or {}).get("state"), "pr": (pr or {}).get("url")}
 
 
+def ignored_reason(path):
+    """Why a worktree about to be removed stays for its gitignored files (local secrets, build output), or None. Read
+    right before the removal: git refuses to remove a changed worktree but deletes ignored files without a word."""
+    import i18n
+    rc, status, _ = run([*GIT, "-C", path, "status", "--porcelain", "--ignored"])
+    if rc != 0:
+        return i18n.t("cli.kept_git_unknown")
+    names = [ln[3:] for ln in status.splitlines() if ln.startswith("!! ")]
+    return i18n.t("cli.kept_ignored", files=", ".join(names[:3]) + (" …" if len(names) > 3 else "")) if names else None
+
+
 def _use_facts(path):
     procs = users(path)
     return {"in_use": None if procs is None else bool(procs), "in_use_by": users_text(procs) if procs else None}
@@ -695,7 +706,8 @@ def reclaim_reason(snap, uid, f):
 
 def reclaim(cands=None, snap=None):
     """Remove each done/cancelled unit's worktree (no --force) and its local branch once the unit's sessions are
-    stopped, git status is clean (untracked included), and HEAD is on a remote or the PR is MERGED/CLOSED.
+    stopped, git status is clean (untracked included), no gitignored file is left (that one is the owner's call: the
+    scan proposes it), and HEAD is on a remote or the PR is MERGED/CLOSED.
     Writes {unit: {path, result | kept}} to reclaim.json for the board and returns it."""
     snap = snap or cl.load()
     facts = {os.path.realpath(c["target"]): c["facts"] for c in cands or [] if c["cls"] == "worktree"}
@@ -707,7 +719,7 @@ def reclaim(cands=None, snap=None):
         rc, b, _ = run([*GIT, "-C", p, "rev-parse", "--abbrev-ref", "HEAD"])
         branch = b.strip() if rc == 0 and b.strip() != "HEAD" else None
         f = facts.get(os.path.realpath(p)) or with_proof(worktree_facts(p, branch or "HEAD"), p, u.get("status"))
-        why = reclaim_reason(snap, uid, f)
+        why = reclaim_reason(snap, uid, f) or ignored_reason(p)
         if why:
             out[uid] = {"path": p, "kept": why}
             continue
