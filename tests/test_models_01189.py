@@ -1,15 +1,15 @@
-"""0.1.189: (1) Opus 5.6 and Sonnet 5.6 are priced and the aliases point at them; (2) prompts agree with what the
-code does: a reviewer is asked together with the same assignee, no heredoc advice, no script-path form in the
-auto mode rules, and production stays out of the pinned-merge rule."""
+"""0.1.189: (1) the model-selection skill names the model behind every alias; (2) prompts agree with what the code
+does: a reviewer is asked together with the same assignee, no heredoc advice, no script-path form in the auto mode
+rules, and production stays out of the pinned-merge rule; (3) prices and cost are gone, and a journal that still
+holds `cost` records from an earlier version replays without them."""
 import json
 import os
 import re
-import sys
 import unittest
 
+import test_foundry as tf
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
-import factory  # noqa: E402
 
 
 def read(*parts):
@@ -25,32 +25,13 @@ def prompts():
     return out
 
 
-class Prices(unittest.TestCase):
-    def setUp(self):
-        self.prices = json.loads(read("defaults", "prices.json"))
-
-    def test_5_6_models_are_priced(self):
-        for model, want in (("claude-opus-5-6", (4.0, 20.0)), ("claude-sonnet-5-6", (2.0, 10.0))):
-            name, price = factory._price(model, self.prices)
-            self.assertEqual(name, model)
-            self.assertEqual((price["input"], price["output"]), want)
-
-    def test_earlier_models_stay_priced(self):
-        # transcripts of sessions that ran before the switch are still counted
-        for model in ("claude-opus-5-5", "claude-sonnet-5-5"):
-            self.assertEqual(factory._price(model, self.prices)[0], model)
-
-    def test_every_alias_foundry_spawns_has_a_price(self):
-        table = json.loads(read("defaults", "models.json"))
-        used = set(re.findall(r'"model": "([a-z]+)"', json.dumps(table)))
+class Models(unittest.TestCase):
+    def test_the_skill_names_a_model_for_every_alias_foundry_spawns(self):
+        used = set(re.findall(r'"model": "([a-z]+)"', json.dumps(json.loads(read("defaults", "models.json")))))
         self.assertTrue(used)
-        for alias in used:
-            self.assertIn(self.prices["aliases"][alias], self.prices["models"])
-
-    def test_the_skill_names_the_models_the_aliases_run(self):
         skill = read("skills", "model-selection", "SKILL.md")
-        for alias, model in self.prices["aliases"].items():
-            self.assertIn(f"(`{alias}`, `{model}`)", skill)
+        for alias in used:
+            self.assertRegex(skill, rf"\(`{alias}`, `claude-{alias}-[0-9-]+`\)")
 
 
 class PromptsMatchTheCode(unittest.TestCase):
@@ -76,6 +57,24 @@ class PromptsMatchTheCode(unittest.TestCase):
         excluded = line.split("Not covered:")[1]
         for word in ("--admin", "owner_only", "merge.owner_repos", "merge.owner_paths", "--match-head-commit"):
             self.assertIn(word, excluded)
+
+
+class NoCost(tf.Base):
+    def test_no_price_table_or_dollar_amounts(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "defaults", "prices.json")))
+        for path, text in prompts().items():
+            self.assertNotRegex(text, r"\$\d", path)
+
+    def test_an_old_cost_record_is_ignored(self):
+        self.foundry("unit", "new", "--id", "u1", "--title", "A")
+        with open(os.path.join(self.dir, "journal.jsonl"), "a") as f:
+            f.write(json.dumps({"ts": "2026-11-18T09:00:00+09:00", "op": "cost", "unit": "u1", "usd": 1.5,
+                                "by_model": {}}) + "\n")
+        _, m = self.foundry("board", "--format", "json")
+        self.assertIn("u1", [r["id"] for s in m["sections"] for r in s["rows"]])
+        self.assertNotIn("cost_usd", json.dumps(m))
+        _, out = self.foundry("report", "handover", "--json")
+        self.assertNotIn("1.50", out["text"])
 
 
 if __name__ == "__main__":

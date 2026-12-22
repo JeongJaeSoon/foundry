@@ -20,7 +20,6 @@
  "collect_restart": "最終値 {at} · `foundry up` で再開",
  "collect_stopped": "収集停止 (foreman down)",
  "conflict": "コンフリクト",
- "cost": "累計コスト ${usd}",
  "count_inbox": "受けた指示 {n}",
  "count_steps": "ステップ {n}",
  "count_stopped": "停止した hand {n}",

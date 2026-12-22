@@ -1044,7 +1044,6 @@ test('PR tab: board.py rows with state, reviewer, age and the next action with i
   m.asks = [{ key: 'k1', unit: 'alpha', question: 'merge now? a very long paragraph', asked: null,
     headline: 'merge now? · 답 필요 · 막는 것: alpha 진행' }]
   m.cards_open = 1
-  m.cost_usd = 0
   h.state.model = m
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })

@@ -159,7 +159,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
   tier 2, and leaves tier 3 to the owner.
 - **Denial triage and near misses**, **intake** (auto-start, plan-mode proposals, listing), **night window** (no
   Slack sends; cards wait for the morning handover; pushes are never held for the time of day).
-- **Factory**: inventory with stale PRs and reviewer load, preflight, handover, weekly kaizen, cost, and
+- **Factory**: inventory with stale PRs and reviewer load, preflight, handover, weekly kaizen, and
   `foundry trace <unit>`.
 - **Board**: `/foundry-board` opens the pane; the same command folds and expands it; `/foundry-board close` closes
   it. A plugin cannot register a key, so bind one in `~/.claude/keybindings.json`:
@@ -177,7 +177,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
   foundry-lead-loop, foundry-housekeeping, foundry-status, foundry-approve
 - `hooks/`: `hooks.json` (command hooks), `board-pane.tsx` (board pane) and `spawn.ts` (agent.spawn hook)
 - `scripts/`: `foundry.py` (the only state writer for agents) and its modules
-- `defaults/`: `prefs.json`, `i18n/`, `prices.json`, `repos.example.json`
+- `defaults/`: `prefs.json`, `i18n/`, `repos.example.json`
 - `tests/`: `python3 -m unittest discover -s tests`; `claude plugin test .` for the pane
 
 Only the owner lifts Slack quiet hours (`foundry send allow-now --channel <id>`), lets one threaded review ask

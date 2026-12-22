@@ -35,7 +35,6 @@ export const PANE_KO = {
   collect_restart: '마지막 값 {at} · `foundry up` 으로 다시 시작',
   collect_stopped: '수집 중단 (foreman down)',
   conflict: '충돌',
-  cost: '비용 누적 ${usd}',
   count_inbox: '받은 지시 {n}',
   count_steps: '단계 {n}',
   count_stopped: '멈춘 hand {n}',
@@ -2014,7 +2013,6 @@ export const register: Register = (on, options) => {
               x.head ? <Text key={`kz-${i}`} bold>{' '}{x.text}</Text> : <Text key={`kz-${i}`}>{'   • '}{oneLine(x.text)}</Text>)}
           </Section>
         )}
-        {(model.cost_usd ?? 0) > 0 && <Text dimColor>{t('cost', { usd: model.cost_usd!.toFixed(2) })}</Text>}
         {model.intake_status && <Text dimColor>{t('intake_line', { ...model.intake_status })}</Text>}
         </Box>
         )}

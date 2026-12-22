@@ -7,7 +7,6 @@
  "band_decisions": "要決定 {n}",
  "band_owner_wait": "オーナー待ち {n}",
  "band_pressure": "負荷 {level}",
- "cost": "累計コスト ${usd}",
  "decide_detail": "詳細: foundry decide show <id>",
  "decisions": "要決定",
  "escalations": "エスカレーション",

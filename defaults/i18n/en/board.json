@@ -7,7 +7,6 @@
  "band_decisions": "Decisions {n}",
  "band_owner_wait": "Waiting on owner {n}",
  "band_pressure": "pressure {level}",
- "cost": "Cost to date ${usd}",
  "decide_detail": "Details: foundry decide show <id>",
  "decisions": "Decisions",
  "escalations": "Escalations",

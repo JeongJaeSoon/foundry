@@ -20,7 +20,6 @@
  "collect_restart": "마지막 값 {at} · `foundry up` 으로 다시 시작",
  "collect_stopped": "수집 중단 (foreman down)",
  "conflict": "충돌",
- "cost": "비용 누적 ${usd}",
  "count_inbox": "받은 지시 {n}",
  "count_steps": "단계 {n}",
  "count_stopped": "멈춘 hand {n}",

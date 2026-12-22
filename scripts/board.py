@@ -119,7 +119,7 @@ def open_approvals(snap):
 
 VIEWS = ("project", "status", "repo")
 SPARK = "▁▂▃▄▅▆▇█"
-ROW_DEFAULTS = {"blocked_by": [], "chain": None, "stall": None, "cost_usd": None, "sync_lag_min": None,
+ROW_DEFAULTS = {"blocked_by": [], "chain": None, "stall": None, "sync_lag_min": None,
                 "sync_text": None, "mode": "full", "hands": [], "mismatch": None, "pr_items": [], "branches": [],
                 "unwatched": None}
 
@@ -689,8 +689,6 @@ def text_of(m):
                 kind = kinds.get(it.get("kind"), it.get("kind"))
                 out.append(f"    {kind:<5} {str(it.get('ref'))[:48]:<48} {age:>6}  {views.inv_state(it)[0]}"
                            + (stale if it.get("stale") else "") + (f" -> {it['action']}" if it.get("action") else ""))
-    if m.get("cost_usd"):
-        out.append("\n" + i18n.t("board.cost", usd=f"{m['cost_usd']:.2f}"))
     mon = m["monitor"]
     if mon:
         out.append("\n## " + i18n.t("board.pc_load", status=mon.get("status")) + f"  {mon.get('footer') or ''}")
@@ -986,8 +984,6 @@ def _extra_html(m):
                          for t in mon.get("tiles") or [])
         out.append(f"<details><summary>{tr('pc_load', status=e(str(mon.get('status'))))} {e(mon.get('footer') or '')}"
                    f"</summary><div>{tiles}</div></details>")
-    if m.get("cost_usd"):
-        out.append(f"<div class=dim>{tr('cost', usd=format(m['cost_usd'], '.2f'))}</div>")
     if m.get("intake_status"):
         out.append(f"<div class=dim>{e(i18n.t('board.intake_line', **m['intake_status']))}</div>")
     if m.get("kaizen"):

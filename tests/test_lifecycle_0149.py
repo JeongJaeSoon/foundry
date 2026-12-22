@@ -107,7 +107,7 @@ class InventoryUrls(unittest.TestCase):
         pr = {"repo": APP, "number": 9, "state": "OPEN", "branch": "feat/a", "opened": "2026-11-18T09:00:00+09:00"}
         s = {"units": {"u1": unit("u1", prs=[pr], branches=["feat/a", "feat/b"],
                                   worktree={"path": "/nonexistent/wt/u1", "repo": APP, "branch": "feat/a"})},
-             "nearmiss": [], "costs": {}}
+             "nearmiss": []}
         inv = factory.inventory(s, p=prefs.defaults(), rs={})
         rows = {(r["kind"], r["ref"]): r for r in inv["repos"][APP]}
         url = f"https://github.com/{APP}/pull/9"

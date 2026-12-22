@@ -1,4 +1,4 @@
-"""Tests for the factory views: inventory, preflight, handover, kaizen/rework, near-misses, cost, trace."""
+"""Tests for the factory views: inventory, preflight, handover, kaizen/rework, near-misses, trace."""
 
 import datetime as dt
 import json
@@ -23,7 +23,7 @@ def at(text):
 
 
 def snap_with(units):
-    s = {"units": {}, "nearmiss": [], "costs": {}}
+    s = {"units": {}, "nearmiss": []}
     for uid, fields in units.items():
         s["units"][uid] = {"id": uid, "kind": "project", "status": "in_progress", "repo": "o/r", "created": None,
                            "keys": {"ticket": [], "pr": [], "topic": []}, **fields}
@@ -162,7 +162,6 @@ class Handover(FactoryBase):
         self.rec("nearmiss", kind="push-main", unit="u2", detail="blocked push to main")
         self.rec("unit.stalled", unit="u2", kind="no-output", text="20분 무응답")
         self.rec("unit.keys", id="u2", pr=["o/r#7"])
-        self.rec("cost", unit="u1", usd=1.5, by_model={})
         self.env["FAKE_GH_LIST"] = json.dumps([{"number": 7, "title": "B", "isDraft": False, "reviewDecision": "",
                                                 "createdAt": "2026-11-17T08:00:00+09:00",
                                                 "reviewRequests": [{"login": "alice"}]}])
@@ -173,7 +172,7 @@ class Handover(FactoryBase):
         for frag in ("## 완료 (2)", "- u1: Ship A", "- u3: Ship C", "## 결정 대기 (1)", "Which DB?", "## 정체 (1)", "## 아차 사고 (1)",
                      "push-main", "## PR 변경 (1)", "- u2: r#7 1영업일 넘게 리뷰 대기 — B", "PR 탭에서 전체 보기",
                      "foundry board --tab pr",
-                     "foundry decide show k1", "$1.50"):
+                     "foundry decide show k1"):
             self.assertIn(frag, text)
         self.assertNotIn("blocked push to main", text)  # patterns and counts, never the command line
         self.assertNotIn("표시용 추정", text)
@@ -196,37 +195,6 @@ class NearMiss(FactoryBase):
         self.assertEqual(m["nearmiss_count"], 2)
         _, k = self.foundry("report", "kaizen", "--json")
         self.assertEqual(k["nearmiss"], {"perm-denied": 1, "unknown": 1})
-
-
-class Cost(FactoryBase):
-    def write(self, path, rows):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            for r in rows:
-                f.write(json.dumps(r) + "\n")
-
-    def test_sum_by_unit_and_model(self):
-        self.foundry("unit", "new", "--id", "u1", "--title", "A")
-        self.start_lead("u1", sid="SL")
-        root = os.path.join(self.dir, "transcripts")
-        opus = {"sessionId": "SL", "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {
-            "input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 10000}}}
-        self.write(os.path.join(root, "proj", "SL.jsonl"), [
-            opus, opus,  # the same message logged twice counts once
-            {"sessionId": "SL", "message": {"id": "m2", "model": "claude-haiku-5-5", "usage": {
-                "input_tokens": 100000, "output_tokens": 10000}}},
-            {"sessionId": "SL", "type": "user", "message": {"role": "user", "content": "hi"}}])
-        self.write(os.path.join(root, "proj", "OTHER.jsonl"), [
-            {"sessionId": "OTHER", "message": {"id": "m3", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1000000}}}])
-        self.env["FOUNDRY_TRANSCRIPTS"] = root
-        _, out = self.foundry("cost")
-        self.assertAlmostEqual(out["units"]["u1"]["usd"], 0.031)
-        self.assertAlmostEqual(out["units"]["u1"]["by_model"]["claude-opus-5-5"]["usd"], 0.016)
-        self.assertAlmostEqual(out["units"]["_other"]["usd"], 2.0)
-        self.assertAlmostEqual(out["total_usd"], 2.031)
-        _, m = self.foundry("board", "--format", "json")
-        row = next(r for s in m["sections"] for r in s["rows"] if r["id"] == "u1")
-        self.assertAlmostEqual(row["cost_usd"], 0.031)
 
 
 class Trace(FactoryBase):

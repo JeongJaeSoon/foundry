@@ -769,7 +769,6 @@ def board(snap, m):
     m["repo_blocks"] = repo_blocks(m.get("inventory") or {}, m["pr_tab"], amap=amap)
     m["repo_accents"] = amap
     m["pr_count"] = m["pr_summary"]["total"]
-    m["cost_usd"] = round(sum((v or {}).get("usd") or 0 for v in (snap.get("costs") or {}).values()), 2)
 
 
 def review_request_rows(snap, t=None):
