@@ -111,6 +111,7 @@ class Units(tf.Base):
         self.foundry("unit", "report", "fix-token-page", "--text", "r")
         self.foundry("handoff", "write", "fix-token-page", "--next", "go on")
         self.assertIn("exists", self.new("t", "--id", "fix-token-page", ok=(1,))["error"])
+        self.assertIn("exists", self.new("Fix token page", ok=(1,))["error"])  # never a second unit for its title
         self.assertIn("fix-token-page", self.snap()["units"])
 
     def test_rules_come_from_every_settings_source_and_only_from_deny(self):

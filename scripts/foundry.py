@@ -81,10 +81,12 @@ def cmd_unit(a):
     snap = cl.load()
     if a.sub == "new":
         import unitids
-        uid = a.id or unitids.clean(slug(a.title))
+        raw = slug(a.title)
+        # A unit made before ids were cleaned holds the raw slug: the same title is still that unit.
+        uid = a.id or (raw if raw in snap["units"] else unitids.clean(raw))
         bad = cl.unit_id_error(uid) or (a.id and uid not in snap["units"] and unitids.refusal(uid))
         taken = snap["units"].get(uid)
-        if not a.id and taken and uid != slug(a.title) and taken["title"] != a.title:
+        if not a.id and taken and uid != raw and taken["title"] != a.title:
             uid = f"{uid}-{unitids.tag(a.title)}"  # the titles differ in a left-out word
         if bad:
             return emit({"error": bad}) or 2
