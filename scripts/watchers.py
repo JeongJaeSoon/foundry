@@ -835,7 +835,7 @@ def conflict_records(snap, viewed):
                + "), resolve the conflicts, run the tests, and push (a plain push, or --force-with-lease only on "
                "this unit's own branch). The push may dismiss the approval: re-request review from the previous "
                f"approver(s) (`foundry review assign {ref} --unit {uid}` or `gh pr edit {num} -R {repo} "
-               "--add-reviewer <login>`; a Slack re-ask goes through `foundry outbox add --kind review-ask`), "
+               "--add-reviewer <login> --add-assignee <login>`; a Slack re-ask goes through `foundry outbox add --kind review-ask`), "
                "`foundry wait add --kind pr-review`, then merge with the new head pinned once it is approved, "
                "CLEAN and green. A semantic conflict you cannot resolve with confidence goes on a card "
                f"(`--ref pr:{ref}`), never as shell homework for the owner.")
@@ -1024,7 +1024,8 @@ def feedback_records(snap, uid, ref, pr, p):
            f"tests and push. Reply on each thread in {lang}, ending with a blank line and `{sync.footer(p)}`. Resolve "
            "only the threads your push really fixed. Re-request review from "
            + (", ".join(cr) if cr else "the reviewers who asked for changes, if any")
-           + f" (`gh pr edit {num} -R {repo} --add-reviewer <login>`), then `foundry wait add {uid} --kind pr-review "
+           + f" (`gh pr edit {num} -R {repo} --add-reviewer <login> --add-assignee <login>`), then "
+           f"`foundry wait add {uid} --kind pr-review "
            f"--ref {ref}`. A point you cannot settle with confidence goes on a card (`--ref pr:{ref}`). Threads, "
            "inline (a `query=@<file>` is refused): " + gitpolicy.GRAPHQL_THREAD_HELP + ".")
     return ([("event", {"eid": eid, "unit": uid, "wid": None, "kind": "pr-feedback", "ref": f"pr:{ref}",

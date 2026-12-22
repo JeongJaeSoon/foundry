@@ -105,8 +105,8 @@ INSTRUCTIONS = {
                "--ticket-status '<state the issue shows now>'`."),
     "github": ("GitHub Issues through `gh` only, one command per call, never the API: read the issue first (`gh issue "
                "view <n> -R <repo> --comments`) and skip if the same lines are already there; post ONE comment with "
-               "`gh issue comment <n> -R <repo> --body-file <file>`, where <file> is `/tmp/foundry-<batch>.md` written by "
-               "an earlier, separate Bash call (`cat > /tmp/foundry-<batch>.md <<'EOF'` ... `EOF`); add each of "
+               "`gh issue comment <n> -R <repo> --body-file <file>`, where <file> is `/tmp/foundry-<batch>.md` written "
+               "first with the Write tool; add each of "
                "`labels` with `gh issue edit <n> -R <repo> --add-label <name>` when the issue lacks it; when `state` is "
                "`closed` and the issue is open, `gh issue close <n> -R <repo>`; when it is `open` and the issue is "
                "closed, `gh issue reopen <n> -R <repo>`. Close with `sync done <batch> --ticket-status '<open|closed "

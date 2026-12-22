@@ -19,7 +19,16 @@ Arm one Monitor (`timeout_ms` as `foundry up` prints it):
 foundry watch stream --kind all
 ```
 
-It prints every unconsumed journal event once per foreman session as `event <unit> <kind>: <summary>`, so each event wakes you once: a re-armed stream does not say it again, a new foreman session (a restart or `/clear`) hears the still-unconsumed ones again. Events nobody acts on (a card foundry closed as moot, `unit.ready` after it while the stream launches or resumes the unit, a report written after its unit was closed (done or cancelled), an outbox item already sent or scheduled, or a review ask held in a batch that is not due) go to `watch.log` instead; they still show in `pending_events`, to consume. A printed `report` line is the report's first line, at most 160 characters: read the rest with `foundry unit show <unit>`. Other lines also stay in `watch.log` unless you must act now: a PR change a wait's event or a feedback wake already covers, CI green or waiting on a human, a stuck-unit line while its lead is live or reported or merged in the last 30 min, a sync lag up to 120 min. There is no separate `foundry events wait` any more. Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed); its `pending_events` lists every unconsumed event whether or not the stream said it, so one you left unhandled is not lost. A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
+It prints every unconsumed journal event once per foreman session as `event <unit> <kind>: <summary>`, so each event wakes you once: a re-armed stream does not say it again, a new foreman session (a restart or `/clear`) hears the still-unconsumed ones again. Never arm a separate `foundry events wait` beside it. A printed `report` line is the report's first line, at most 160 characters: read the rest with `foundry unit show <unit>`.
+
+What needs no act from you goes only to `watch.log`:
+- events (they still show in `pending_events`, to consume): a card foundry closed as moot, `unit.ready` after it while the stream launches or resumes the unit, a report written after its unit was closed (done or cancelled), an outbox item already sent, scheduled, dropped or unsent, a review ask held in a batch that is not due (`outbox review-ask due` prints when it is);
+- PR changes: one that a wait's event or a feedback wake already covers, CI green or pending, `review_gate`, `workflow_approval`; a merge or close, a CI failure and a changes request print;
+- a `waits on nothing that will move it` line while the unit's lead is live, or reported or merged in the last 30 min;
+- session, park, resume, stall-cleared, release-tag, wait-pinned, PR-dropped, card-closed and pressure-level lines, and `unit ready` while prefs `auto_launch` is on;
+- a sync lag up to 120 min; above it one line per target, again only when more units fall behind, and only a probe line every 45 min while that target's `mcp-reconnect:<target>` to-do is open. Pressure prints once per danger episode.
+
+Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed); its `pending_events` lists every unconsumed event whether or not the stream said it, so one you left unhandled is not lost. A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
 
 ## On wake
 
@@ -30,7 +39,7 @@ It prints every unconsumed journal event once per foreman session as `event <uni
    - `pr-feedback` (review feedback on a unit's own PR) and `pr-rereview` (a PR the owner reviewed changed; the unit is reopened): the unit's inbox holds the brief and the sessions stream resumes the lead. If that resume fails (the worktree is gone), `foundry unit launch <id>`.
    - `respawn`: the lead finished a phase and wants a clean context: `foundry unit stop <id>`, then `foundry unit launch <id>` (a new session from the handoff).
 3. `foundry events consume <eid> ...` for what you handled.
-4. Re-arm the waker. A wait that returned `no events` is re-armed silently: no owner list, no board (the list comes only from `foundry decide digest` when it changed).
+4. Re-arm the waker. A stream that ended with no event is re-armed silently: no owner list, no board (the list comes only from `foundry decide digest` when it changed).
 
 ## After a restart or reboot
 
