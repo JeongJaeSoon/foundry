@@ -1,13 +1,18 @@
 """0.1.189: (1) the model-selection skill names the model behind every alias; (2) prompts agree with what the code
 does: a reviewer is asked together with the same assignee, no heredoc advice, no script-path form in the auto mode
-rules, and production stays out of the pinned-merge rule; (3) prices and cost are gone, and a journal that still
-holds `cost` records from an earlier version replays without them."""
+rules, production stays out of the pinned-merge rule, and the PR-ready rule stops at the draft state; (3) prices and
+cost are gone, and a journal that still holds `cost` records from an earlier version replays without them; (4) every
+path a session must ask before editing has an Edit(path) rule, the only form Claude Code matches, for Write too."""
 import json
 import os
 import re
+import sys
 import unittest
 
 import test_foundry as tf
+
+sys.path.insert(0, tf.SCRIPTS)
+import foundrylib  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -57,6 +62,23 @@ class PromptsMatchTheCode(unittest.TestCase):
         excluded = line.split("Not covered:")[1]
         for word in ("--admin", "owner_only", "merge.owner_repos", "merge.owner_paths", "--match-head-commit"):
             self.assertIn(word, excluded)
+
+    def test_the_pr_ready_rule_never_reaches_a_merge_or_a_review(self):
+        line = next(l for l in read("docs", "recommended-automode.md").splitlines() if '"Foundry PR ready:' in l)
+        granted, excluded = line.split("Not covered:")
+        self.assertIn("own unit", granted)
+        self.assertIn("owner has approved", granted)
+        for word in ("merging", "approving", "another person"):
+            self.assertNotIn(word, granted)
+            self.assertIn(word, excluded)
+
+
+class AskRules(unittest.TestCase):
+    def test_protected_paths_ask_through_edit_rules_only(self):
+        rules = foundrylib.load_config()["lead_ask_rules"]
+        for path in ("~/.claude/**", "~/.claude.json", "**/.claude/settings*.json", "~/.local/state/foundry/**"):
+            self.assertIn(f"Edit({path})", rules)
+        self.assertEqual([r for r in rules if re.match(r"(Write|NotebookEdit|MultiEdit|Glob|Grep)\(", r)], [])
 
 
 class NoCost(tf.Base):

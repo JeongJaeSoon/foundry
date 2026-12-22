@@ -112,7 +112,6 @@ class Fable(Base):
         import foundrylib
         with env(FOUNDRY_STATE_DIR=self.dir):
             asks = foundrylib.load_config()["lead_ask_rules"]
-        self.assertIn("Write(~/.local/state/foundry/**)", asks)
         self.assertIn("Edit(~/.local/state/foundry/**)", asks)
 
     # 6
