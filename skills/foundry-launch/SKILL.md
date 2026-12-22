@@ -14,7 +14,7 @@ description: How the foundry foreman creates a unit and launches its line-lead o
 3. Create the unit:
    - project: `foundry unit new --title "<short title>" --repo <name> [--ticket PROJ-123] [--pr owner/repo#n] [--topic <word>] [--tracker jira|linear|github|none]`.
    - loose task in a repo: the repo's standing unit, created once with `foundry unit new --id repo-<name> --kind repo --repo <name> --title "<name> loose tasks"`; then `foundry inbox route --unit repo-<name> --text "<task>"`.
-   `unit new` refuses a ticket or PR another unit already holds. A unit on a Jira repo without a ticket: have the dispatcher create one (assigned to the owner).
+   `unit new` refuses a ticket or PR another unit already holds, and an `--id` that a settings path deny rule (such as `Edit(**/*token*)`) matches: use the id it suggests. An id made from the title leaves such words out, so read it from the output. A unit on a Jira repo without a ticket: have the dispatcher create one (assigned to the owner).
 4. `foundry unit launch <id>`. It:
    - refuses a unit whose session is still live (message or resume it instead);
    - holds the launch (exit 6, `held`) while `max_concurrent` sessions (default 8) are live or the PC is under pressure — retry when a session ends or pressure clears;

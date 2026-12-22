@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import foundrylib as cl  # noqa: E402
+import unitids  # noqa: E402
 from foundry import LEAD_FOR_KIND, find_units  # noqa: E402
 
 STATUS_MAP = {"active": "in_progress", "running": "in_progress", "blocked": "waiting_owner", "waiting": "waiting_others",
@@ -45,7 +46,7 @@ def main(argv=None):
     imported, skipped, role = [], [], []
     for it in items:
         uid = it["id"]
-        bad = cl.unit_id_error(uid)
+        bad = cl.unit_id_error(uid) or (uid not in snap["units"] and unitids.refusal(uid))
         if not bad and (it.get("project") or it.get("epic") or it.get("thread")):
             import projects
             role = role or list(projects.writer(a.by, "importing units into projects"))

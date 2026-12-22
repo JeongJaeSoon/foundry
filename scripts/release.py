@@ -159,7 +159,8 @@ def _goal(repo, prs, entry, uid):
 
 
 def release_id(snap, repo, now):
-    base = f"release-{repo.rsplit('/', 1)[-1]}-{now.astimezone(cl.zone()).strftime('%Y%m%d-%H%M')}"
+    import unitids
+    base = unitids.clean(f"release-{repo.rsplit('/', 1)[-1]}-{now.astimezone(cl.zone()).strftime('%Y%m%d-%H%M')}")
     n = 2
     uid = base
     while uid in snap["units"]:

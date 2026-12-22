@@ -37,6 +37,8 @@ os.environ.update(HOME=os.path.join(SESSION_DIR, "home"), FOUNDRY_STATE_DIR=os.p
                   CLAUDE_CONFIG_DIR=os.path.join(SESSION_DIR, "claude"), GIT_AUTHOR_NAME="t",
                   GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
 os.makedirs(os.environ["HOME"], exist_ok=True)
+# Never this machine's managed deny rules: they decide what a unit id may hold (unitids).
+os.environ["FOUNDRY_MANAGED_SETTINGS"] = os.path.join(SESSION_DIR, "managed", "managed-settings.json")
 
 
 def _check_real_home():
