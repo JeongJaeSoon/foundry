@@ -1738,3 +1738,42 @@ test('external words come from the model catalog (en)', async ($, on) => {
   expect(line).toContain('stale')
   await ui.unmount()
 })
+
+const CUT = { exitCode: 0, stdout: '{"sections": [{"ro', isStdoutTruncated: true }
+const isBoard = (argv: string[]) => !!argv[1]?.endsWith('board.py') && argv[2] === 'json'
+
+test('0.1.187 cut board output: the last board stays, says since when, and clears on the next good refresh', async ($, on) => {
+  const h = harness(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'refresh' })
+  expect(h.runs.find(isBoard)!.slice(2)).toEqual(['json', '--pane'])
+
+  h.state.run = argv => (isBoard(argv) ? CUT : undefined)
+  await ui.press({ key: 'refresh' })
+  const at = h.state.model.generated.slice(5, 16).replace('T', ' ')
+  expect((await ui.find({ key: 'stale-board' }))?.text).toBe(`갱신 실패, ${at} 기준 화면: 보드 데이터가 너무 커서 잘렸습니다`)
+  expect(await ui.find({ key: 'alpha' })).toBeDefined()
+
+  h.state.run = undefined
+  h.state.now = Date.parse(h.state.model.generated) + 60_000
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ key: 'stale-board' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('0.1.187 a board nothing refreshed for two minutes is marked as old', async ($, on) => {
+  const h = harness(on)
+  h.state.now = Date.parse(h.state.model.generated) + 180_000
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'stale-board' }))?.text).toMatch(/이후 갱신되지 않은 화면$/)
+  await ui.unmount()
+})
+
+test('0.1.187 /foundry-board answers when the refresh fails', async ($, on) => {
+  const h = harness(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  h.state.run = argv => (isBoard(argv) ? CUT : undefined)
+  expect((await $.command.run({ command: 'foundry-board', args: '' } as any)).text).toMatch(/^foundry board pane opened/)
+})

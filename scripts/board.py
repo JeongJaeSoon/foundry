@@ -1235,6 +1235,40 @@ def cmd_archive(a):
     return graph.emit({"archived": [x["id"] for x in cands], "by": by, "view": "foundry board --archived"}) or 0
 
 
+# The engine hands the pane only the first 4 MiB of a process's stdout: cut JSON does not parse, so stay well below.
+PANE_MAX_BYTES = 3_000_000
+PANE_TIMELINE = 12  # the entries the pane draws
+
+
+def pane_json(m, limit=PANE_MAX_BYTES):
+    """The model as the pane reads it (`board.py json --pane`): without what it never draws. Over `limit` bytes,
+    long timeline texts go first, then whole timelines, finished units before open ones. The rest of a row stays, so
+    very many units can still pass the engine's cap: the pane then says its data was cut."""
+    views = []
+    for r in (r for s in m["sections"] for r in s["rows"]):
+        v = r.get("view")
+        if not v:
+            continue
+        r["notes"] = []  # the pane reads these two only for a row without a view
+        if "decisions" in v:
+            r["decisions"] = []
+        v["timeline"] = v["timeline"][:PANE_TIMELINE]
+        views.append((bool(r.get("closed")), v))
+
+    def dump():
+        return json.dumps(m, ensure_ascii=False, separators=(",", ":"))
+    out = dump()
+    for cut in (lambda x: [{**e, "text": (e.get("text") or "")[:300]} for e in x], lambda x: []):
+        for closed in (True, False):
+            if len(out.encode()) <= limit:
+                return out
+            for c, v in views:
+                if c == closed:
+                    v["timeline"] = cut(v["timeline"])
+            out = dump()
+    return out
+
+
 def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(prog="board.py")
@@ -1244,6 +1278,7 @@ def main(argv=None):
     p.add_argument("--hours", type=int, choices=[3, 6, 24], default=3)
     p.add_argument("--tab", choices=["main", "pr"], default="main", help="pr: the PR tab (text only)")
     p.add_argument("--archived", action="store_true", help="the archive view: finished units moved off the board")
+    p.add_argument("--pane", action="store_true", help="json: only what the pane draws, under its size limit")
     a = p.parse_args(argv)
     if a.fmt == "metrics":
         print(cached_metrics(a.hours))
@@ -1257,7 +1292,7 @@ def main(argv=None):
         m = model(s, a.view, a.repo, a.archived)
         # The pane's fixed words in prefs ui.language (hooks/board-pane.tsx falls back to Korean without them).
         m["i18n"] = {"lang": i18n.lang(), "pane": pane_words()}
-        print(json.dumps(m, ensure_ascii=False))
+        print(pane_json(m) if a.pane else json.dumps(m, ensure_ascii=False))
     else:
         print(write_all(s))
     return 0
