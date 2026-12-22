@@ -7,7 +7,6 @@
  "band_decisions": "결정 필요 {n}",
  "band_owner_wait": "오너 대기 {n}",
  "band_pressure": "pressure {level}",
- "cost": "비용 누적 ${usd}",
  "decide_detail": "상세: foundry decide show <id>",
  "decisions": "결정 필요",
  "escalations": "에스컬레이션",

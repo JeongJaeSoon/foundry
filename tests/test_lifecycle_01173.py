@@ -70,7 +70,7 @@ class NoToolAllowlists(unittest.TestCase):
         rules = cl.load_config()["lead_ask_rules"]
         self.assertEqual([r for r in rules if r.startswith("mcp__")], [])
         for kept in ("Bash(gh pr merge:*)", "Bash(kubectl:*)", "Edit(~/.claude/**)", "Read(~/.ssh/**)",
-                     "Write(~/.local/state/foundry/**)"):
+                     "Edit(~/.local/state/foundry/**)"):
             self.assertIn(kept, rules)
 
     def test_no_launch_line_passes_agents(self):

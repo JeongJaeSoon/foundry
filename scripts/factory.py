@@ -1,14 +1,13 @@
 """The factory floor view: inventory of open PRs/branches/worktrees, preflight checks, the morning handover,
-the weekly kaizen report (near-misses, rework), cost display and unit traceability.
+the weekly kaizen report (near-misses, rework) and unit traceability.
 
 Everything here reads state (plus read-only `gh`, injectable through FOUNDRY_GH); the only writes are its
-own report ops, the repo_tags.json cache and the gh-etag.json conditional-request cache. Cost is display only: no budgets, nothing is parked on it.
+own report ops, the repo_tags.json cache and the gh-etag.json conditional-request cache.
 """
 
 import datetime as dt
 import fnmatch
 import functools
-import glob
 import json
 import os
 import re
@@ -31,7 +30,7 @@ OPEN_STAGES = ("review", "approved", "ci-running", "ci-failing")  # an open PR, 
 WAITS_ON = {"draft": "lead", "ci-running": "ci", "ci-failing": "lead", "review": "reviewer", "approved": "merge",
             "merged": "release", "released": "deploy", "deployed-dev": "prod", "prod-waiting": "owner",
             "deployed": None}
-STATE = {"nearmiss": [], "costs": {}, "preflight": None, "handover": None, "owner_prs": {}}
+STATE = {"nearmiss": [], "preflight": None, "handover": None, "owner_prs": {}}
 
 
 # ---------- reducers ----------
@@ -42,11 +41,6 @@ def _op_nearmiss(s, r, ts):
     s["nearmiss"].append({"ts": ts, "kind": r.get("kind") or "unknown", "unit": r.get("unit"),
                           "detail": r.get("detail") if r.get("detail") is not None else r.get("text")})
     s["nearmiss"] = s["nearmiss"][-NEARMISS_MAX:]
-
-
-def _op_cost(s, r, ts):
-    s.setdefault("costs", {})[r.get("unit") or "_other"] = {"usd": r.get("usd") or 0, "by_model": r.get("by_model") or {},
-                                                           "ts": ts}
 
 
 def _op_preflight(s, r, ts):
@@ -67,7 +61,7 @@ def _op_owner_prs(s, r, ts):
                       if x.get("repo") and x.get("number")}
 
 
-OPS = {"nearmiss": _op_nearmiss, "cost": _op_cost, "preflight": _op_preflight, "report.handover": _op_handover,
+OPS = {"nearmiss": _op_nearmiss, "preflight": _op_preflight, "report.handover": _op_handover,
        "report.kaizen": _op_kaizen, "pr.owner_open": _op_owner_prs}
 
 
@@ -805,98 +799,6 @@ def rework(journal, t=None):
     return out
 
 
-# ---------- cost ----------
-
-def load_prices():
-    with open(os.path.join(ROOT, "defaults", "prices.json")) as f:
-        return json.load(f)
-
-
-def _price(model, prices):
-    m = str(model or "").split("[")[0]
-    table = prices["models"]
-    if m in table:
-        return m, table[m]
-    m = prices.get("aliases", {}).get(m, m)
-    for k in sorted(table, key=len, reverse=True):
-        if m.startswith(k):
-            return k, table[k]
-    return m or "unknown", None
-
-
-def _session_units(snap):
-    out = {}
-    for sid, rec in (snap.get("foundry_sessions") or {}).items():
-        if rec.get("unit"):
-            out[sid] = rec["unit"]
-    for x in (snap.get("sessions") or {}).values():
-        if x.get("session_id") and x.get("unit"):
-            out[x["session_id"]] = x["unit"]
-    return out
-
-
-def costs(snap, root=None):
-    """{unit: {usd, by_model: {model: {tokens..., usd}}}} summed from Claude transcripts, deduped by message id."""
-    root = root or os.environ.get("FOUNDRY_TRANSCRIPTS") or os.path.expanduser("~/.claude/projects")
-    prices = load_prices()
-    owners = _session_units(snap)
-    seen = set()
-    out = {}
-    for path in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True):
-        parts = os.path.relpath(path, root).replace(".jsonl", "").split(os.sep)
-        try:
-            f = open(path)
-        except OSError:
-            continue
-        with f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                msg = rec.get("message") if isinstance(rec, dict) else None
-                usage = (msg or {}).get("usage") if isinstance(msg, dict) else None
-                if not usage:
-                    continue
-                mid = msg.get("id") or rec.get("uuid")
-                if mid in seen:
-                    continue
-                seen.add(mid)
-                sid = rec.get("sessionId")
-                unit = owners.get(sid) or next((owners[p] for p in parts if p in owners), "_other")
-                name, price = _price(msg.get("model"), prices)
-                toks = {"input": usage.get("input_tokens") or 0, "output": usage.get("output_tokens") or 0,
-                        "cache_write": usage.get("cache_creation_input_tokens") or 0,
-                        "cache_read": usage.get("cache_read_input_tokens") or 0}
-                usd = sum(toks[k] * price[k] for k in toks) / 1e6 if price else 0.0
-                u = out.setdefault(unit, {"usd": 0.0, "by_model": {}})
-                bm = u["by_model"].setdefault(name, {**{k: 0 for k in toks}, "usd": 0.0, "priced": bool(price)})
-                for k in toks:
-                    bm[k] += toks[k]
-                bm["usd"] += usd
-                u["usd"] += usd
-    for u in out.values():
-        u["usd"] = round(u["usd"], 4)
-        for bm in u["by_model"].values():
-            bm["usd"] = round(bm["usd"], 4)
-    return out
-
-
-def cmd_cost(a):
-    snap = cl.load()
-    res = costs(snap)
-    if a.unit:
-        res = {a.unit: res.get(a.unit, {"usd": 0.0, "by_model": {}})}
-    old = snap.get("costs") or {}
-    recs = [("cost", {"unit": k, "by_model": v["by_model"], "usd": v["usd"]}) for k, v in res.items()
-            if (old.get(k) or {}).get("usd") != v["usd"]]
-    if recs:
-        cl.append_many(recs)
-    _emit({"units": res, "total_usd": round(sum(v["usd"] for v in res.values()), 4),
-           "note": "display only; cache_write prices are estimates (defaults/prices.json)"})
-    return 0
-
-
 # ---------- handover and kaizen ----------
 
 def _open_cards(snap):
@@ -942,7 +844,6 @@ def handover(snap, journal, inv, t=None):
     if done_nm:
         near.append("- " + i18n.t("cli.near_misses_folded", n=len(done_nm)))
     changed = pr_changes(snap, inv, since, t)
-    usd = sum((v or {}).get("usd") or 0 for v in (snap.get("costs") or {}).values())
     tr = i18n.t
     lines = ["# " + tr("cli.handover_title", at=t.astimezone(cl.zone()).strftime('%Y-%m-%d %H:%M'),
                        since=since.astimezone(cl.zone()).strftime('%m-%d %H:%M'))]
@@ -952,8 +853,6 @@ def handover(snap, journal, inv, t=None):
     lines += _section(tr("cli.h_pr_changes"),
                       [f"- {x['unit'] + ': ' if x['unit'] else ''}{x['line']}" for x in changed[:PR_CHANGES_CAP]])
     lines.append("- " + tr("cli.pr_tab_all", cmd="`foundry board --tab pr`"))
-    if usd > 0:
-        lines += ["## " + tr("cli.h_cost"), "- " + tr("cli.cost_total", usd=f"{usd:.2f}")]
     return "\n".join(lines)
 
 
@@ -1172,10 +1071,6 @@ def board(snap, model):
     model["handover"] = handover_view(snap, model["inventory"])
     model["kaizen"] = kaizen_view(snap)
     model["nearmiss_count"] = len(snap.get("nearmiss") or [])
-    costs_ = snap.get("costs") or {}
-    for sec in model.get("sections") or []:
-        for row in sec.get("rows") or []:
-            row["cost_usd"] = (costs_.get(row.get("id")) or {}).get("usd")
 
 
 def add_cli(sp):
@@ -1193,9 +1088,6 @@ def add_cli(sp):
     nl.add_argument("--open", action="store_true", help="only entries whose pattern is not resolved")
     nl.add_argument("--limit", type=int, default=50)
     nl.set_defaults(func=cmd_nearmiss)
-    c = sp.add_parser("cost")
-    c.add_argument("--unit")
-    c.set_defaults(func=cmd_cost)
     t = sp.add_parser("trace")
     t.add_argument("unit")
     t.set_defaults(func=cmd_trace)

@@ -20,7 +20,6 @@
  "collect_restart": "last value {at} · restart with `foundry up`",
  "collect_stopped": "collection stopped (foreman down)",
  "conflict": "conflict",
- "cost": "Cost to date ${usd}",
  "count_inbox": "instructions {n}",
  "count_steps": "steps {n}",
  "count_stopped": "stopped hands {n}",

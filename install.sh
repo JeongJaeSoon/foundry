@@ -65,7 +65,7 @@ else
   CFG_ENV=""
 fi
 
-# --effort stays explicit: the CLI ignores a user-settings effortLevel for Opus 5.5. config `foreman_effort` sets it.
+# --effort stays explicit: a user-settings effortLevel does not reach every model. config `foreman_effort` sets it.
 FOREMAN_EFFORT=$(FOUNDRY_STATE_DIR="$STATE" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import foundrylib; print(foundrylib.load_config().get("foreman_effort") or "medium")' "$P/scripts" 2>/dev/null || echo medium)
 case "$FOREMAN_EFFORT" in low|medium|high|xhigh|max) ;; *) FOREMAN_EFFORT=medium ;; esac
 FOREMAN_LINE=$(FOUNDRY_STATE_DIR="$STATE" python3 "$P/scripts/foundry.py" foreman line 2>/dev/null || echo "foundry foreman line")

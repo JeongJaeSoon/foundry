@@ -57,7 +57,6 @@ export type BoardRow = {
   stall?: { kind: string; text: string; action?: string | null; escalated?: boolean } | null
   sync_lag_min?: number | null
   sync_text?: string | null
-  cost_usd?: number | null
   mode?: string
   mismatch?: string | null
   /** A waiting_* unit nothing will move: 대기 대상 없음, 감시 안 되는 대기, 결정 대상 없음. */
@@ -290,7 +289,6 @@ export type BoardModel = {
   repo_blocks?: RepoBlock[]
   /** views.accent_map: registered repos' accents by registry name, slug and short name */
   repo_accents?: Record<string, { bg: string; fg: string }>
-  cost_usd?: number
   /** the GitHub intake scan: last run, its proposed / capped counts, the next scheduled run (MM-DD HH:MM) */
   intake_status?: { at: string; proposed: number; capped: number; next: string } | null
 }

@@ -9,14 +9,14 @@ Rule of thumb: **decisions up, execution cheap.** The model that decides what to
 
 One table, `defaults/models.json`, maps each task **kind** to an agent, model and effort, and lists the model and effort of each role. The PreToolUse hook reads it on every Agent spawn from a lead or shop-boss and writes the table's model and effort into the call.
 
-## Current models (checked 2026-11-18)
+## Current models (checked 2026-12-22)
 
 Source: https://platform.claude.com/docs/en/about-claude/models/overview and .../models/choosing-a-model
 
-- **Fable 5.2** (`fable`, `claude-fable-5-2`): "For demanding reasoning and long-horizon agentic work". $8 / $40 per MTok. Default effort `high`.
-- **Opus 5.5** (`opus`, `claude-opus-5-5`): "For long-running agentic coding and knowledge work". $4 / $20. Default effort `medium`. The docs' default starting point: "If you're unsure which model to use, start with Claude Opus 5.5."
-- **Sonnet 5.5** (`sonnet`, `claude-sonnet-5-5`): "The best combination of speed and intelligence". $2 / $10. Default effort `high`; `medium` for well-specified agentic coding.
-- **Haiku 5.5** (`haiku`, `claude-haiku-5-5`): "For high-volume, latency-sensitive tasks such as classification, extraction, and routing". From $0.10 / $0.50. Default effort `medium`; `low` for simple high-volume work.
+- **Fable 5.2** (`fable`, `claude-fable-5-2`): "For demanding reasoning and long-horizon agentic work". Default effort `high`.
+- **Opus 5.6** (`opus`, `claude-opus-5-6`): "For long-running agentic coding and knowledge work". Default effort `medium`. The docs' default starting point: "If you're unsure which model to use, start with Claude Opus 5.6 for most workloads."
+- **Sonnet 5.6** (`sonnet`, `claude-sonnet-5-6`): "The best combination of speed and intelligence". Default effort `medium` (Sonnet 5.5 had `high`).
+- **Haiku 5.5** (`haiku`, `claude-haiku-5-5`): "For high-volume, latency-sensitive tasks such as classification, extraction, and routing". Default effort `medium`; `low` for simple high-volume work.
 
 All four: 1M context, 128K output.
 
@@ -38,7 +38,7 @@ All four: 1M context, 128K output.
 | `release` | `foundry:hand` | Sonnet | medium | release steps |
 | `fixed-edit` | `foundry:hand` | Sonnet | medium | a fully specified edit |
 
-Roles: foreman Opus medium, line-lead Opus medium (a coordinator; implementation goes to hands, so there is no pricier lead for hard units, the advisor is consulted instead), shop-boss Sonnet medium, dispatcher Sonnet medium (Haiku's prose was not good enough for outward text), sweeper-judge Haiku low. Scripts (`watch.py`, `housekeep.py scan`) use no model. If a script can do the task, no agent is spawned at all.
+Roles: foreman Opus medium, line-lead Opus medium (a coordinator; implementation goes to hands, so there is no higher-tier lead for hard units, the advisor is consulted instead), shop-boss Sonnet medium, dispatcher Sonnet medium (Haiku's prose was not good enough for outward text), sweeper-judge Haiku low. Scripts (`watch.py`, `housekeep.py scan`) use no model. If a script can do the task, no agent is spawned at all.
 
 ## Header lines
 
@@ -64,7 +64,7 @@ Without `KIND:` the kind comes from the agent type: `hand-light` and `Explore` a
 When a Sonnet hand fails, climb one step at a time:
 
 1. Sonnet medium (the kind's default).
-2. The same prompt again with the Agent call's `effort: high` ("Tuning effort is often a better lever than switching models", choosing-a-model). The hook passes it as a retry of the same prompt and keeps `high`.
+2. The same prompt again with the Agent call's `effort: high` ("Tuning effort often works better than switching models", choosing-a-model). The hook passes it as a retry of the same prompt and keeps `high`.
 3. A `plan` hand (Opus) or the `design` advisor (Fable) finds the cause and rewrites the spec.
 4. A new hand with an `ESCALATION: <reason>` header line, which lets the hook pass a spawn its one-ticket rules would otherwise refuse.
 
@@ -76,11 +76,11 @@ To check what actually ran: the subagent transcript (`~/.claude/projects/<projec
 
 ## When a new model ships
 
-1. Read the models overview and choosing-a-model pages (and the effort page) for the new model's description, price, default effort and recommended use. Quote them; do not paraphrase from memory.
+1. Read the models overview and choosing-a-model pages (and the effort page) for the new model's description, default effort and recommended use. Quote them; do not paraphrase from memory.
 2. Decide which row it replaces, using the docs' own recommendations, not the version number: a new Haiku replaces `lookup` and the sweeper judge; a new Sonnet replaces the Sonnet kinds, the shop-boss and the dispatcher; a new Opus replaces `plan`, `verify-sec`, the line-lead and the foreman; a new top model replaces the advisor.
-3. Change `defaults/models.json`, the `model:`/`effort:` lines in the affected `agents/*.md` frontmatter, and the `foundrylib` config defaults (`lead_model`, `boss_model`, ...). A test keeps these equal. Aliases (`haiku`, `sonnet`, `opus`, `fable`) move by themselves; change `effort:` only if the new model's default differs. Lead sessions take their model from `~/.local/state/foundry/config.json`, not frontmatter: update those too.
+3. Change `defaults/models.json`, the `model:`/`effort:` lines in the affected `agents/*.md` frontmatter, and the `foundrylib` config defaults (`lead_model`, `boss_model`, ...). A test keeps these equal. Aliases (`haiku`, `sonnet`, `opus`, `fable`) move with the Claude Code release, not on the model's launch day, and a running session keeps the model it started with until it is restarted; change `effort:` only if the new model's default differs. Lead sessions take their model from `~/.local/state/foundry/config.json`, not frontmatter: update those too.
 4. Update the "Current models" list and the date above.
 5. Run one representative task per changed kind and confirm `message.model` in the transcript.
 6. Commit to the plugin's local git with a message naming the model and the rows moved.
 
-Prompting note from the prompt-engineering overview: "Not every success criterion or failing eval is best solved by prompt engineering. For example, you can sometimes improve latency and cost more easily by choosing a different model." Define what success looks like for a role before moving it between rows.
+Define what success looks like for a role before moving it between rows.

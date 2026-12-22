@@ -7,7 +7,7 @@ description: Attach every owner follow-up instruction to the unit it is about (b
 
 `foundry` is the plugin's `bin/foundry`, on the Bash tool's PATH while the plugin is enabled; type it as the first word of the command.
 
-The past failure: follow-ups about the same task piled up as separate queue items. The rule: **an instruction about existing work is appended to that work's inbox, never made into a new item.**
+**An instruction about existing work is appended to that work's inbox, never made into a new item**, so follow-ups about one task do not pile up as separate queue items.
 
 1. Route it with every key you can see:
    `foundry inbox route --text "<owner's words, verbatim>" [--unit <id>] [--ticket PROJ-1] [--pr owner/repo#12] [--topic <word>]`

@@ -1206,19 +1206,19 @@ def load_config():
         # Advisor for the foreman's and leads' judgment calls (settings key advisorModel; no frontmatter field).
         "advisor_model": "claude-fable-5-2",
         # Owner-only categories, as `ask` rules so they reach the PermissionRequest tiers under auto mode.
+        # An Edit(path) rule covers every built-in tool that edits files, Write included; Write(path) never matches.
         "lead_ask_rules": [
             "Bash(gh pr merge:*)", "Bash(kubectl:*)", "Bash(argocd:*)", "Bash(helm:*)", "Bash(terraform apply:*)",
-            "Edit(~/.claude/**)", "Write(~/.claude/**)", "Edit(~/.claude.json)", "Write(~/.claude.json)",
-            "Edit(**/.claude/settings*.json)", "Write(**/.claude/settings*.json)",
+            "Edit(~/.claude/**)", "Edit(~/.claude.json)", "Edit(**/.claude/settings*.json)",
             "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.netrc)", "Read(~/.config/gh/**)",
-            "Edit(~/.local/state/foundry/**)", "Write(~/.local/state/foundry/**)",
+            "Edit(~/.local/state/foundry/**)",
         ],
         "foreman_extra_agents": [],
         "repo_roots": [],
         "docker_project_prefix": "foundry-",
         # Lead sessions (`foundry unit launch`).
         "max_concurrent": 8,
-        # The foreman's start line (install.sh prints it); the owner keeps Opus 5.5 at medium.
+        # The foreman's start line (install.sh prints it); the owner keeps the foreman at medium.
         "foreman_effort": "medium",
         "lead_model": "opus", "lead_effort": "medium",
         "boss_model": "sonnet", "boss_effort": "medium",

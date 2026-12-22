@@ -1279,7 +1279,7 @@ class PromptsAndNames(unittest.TestCase):
 
 class LaunchLines(unittest.TestCase):
     """Effort is passed on every launch line: the CLI ignores a user-settings effortLevel for models outside its
-    legacy list (Opus 5.5 among them), so neither it nor the agent frontmatter can be relied on."""
+    legacy list, so neither it nor the agent frontmatter can be relied on."""
 
     def test_foreman_start_line_pins_model_and_effort(self):
         sys.path.insert(0, SCRIPTS)
