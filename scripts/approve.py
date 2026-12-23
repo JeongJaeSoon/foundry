@@ -8,6 +8,7 @@ A wait that runs out denies and leaves the request queued. Auto-mode classifier 
 A lead or shop-boss session (`claude --bg`) never blocks on tier 3: the request is queued at once, the unit gets an
 `approval` wait, and answering it queues an inbox line and clears the wait, so the sessions stream resumes the
 lead (launcher.unparkable) and the same command then runs once on the recorded answer (`late`).
+The foreman's own question dialog (AskUserQuestion) is no permission request: the hook says nothing and records none.
 """
 
 import fnmatch
@@ -502,14 +503,19 @@ def handle(inp):
 
         action, reason = classify(tool, ti, {"worktree": wt, "cfg": cfg, "unit": unit, "cwd": inp.get("cwd"),
                                        "exempt": exempt_roots(snap)})
-        if action in ("allow", "deny"):
-            log(**base, tier=0, decision=action, reason=reason)
-            return out(action, None if action == "allow" else f"[foundry] Denied by rule ({reason}).")
         # The foreman cannot answer its own session's requests while it is blocked in this hook, nor those of its
         # own subagents (dispatcher, advisor), which it is waiting on: route by the session's role, not the caller's.
         session_role = roles.ROLE_ENV.get(hook.env_role() or hook.session_rec(inp, snap).get("role") or "", roles.FOREMAN)
         if not inp.get("agent_id") and str(inp.get("agent_type") or "").startswith("foundry:"):
             session_role = caller
+        if (tool == "AskUserQuestion" and action != "deny" and not unit
+                and (caller, session_role) == (roles.FOREMAN, roles.FOREMAN)):
+            # The owner answers this dialog in the session itself. Any decision written here would close it, and a
+            # recorded request would outlive the answer. A lead's dialog has nobody in front of it: it goes on below.
+            return log(**base, tier=None, decision="dialog", reason="the owner answers in the session")
+        if action in ("allow", "deny"):
+            log(**base, tier=0, decision=action, reason=reason)
+            return out(action, None if action == "allow" else f"[foundry] Denied by rule ({reason}).")
         tier = 3 if action == "owner" or roles.FOREMAN in (caller, session_role) else 2
 
         led = snap["approval_ledger"].get(cl.ledger_key(unit, key))
