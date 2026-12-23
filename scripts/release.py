@@ -229,11 +229,63 @@ def release_due(now, p, snap=None, rs=None):
     return recs, lines
 
 
-STAGE_KO = {"dev": "stage_dev", "prod": "stage_prod", "done": "stage_done"}  # cli catalog keys; tag: stage_tag_progress
+STAGE_KO = {"dev": "stage_dev", "done": "stage_done"}  # cli catalog keys; tag: stage_tag_progress, prod: prod_wait
 
 
 def is_release_unit(u):
     return bool(u.get("release")) or str(u.get("id") or "").startswith("release-")
+
+
+def _owner_open(snap, uid):
+    """Whether this unit has an open card, question or owner to-do: only then does its release wait on the owner."""
+    import decide
+    cards = decide._open_items(snap) + [c for c in (snap.get("triage_cards") or {}).values() if c.get("answer") is None]
+    return (any(c.get("unit") == uid and not decide.moot_reason(snap, c) for c in cards)
+            or any(t.get("unit") == uid and not t.get("closed") for t in (snap.get("owner_todos") or {}).values()))
+
+
+def _reviewers(u, ref):
+    """Who the review of `ref` waits on: the PR record's reviewers, else foundry's pick, else the PR itself."""
+    import views
+    names = [x for p in u.get("prs") or [] if isinstance(p, dict) and f"{p.get('repo')}#{p.get('number')}" == ref
+             for x in p.get("reviewers") or []]
+    pick = ((u.get("review_picks") or {}).get(ref) or {}).get("reviewer")
+    return ", ".join(names) or pick or views.short_ref(ref)
+
+
+def prod_wait(snap, u):
+    """(who, label) of a release on dev and not in production: what it waits for, from the unit's own open cards,
+    to-dos and waits. `who` is a views.WHO_KO key."""
+    import decide
+    import projects
+    import views
+    if _owner_open(snap, u["id"]):
+        return "owner", i18n.t("cli.stage_prod_owner")
+
+    def until(what, ts):
+        return i18n.t("cli.stage_until", what=views.gist(what, 50), until=projects._when(ts))
+
+    waits = sorted(u.get("waits") or [], key=lambda x: (x["kind"] == "time", x.get("until") or ""))
+    w = waits[0] if waits else {}
+    kind, working = w.get("kind"), u["status"] == "in_progress"
+    mw = u.get("monitor_wait") or {}
+    end = cl.parse_ts(mw.get("until"))
+    who, what = "foundry", None
+    if u.get("held") or u.get("blocked_by"):
+        what, who, _, _ = projects._wait_state([], u, None, snap["units"], decide._open_items(snap))
+    elif working and end and end > cl.now():
+        what = until(mw.get("what"), mw["until"])
+    elif kind == "pr-review":
+        who, what = "reviewer", i18n.t("board.ps_wait_for", kind=views.WAIT_KO[kind], what=_reviewers(u, str(w.get("ref"))))
+    elif kind == "approval":
+        what = i18n.t("board.ps_approve")
+    elif kind == "time":
+        what = until(w.get("note") or views.WAIT_KO[kind], w.get("until"))
+    elif kind:
+        what, who, _, _ = projects._wait_state([], u, None, snap["units"], [])
+    elif working:
+        what = i18n.t("board.ps_working")
+    return who, i18n.t("cli.stage_prod_for", what=what) if what else i18n.t("cli.stage_prod")
 
 
 def progress(snap):
@@ -252,10 +304,15 @@ def progress(snap):
         stage = ("tag" if prs and n_rel < len(prs) and not dep else "dev" if "dev" not in dep
                  else "prod" if "prod" not in dep else "done")
         tag = (dep.get("prod") or dep.get("dev") or {}).get("tag")
-        label = (i18n.t("cli.stage_tag_progress", released=n_rel, total=len(prs)) if stage == "tag"
-                 else i18n.t("cli." + STAGE_KO[stage]))
+        who = "foundry"
+        if stage == "prod":
+            who, label = prod_wait(snap, u)
+        elif stage == "tag":
+            label = i18n.t("cli.stage_tag_progress", released=n_rel, total=len(prs))
+        else:
+            label = i18n.t("cli." + STAGE_KO[stage])
         out.append({"unit": u["id"], "repo": rel.get("repo") or u.get("repo"), "prs": prs, "released": n_rel,
-                    "stage": stage, "stage_ko": label,
+                    "stage": stage, "stage_ko": label, "waits_on": who,
                     "tag": tag, "dev": (dep.get("dev") or {}).get("tag"), "prod": (dep.get("prod") or {}).get("tag"),
                     "status": u.get("status")})
     return sorted(out, key=lambda x: x["unit"])
