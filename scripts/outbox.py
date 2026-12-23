@@ -57,6 +57,8 @@ def _op_close(state):
             real = got if got and THREAD_RE.match(str(got)) else None
             o.update({"state": state, "closed": ts, "sent_ts": real, "error": r.get("error"),
                       "scheduled_id": None if real else got, "post_at": r.get("post_at")})
+            if real and r.get("react"):
+                o["react"] = True
     return red
 
 
@@ -64,6 +66,14 @@ def _op_posted(s, r, ts):
     o = s["outbox"].get(r.get("oid"))
     if o and o["state"] == "sent":
         o.update({"sent_ts": r.get("sent_ts"), "posted": ts})
+        if r.get("react"):
+            o["react"] = True
+
+
+def _op_reacted(s, r, ts):
+    for o in s["outbox"].values():
+        if o.get("channel") == r.get("channel") and o.get("sent_ts") == r.get("sent_ts"):
+            o["reacted"] = {"ts": ts, "emoji": r.get("emoji") or [], "gone": bool(r.get("gone"))}
 
 
 def _op_unsent(s, r, ts):
@@ -93,7 +103,7 @@ def _op_unsent_undone(s, r, ts):
 
 OPS = {"outbox.add": _op_add, "outbox.done": _op_close("sent"), "outbox.failed": _op_close("failed"),
        "outbox.dropped": _op_close("dropped"), "outbox.posted": _op_posted, "outbox.unsent": _op_unsent,
-       "outbox.unsent.undone": _op_unsent_undone}
+       "outbox.unsent.undone": _op_unsent_undone, "outbox.reacted": _op_reacted}
 
 # A send ledger key belongs to an outbox item when it was recorded in the item's channel within this many minutes
 # of the item closing, and names the item's PR (the review-ask rule key) or its channel and thread (the message key).
@@ -201,6 +211,59 @@ def posted_at(o):
 def scheduled_pending(o):
     """A sent item that closed with a scheduled id and no real ts recorded yet."""
     return o.get("state") == "sent" and not posted_at(o) and bool(o.get("scheduled_id") or o.get("sent_ts"))
+
+
+def pr_outcomes(snap):
+    """{ref in lower case: merged | closed | None (open)} from the units' PR records. A PR two units record is merged
+    when either says so, and closed only when no record still has it open."""
+    seen = {}
+    for u in snap["units"].values():
+        for pr in u.get("prs") or []:
+            st = "MERGED" if pr.get("merged") else str(pr.get("state") or "OPEN").upper()
+            seen.setdefault(f"{pr.get('repo')}#{pr.get('number')}".lower(), set()).add(st)
+    return {ref: "merged" if "MERGED" in sts else "closed" if sts == {"CLOSED"} else None for ref, sts in seen.items()}
+
+
+def reactions(snap, p=None):
+    """Review-ask messages that are due their one reaction (prefs `review.settled_emoji`): every PR the message asks
+    about is merged or closed. The unit is the Slack message, not the item: a batch closes several items with one ts.
+    Left out: a message the owner deleted (unsent), one already reacted to or gone, and one sent before foundry
+    marked its sends for this (`react`)."""
+    import prefs
+    names = {k: str(v or "").strip().strip(":") for k, v in (p or prefs.load())["review"]["settled_emoji"].items()}
+    if not any(names.values()):
+        return []
+    msgs = {}
+    for o in snap["outbox"].values():
+        if o.get("sent_ts"):
+            msgs.setdefault((o.get("channel"), o["sent_ts"]), []).append(o)
+    known, out = pr_outcomes(snap), []
+    for (channel, ts), items in msgs.items():
+        asks = [o for o in items if o.get("kind") == "review-ask"]
+        if not any(o.get("react") for o in asks) or any(o["state"] != "sent" or o.get("reacted") for o in items):
+            continue
+        prs = sorted({ref for o in asks for ref in o.get("prs") or []})
+        got = {known.get(ref.lower()) for ref in prs}
+        emoji = [names[k] for k in ("merged", "closed") if k in got and names.get(k)]
+        if None not in got and emoji:
+            out.append({"oid": asks[0]["oid"], "channel_id": channel, "message_ts": ts, "emoji": emoji, "prs": prs})
+    return out
+
+
+def reacted(oid, gone=False):
+    """Record the reaction on the message `oid` went out in, once; `gone`: Slack no longer has the message."""
+    def step(snap):
+        o = snap["outbox"].get(oid) or {}
+        x = next((x for x in reactions(snap) if o.get("sent_ts") and (x["channel_id"], x["message_ts"]) ==
+                  (o.get("channel"), o["sent_ts"])), None)
+        if not x:
+            return None, []
+        emoji = [] if gone else x["emoji"]
+        return ({"reacted": oid, "emoji": emoji, "gone": gone},
+                [("outbox.reacted", {"channel": x["channel_id"], "sent_ts": x["message_ts"], "emoji": emoji,
+                                     "gone": gone})])
+
+    return cl.transact(step)[0]
 
 
 def emit(obj):
@@ -316,6 +379,11 @@ def batches(snap, now=None, p=None):
 def cmd_outbox(a):
     if a.sub == "batches":
         return emit(batches(cl.load())) or 0
+    if a.sub == "reactions":
+        return emit(reactions(cl.load())) or 0
+    if a.sub == "reacted":
+        res = reacted(a.oid, a.gone)
+        return (emit(res) or 0) if res else fail(f"no reaction is due on the message of {a.oid}")
     if a.sub == "add":
         try:
             if a.text_file:
@@ -349,7 +417,7 @@ def cmd_outbox(a):
             return fail(f"no scheduled outbox item {a.oid} waiting for its posted ts")
         if not THREAD_RE.match(a.ts or ""):
             return fail("refused: --ts is the posted message's ts, like 1795061530.355009")
-        cl.append("outbox.posted", oid=a.oid, sent_ts=a.ts)
+        cl.append("outbox.posted", oid=a.oid, sent_ts=a.ts, react=True)
         return emit({"posted": a.oid, "ts": a.ts}) or 0
     if not o or o["state"] != "pending":
         return fail(f"no pending outbox item {a.oid}")
@@ -363,7 +431,7 @@ def cmd_outbox(a):
             if t is None:
                 return fail("refused: --post-at is the schedule's post_at (unix seconds or ISO time)")
             post = t.isoformat()
-        cl.append("outbox.done", oid=a.oid, sent_ts=a.ts, **({"post_at": post} if post else {}))
+        cl.append("outbox.done", oid=a.oid, sent_ts=a.ts, react=True, **({"post_at": post} if post else {}))
     elif a.sub == "failed":
         cl.append("outbox.failed", oid=a.oid, error=a.error)
     else:
@@ -387,6 +455,10 @@ def add_cli(sp):
     ls = s.add_parser("list")
     ls.add_argument("--all", action="store_true")
     s.add_parser("batches", help="pending review asks per reviewer: due or hold, now or scheduled")
+    s.add_parser("reactions", help="sent review asks whose PRs are all merged or closed: the emoji each message gets")
+    rd = s.add_parser("reacted", help="the message of this item got its reaction: record it, once")
+    rd.add_argument("oid")
+    rd.add_argument("--gone", action="store_true", help="Slack no longer has the message: never try it again")
     dn = s.add_parser("done")
     dn.add_argument("oid")
     dn.add_argument("--ts", help="the sent message's ts, or a scheduled send's scheduled-message id")

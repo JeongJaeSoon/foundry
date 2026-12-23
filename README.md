@@ -102,6 +102,9 @@ defaults carry no people, organization or service values; set yours:
   outward comments per tracker.
 - Reviewers and Slack: `review.people` (GitHub login, Slack id, alias), `review.channel`, `review.repos` (reviewer
   pools per repo glob), `slack.footer`.
+- `review.settled_emoji` (`{"merged": "", "closed": ""}`, off while empty): emoji names the dispatcher reacts with on a
+  sent review ask once every PR in that message is merged or closed (both when mixed), once per message, with its next
+  outbox or sync batch. Names are your workspace's, e.g. `foundry prefs set review.settled_emoji.merged tada`.
 - Merge and release policy: `merge.*` (owner-only repos and paths, Argo apps, deploy and bump bot authors),
   `release.*` (repos without a release step, batch-release repos and their procedure).
 - Review requests: only those addressed to you by name are yours (team-only requests are a count). Skip PRs you
