@@ -1471,11 +1471,11 @@ test('0.1.51 every row is ruled: a dim muted rule between rows, the header rule 
 test('0.1.53 릴리스 진행: open release units as a ruled table with their stage', async ($, on) => {
   const h = harness(on)
   h.state.model.releases = [{ unit: 'release-gateway-sample-svc-ja-example-org-gateway-7', repo: 'example-org/gateway', prs: ['example-org/gateway#714'],
-    released: 1, stage: 'prod', stage_ko: 'prod 배포 대기 (오너 머지)', tag: 'sample-svc-ja-rel-1', dev: 'sample-svc-ja-rel-1', prod: null, status: 'in_progress' }]
+    released: 1, stage: 'prod', stage_ko: 'prod 배포 전 · 오너 확인 대기', tag: 'sample-svc-ja-rel-1', dev: 'sample-svc-ja-rel-1', prod: null, status: 'in_progress' }]
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /릴리스 진행 \(1\)/ }))?.text).toBe('릴리스 진행 (1)')
-  expect((await ui.find({ type: 'Text', text: /^│ releas…teway-7 / }))?.text).toMatch(/prod 배포 대기 \(오너 머지\) +│ 1 +│ sample-svc-ja-rel-1/)
+  expect((await ui.find({ type: 'Text', text: /^│ releas…teway-7 / }))?.text).toMatch(/prod 배포 전 · 오너 확인 대기 +│ 1 +│ sample-svc-ja-rel-1/)
   await ui.unmount()
 })
 

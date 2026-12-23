@@ -107,9 +107,10 @@ export type UnitView = {
 export type PrBrief = { ref: string; url: string | null; title: string | null; gh?: string | null; gh_review?: string | null
   ci?: string | null; merge_state?: string | null }
 
-/** release.progress: an open release unit's stage (태그 → dev → prod), its PRs and newest deploy tag */
+/** release.progress: an open release unit's stage (태그 → dev → prod), its PRs and newest deploy tag. `stage_ko` says
+ *  what a release on dev waits for before prod, `waits_on` who (foundry, reviewer, owner, others) */
 export type ReleaseProgress = { unit: string; repo: string | null; prs: string[]; released: number; stage: string
-  stage_ko: string; tag: string | null; dev: string | null; prod: string | null; status: string }
+  stage_ko: string; waits_on?: string; tag: string | null; dev: string | null; prod: string | null; status: string }
 
 export type PrTabRow = {
   ref: string

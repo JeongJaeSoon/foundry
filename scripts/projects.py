@@ -201,7 +201,7 @@ def _deploy_state(prs, u, m):
     if by["prod-waiting"]:
         return _tr("ps_prod_waiting"), "owner", views.WHO_KO["owner"], by["prod-waiting"][0].get("merged_at")
     if rel:
-        return rel["stage_ko"], *foundry, u.get("updated")
+        return rel["stage_ko"], rel["waits_on"], views.WHO_KO[rel["waits_on"]], u.get("updated")
     if by["deployed-dev"]:
         return _tr("ps_on_dev"), *foundry, by["deployed-dev"][0].get("merged_at")
     if by["release-wait"]:

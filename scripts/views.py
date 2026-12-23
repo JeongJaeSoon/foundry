@@ -836,7 +836,8 @@ def board(snap, m):
         if r["state"] == "release-wait":
             r["release"] = f"{x['stage_ko']} · {x['unit']}" if x else _tr("no_release_unit")
             r["action"] = _tr("release_action", release=r["release"])
-            r["who"], r["who_ko"] = "foundry", WHO_KO["foundry"]
+            r["who"] = x["waits_on"] if x else "foundry"
+            r["who_ko"] = WHO_KO[r["who"]]
     m["pr_summary"] = pr_counts(m["pr_tab"])
     m["review_requests"] = review_request_rows(snap, t)
     amap = accent_map()
