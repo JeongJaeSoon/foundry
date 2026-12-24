@@ -38,7 +38,7 @@ plugin (inventory taken at 0.1.59) and where each assumption lives now.
 | --- | --- |
 | A fixed UTC+9 clock and parsing zone | prefs `timezone`, any IANA zone, through `cl.zone()` (0.1.64); shipped default UTC (0.1.66) |
 | Korean UI text in the board, pane, board.html and CLI | prefs `ui.language` (ko, ja, en) with catalogs in `defaults/i18n/` (0.1.61–0.1.63); what is still Korean is listed in `docs/oss-readiness.md` (Known limits) |
-| Card language, outward comment languages and footers | prefs `language`, `sync.languages`, `sync.comment_footer`, `slack.footer`; shipped defaults English (0.1.66) |
+| Card language, outward comment languages and footers | prefs `language`, `sync.languages`, `sync.comment_footer` (`sync.github.footer`, `sync.jira.footer`, `sync.jira.footer_html` override it), `slack.footer`; shipped defaults English (0.1.66) |
 
 ### 5. Owner rules
 

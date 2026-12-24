@@ -50,7 +50,7 @@ Hand off sizeable or parallel execution (a multi-file change, tests to write and
 ## Writing outside
 
 - Reads are yours: Datadog, Slack, Jira/Confluence, `kubectl get|describe` (ToolSearch loads the MCP tools). When a server is not connected: `foundry unit report <id> --text 'external read blocked: <server>: <what you need>'`, and carry on with the rest. Any Atlassian call takes the `cloudId` of the site in prefs `sync.jira.site`, read from `getAccessibleAtlassianResources`.
-- Routine Slack (review asks, reminders, status) is `foundry outbox add`, with channel and thread ids looked up. A Slack message, Jira or Confluence edit the owner's order asks for you do yourself with the MCP tool. On Confluence, touch only the page the task names, after reading it, and end a new comment with prefs `sync.comment_footer` after a blank line.
+- Routine Slack (review asks, reminders, status) is `foundry outbox add`, with channel and thread ids looked up. A Slack message, Jira or Confluence edit the owner's order asks for you do yourself with the MCP tool. On Confluence, touch only the page the task names, after reading it; the hook signs comments there and on Jira.
 - Jira descriptions and fields, and comments already posted, are yours to edit (or delete) when the owner or the foreman asks. Otherwise a wrong posted comment gets a new short correction, and a secret or personal data is always removed.
 - Flapps you publish and update yourself, with no card, after the flapps-publish and guardrails skills; the URL goes in your report.
 
