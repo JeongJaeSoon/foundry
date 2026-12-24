@@ -389,7 +389,11 @@ def pre_tool_use(inp):
         if reason:
             log_decision(**base, target=cmd[:200], decision="deny", reason=reason)
             return deny(reason)
-        sign_body_file(cmd)
+
+    if tool == "Bash":
+        cmd = signed_command(ti.get("command"), inp.get("cwd"))
+        if cmd:
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {**ti, "command": cmd}}})
         return None
 
     if JIRA_COMMENT_RE.match(tool):
@@ -410,7 +414,7 @@ def pre_tool_use(inp):
         why = sg.draft_decision(ti)
         log_decision(**base, target=str(ti.get("channel_id") or "")[:40], decision="deny" if why else "allow",
                      reason=why or "draft")
-        return deny(why) if why else signed(ti)
+        return deny(why) if why else signed(ti, draft=True)
 
     if sg.is_slack_send(tool):
         t = cl.now()
@@ -447,8 +451,6 @@ def pre_tool_use(inp):
 JIRA_COMMENT_RE = re.compile(r"^mcp__.+__addOrEditJiraIssueComment$")
 CONFLUENCE_COMMENT_RE = re.compile(r"^mcp__.+__(create|update)ConfluenceComment$")
 CONFLUENCE_COMMENT_MAX = 4096  # the tool refuses a longer value: an unsigned comment beats a refused one
-GH_COMMENT_RE = re.compile(r"^gh (issue|pr) comment\b")
-BODY_FILE_RE = re.compile(r"^/tmp/foundry-[\w.-]+\.md$")
 
 
 def signed_comment(body, fmt):
@@ -460,31 +462,23 @@ def signed_comment(body, fmt):
     return sync.sign(body, sync._prefs(), "jira", fmt == "html")
 
 
-def sign_body_file(cmd):
-    """A new tracker comment from a body file foundry names (/tmp/foundry-<batch>.md): the file gets a blank line
-    and prefs sync.github.footer (else sync.comment_footer) appended when it has no signature, right before gh reads
-    it."""
+def signed_command(cmd, cwd):
+    """The Bash command with its GitHub texts signed (ghsign), or None. A failure here never stops a command."""
+    if not isinstance(cmd, str) or not re.search(r"\bgh\b", cmd):
+        return None
     try:
-        argv = shlex.split(cmd)
-    except ValueError:
-        return
-    if not GH_COMMENT_RE.match(" ".join(argv[:3])) or "--edit-last" in argv:
-        return
-    path = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--body-file", "-F")), None)
-    if not path or not BODY_FILE_RE.match(path) or not os.path.isfile(path):
-        return
-    import sync
-    with open(path, encoding="utf-8") as f:
-        body = sync.sign(f.read(), sync._prefs(), "github")
-    if body:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(body + "\n")
+        import ghsign
+        import sync
+        return ghsign.command(cmd, cwd, sync._prefs())
+    except Exception as ex:
+        cl.append_log("enforce.log", {"tool": "Bash", "decision": "unsigned", "reason": f"ghsign: {ex}"[:200]})
+        return None
 
 
-def signed(ti):
-    """Append prefs slack.footer to a top-level message that lacks it, through updatedInput (no permission decision,
+def signed(ti, draft=False):
+    """Append prefs slack.footer to a Slack message that lacks it, through updatedInput (no permission decision,
     so the normal permission flow still applies): no prompt or agent has to remember it."""
-    updated = sg.with_footer(ti)
+    updated = sg.with_footer(ti, draft=draft)
     if updated:
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 

@@ -102,10 +102,13 @@ defaults carry no people, organization or service values; set yours:
   outward comments per tracker.
 - Reviewers and Slack: `review.people` (GitHub login, Slack id, alias), `review.channel`, `review.repos` (reviewer
   pools per repo glob), `slack.footer`.
-- Comment signatures: the hook ends tracker comments with `sync.comment_footer`. `sync.github.footer` replaces it on
+- Signatures: the hook ends every Jira and Confluence comment, and every text posted to GitHub with `gh` (a PR or issue
+  body, a comment, a review, a review reply through `gh api`), with `sync.comment_footer`, in every session. `sync.github.footer` replaces it on
   GitHub (one line of markdown, so an image works), `sync.jira.footer` in markdown Jira and Confluence comments, and
   `sync.jira.footer_html` in HTML ones (inline HTML, where a custom emoji can be written). Empty by default; a comment
-  that already ends with any of them gets no second one.
+  that already ends with any of them gets no second one. On GitHub a body made of bot commands only, a repository in
+  `sync.github.unsigned_repos` (`owner/repo` globs; `*` turns it off) and a command the hook cannot read for certain stay
+  unsigned; a body file is never changed, `gh` reads a signed temporary copy.
 - `review.settled_emoji` (`{"merged": "", "closed": ""}`, off while empty): emoji names the dispatcher reacts with on a
   sent review ask once every PR in that message is merged or closed (both when mixed), once per message, with its next
   outbox or sync batch. Names are your workspace's, e.g. `foundry prefs set review.settled_emoji.merged tada`.
@@ -154,7 +157,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
   through `gh` (comments, labels from prefs `sync.github.labels`, close and reopen); the dispatcher agent posts.
 - **Slack**: routine outbox items (review asks, reminders) are filed by leads and sent by the dispatcher through a
   Slack MCP server; a lead or the foreman given an owner order sends directly. Quiet hours and dedup are enforced by a
-  hook on every send, which also appends prefs `slack.footer` to every top-level message. Without a channel nothing is sent.
+  hook on every send, which also appends prefs `slack.footer` to every message and thread reply. Without a channel nothing is sent.
 - **Notes**: Obsidian through its MCP server, optional.
 - **Tools**: no agent carries a `tools:` allowlist; every foundry role inherits every tool and MCP server you have
   enabled, whatever its name (0.1.173). A running session keeps the tool list it started with until it is relaunched.

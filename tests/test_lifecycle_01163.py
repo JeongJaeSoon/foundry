@@ -178,7 +178,7 @@ class StreamWake(t62.Feedback):
         self.assertEqual([(w["pr"], w["head"], w["n"], w["round"]) for w in u["rereviews"]], [(t62.RV, HEAD_B, 1, 1)])
         [note] = self.notes("beta", "rrv-")
         for words in ("approve without asking", f"foundry review reviewed beta {t62.RV} --head <headRefOid>",
-                      "--approve --body-file .foundry-beta/approve.md", "ending with a blank line and `",
+                      "--approve --body-file .foundry-beta/approve.md",
                       "every thread the owner started is resolved"):
             self.assertIn(words, note["text"])
         self.assertIn("recorded no re-reviewed head", self.gate(cmd))

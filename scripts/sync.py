@@ -91,8 +91,7 @@ NO_PROJECT_RULE = ("This unit has no Jira ticket and prefs sync.jira.project is 
 
 
 JIRA_HTML_RULE = ("Write the comment in HTML (`contentFormat: html`; `<p>`, `<ul><li>`, `<a href>`, `<code>`, with `&`, `<` "
-                  "and `>` in the text escaped) and add no signature: the hook appends it, and it only shows as meant "
-                  "in HTML.")
+                  "and `>` in the text escaped).")
 
 
 def instructions(target, p):
@@ -463,11 +462,28 @@ def _last_line(body, is_html):
     return body.rstrip().split("\n")[-1].strip()
 
 
+GENERATED_RE = re.compile(r"(?:🤖\s*)?Generated with \[?Claude Code\b.*")
+PICTURE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+
+
+def is_signed(body, p, is_html=False):
+    """Whether the text ends with a signature: any configured form, the built-in text, the configured picture from any
+    URL, or Claude Code's own "Generated with" line. A trailing HTML comment (a marker) does not count as the end."""
+    if not is_html:
+        body = body.rstrip()
+        while body.endswith("-->") and "<!--" in body:
+            body = body[:body.rindex("<!--")].rstrip()
+    last = _last_line(body, is_html)
+    if last in {DEFAULT_FOOTER, footer(p), footer(p, "github"), footer(p, "jira"), _last_line(footer_html(p), True)}:
+        return True
+    own, pic = PICTURE_RE.fullmatch(footer(p, "github")), PICTURE_RE.fullmatch(last)
+    return bool(GENERATED_RE.fullmatch(last) or own and pic and own.group(1) == pic.group(1))
+
+
 def sign(body, p, target, is_html=False):
     """The comment with its target's signature after a blank line (HTML: in its own paragraph), or None when it
-    already ends with a signature in any configured form."""
-    forms = {footer(p), footer(p, "github"), footer(p, "jira"), _last_line(footer_html(p), True)}
-    if _last_line(body, is_html) in forms:
+    already ends with one."""
+    if is_signed(body, p, is_html):
         return None
     return f"{body.rstrip()}<p>{footer_html(p)}</p>" if is_html else f"{body.rstrip()}\n\n{footer(p, target)}"
 

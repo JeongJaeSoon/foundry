@@ -953,7 +953,6 @@ def feedback_records(snap, uid, ref, pr, p):
     head = pr.get("headRefOid") or ""
     import gitpolicy
     import intake
-    import sync
     lang = intake.review_language(ref, p) or "the PR's language"
     if gitpolicy.is_review_unit(u):
         subs = [x for x in u.get("review_submits") or [] if str(x.get("pr") or "").lower() == ref.lower()]
@@ -981,8 +980,8 @@ def feedback_records(snap, uid, ref, pr, p):
                + (f"If none remain, approve without asking (prefs review.auto_rereview_approve): record the head you "
                   f"re-reviewed, `foundry review reviewed {uid} {ref} --head <headRefOid>` (`gh pr view {num} -R "
                   f"{repo} --json headRefOid`), then `gh pr review {num} -R {repo} --approve --body-file "
-                  f".foundry-{uid}/approve.md` with a short body in {lang} ending with a blank line and "
-                  f"`{sync.footer(p, 'github')}`. The gate lets it through only while that head is the PR's head, every thread "
+                  f".foundry-{uid}/approve.md` with a short body in {lang}. "
+                  "The gate lets it through only while that head is the PR's head, every thread "
                   "the owner started is resolved and the PR is open and not a draft; an answer from before this wake "
                   "no longer covers an approve. "
                   if rv.get("auto_rereview_approve", True) is not False else
@@ -1033,8 +1032,8 @@ def feedback_records(snap, uid, ref, pr, p):
            f"(prefs review.auto_address_own_prs). Read every unresolved review thread and review body (`gh pr view "
            f"{num} -R {repo} --comments`, and the threads below). For each comment: fix it in "
            "the unit worktree, or answer it with evidence (code, a test run, docs) when no change is right. Run the "
-           f"tests and push. Reply on each thread in {lang}, ending with a blank line and `{sync.footer(p, 'github')}`. Resolve "
-           "only the threads your push really fixed. Re-request review from "
+           f"tests and push. Reply on each thread in {lang}. "
+           "Resolve only the threads your push really fixed. Re-request review from "
            + (", ".join(cr) if cr else "the reviewers who asked for changes, if any")
            + f" (`gh pr edit {num} -R {repo} --add-reviewer <login> --add-assignee <login>`), then "
            f"`foundry wait add {uid} --kind pr-review "

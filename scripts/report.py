@@ -183,7 +183,7 @@ DEFAULT_FOOTER = "🤖 Claude Code が作成"
 
 
 def footer(p=None):
-    """prefs slack.footer, else the default: the Slack hook appends it to every top-level message (0.1.87)."""
+    """prefs slack.footer, else the default: the Slack hook appends it to every message and thread reply."""
     f = ((p if p is not None else _prefs()).get("slack") or {}).get("footer")
     return f.strip() if isinstance(f, str) and f.strip() else DEFAULT_FOOTER
 
@@ -839,7 +839,7 @@ def _pr_line(x, fmt):
 
 
 def parts(g, p, fmt):
-    """The parent message (title, counts, 오너 대기 as plain lines: the hook appends the footer after them) and one
+    """The parent message (title, counts, 오너 대기 as plain lines) and, the hook ending each with the footer, one
     thread reply per project group, release gaps, review gaps, the rest, tonight and tomorrow."""
     keys = set((p.get("report") or {}).get("sections") or SECTION_KEYS)
     c = g["counts"]

@@ -45,9 +45,10 @@ class Signatures(tf.Base):
             with os.fdopen(fd, "w") as f:
                 f.write(body)
             self.env["FOUNDRY_ROLE"] = "foreman"
-            self.hook("PreToolUse", raw=True, tool_name="Bash",
-                      tool_input={"command": f"gh issue comment 7 -R o/r --body-file {path}"})
-            with open(path) as f:
+            out = self.hook("PreToolUse", raw=True, tool_name="Bash",
+                            tool_input={"command": f"gh issue comment 7 -R o/r --body-file {path}"})
+            new = out["hookSpecificOutput"]["updatedInput"]["command"].split()[-1] if out else path
+            with open(new) as f:
                 return f.read()
         finally:
             os.remove(path)
