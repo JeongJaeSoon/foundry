@@ -459,8 +459,10 @@ def tonight(snap, p, now):
     end = prefs.window_end(now, p["night_window"], _tz(p))
     out, t = [], now.astimezone(_tz(p)).replace(second=0, microsecond=0)
     names = []
+    import watchers
+    every = watchers.schedules(p)
     while t <= end:
-        for s in p.get("schedules") or []:
+        for s in every:
             if _cron_fires(s.get("cron") or "", t) and s["name"] not in names:
                 names.append(s["name"])
                 out.append(f"{t.strftime('%H:%M')} {s['name']}")
@@ -1021,7 +1023,8 @@ def draft(kind, date, title, messages, channel, thread, items=None, question=Non
                   "pros": [], "cons": [], "preview": None},
                  {"key": "hold", "label": T("opt_hold"), "description": T("opt_hold_desc"), "pros": [], "cons": [],
                   "preview": None}],
-        recommended="post", reason=T("draft_reason"), deadline=None, default=None, refs=None)
+        recommended="post", reason=T("draft_reason"), deadline=None, default=None, refs=None,
+        urgent="today")  # a draft is about the day it was written: the next ask time may be tomorrow's
 
     def decide_(snap):
         recs = []

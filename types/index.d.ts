@@ -31,6 +31,9 @@ export type BoardRow = {
   group?: ColumnKey
   state?: { group: ColumnKey; label: string; detail: string | null }
   closed?: boolean
+  /** goals.progress: the unit's goal, its finish lines and PR counts; null for a unit without one */
+  goal?: { text: string | null; finish: { text: string; met: boolean }[]; done: number; total: number; prs: number
+    merged: number; repos: string[]; line: string } | null
   repo: string | null
   lead: string | null
   summary: string
@@ -179,6 +182,7 @@ export type Card = {
   reason: string | null
   opened?: string | null
   headline?: string | null
+  ask_text?: string | null
   context?: string | null
   outline?: OutlineLine[]
   /** absent from a board.py before 0.1.192 */
@@ -274,7 +278,7 @@ export type BoardModel = {
   stale_foremen_failed?: number
   agent_rm_failed?: number
   /** options: from `decision ask --option` or the question's `- A: …` bullets; a button records `answer` as the owner's answer */
-  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; outline?: OutlineLine[]; brief?: CardBrief
+  asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; ask_text?: string | null; outline?: OutlineLine[]; brief?: CardBrief
     options?: (CardOption & { answer: string })[] }[]
   summary?: { counts: Record<ColumnKey, number>; decisions: number; approvals: number; attention: boolean; owner_wait?: number }
   inventory?: { repos: Record<string, InventoryItem[]>; reviewers: ReviewerLoad[]; warn_at?: number | null }
@@ -282,6 +286,8 @@ export type BoardModel = {
   halts?: { scope: string | null; reason: string | null; by: string | null; ts: string | null }[]
   foreman?: { alive: boolean; ts: string | null } | null
   foreman_down?: boolean
+  /** the battery stop, when it holds */
+  battery?: { hold: boolean; pct: number | null; text: string | null }
   foreman_restart?: boolean
   foreman_stop?: string | null
   handover?: Handover | null

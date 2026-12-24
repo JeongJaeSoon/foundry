@@ -39,7 +39,13 @@ def render(snap, uid):
            f"Kind: {u['kind']}  Lead: {u.get('lead') or '-'}  Repo: {u.get('repo') or '-'}  Status: {u['status']}"]
 
     out.append("\n## Goal")
-    out.append(_clip(h["goal"] or u["title"]))
+    g = u.get("goal") or {}
+    out.append(_clip(h["goal"] or g.get("text") or u["title"]))
+    if g.get("finish"):
+        out.append(f"Finish lines (`foundry unit goal {uid} --met <n> --evidence ...`; done waits for all of them):")
+        out += [f"{i}. [{'x' if f['met'] else ' '}] {_clip(f['text'])}" for i, f in enumerate(g["finish"], 1)]
+    if u.get("worktrees"):
+        out.append("Worktrees: " + ", ".join(f"{w.get('repo')} {w['path']} ({w.get('branch')})" for w in cl.unit_worktrees(u)))
 
     done = [t for t in todos if t["status"] == "completed"]
     notes = u["notes"][-MAX_NOTES:]

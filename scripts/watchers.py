@@ -482,6 +482,9 @@ def _parse_tail(tp, now, p):
 
 def cycle_stalls(now, p, quiet=False, claimed=False):
     snap = cl.load()
+    import battery
+    if battery.holds(snap):  # a relaunch would stop the lead and then be held
+        return [], []
     recs, lines = [], []
     running = read = failed = 0
     for sess in snap["sessions"].values():
@@ -707,7 +710,15 @@ def cycle_pressure(now, p, quiet=False, claimed=False):
         lines = [Info(line) if quiet else line]
     if quiet:
         lines += [x for x in [danger_line(rows, reasons, claimed)] if x]
-    return recs, lines
+    import battery
+    more, said = battery.cycle(p)
+    if claimed:
+        battery.keep_awake(cl.load(), p)
+    lines += [Info(x) for x in said]
+    import maintenance
+    if any(op == "battery" and not r["hold"] for op, r in more) and maintenance.owed(cl.load(), now):
+        lines.append("maintenance was skipped for the battery stop, which is over: run `foundry maintenance run` once now")
+    return recs + more, lines
 
 
 # ---------- github, sessions, sync ----------
@@ -1293,6 +1304,16 @@ def launch_lines(now, p, snap=None):
     return lines
 
 
+def card_lines(now, p):
+    """One line when cards reach their ask time: the batch at prefs cards.times, an urgent one at once."""
+    import cards
+    said = _side(cards.SAID, [])
+    line, due = cards.due_line(cl.load(), said, p, now)
+    if due != said:
+        AFTER_COMMIT.append(lambda: _side_write(cards.SAID, due))
+    return [line] if line else []
+
+
 def park_lines(p):
     """prefs park_waiting_leads: resume parked leads whose wait cleared (before new launches take the room), then
     park idle leads that only wait, so waiting never holds a slot. Each failure is said once."""
@@ -1300,7 +1321,9 @@ def park_lines(p):
         return []
     import launcher
     said, now_said, lines = set(_side("watch-park.json", [])), set(), []
-    for uid, why in launcher.unparkable(cl.load()):
+    import battery
+    stopped = battery.holds(cl.load())  # nothing resumes during a battery stop; it all does when the stop ends
+    for uid, why in [] if stopped else launcher.unparkable(cl.load()):
         if why.endswith(launcher.IDLE_SUFFIX):
             launcher.stop_session(cl.load()["units"][uid]["session"], why.removesuffix(launcher.IDLE_SUFFIX) + ": resume")
         rc, out = launcher.resume(uid)
@@ -1344,6 +1367,7 @@ def cycle_sessions(now, p, quiet=False, claimed=False):
     drift = foreman_drift_line(cl.load())
     if drift:
         lines.append(drift)
+    lines += card_lines(now, p)
     lines += park_lines(p)
     lines += launch_lines(now, p)
     lines += stuck_lines(p, quiet=quiet)
@@ -1823,7 +1847,7 @@ def cron_key(ti, cid):
         return m.group(1)
     try:
         import prefs
-        for s in prefs.load().get("schedules") or []:  # a cron created before the tag (0.1.70)
+        for s in schedules(prefs.load()):  # a cron created before the tag (0.1.70)
             if ti.get("prompt") == cron_base_prompt(s) and ti.get("cron") in (cron_lead(s["cron"]), s["cron"]):
                 return s["name"]
     except Exception:  # a broken prefs file must not lose the cron's age
@@ -1831,6 +1855,13 @@ def cron_key(ti, cid):
     if ti.get("cron") or ti.get("prompt"):
         return f'{ti.get("cron") or ""}|{str(ti.get("prompt") or "")[:200]}'
     return cid
+
+
+def schedules(p):
+    """The prefs schedules plus the weekly maintenance one (prefs maintenance), which an owner's own list lacks."""
+    import maintenance
+    more = maintenance.schedule(p)
+    return [*(p.get("schedules") or []), *([more] if more else [])]
 
 
 CATCH_UP_H = 24  # a schedule missed longer ago than this is skipped, not run late
@@ -1847,7 +1878,7 @@ def missed_schedules(snap, p, now=None):
     zone = report._tz(p)
     start = max(last, now - dt.timedelta(hours=CATCH_UP_H))
     out = []
-    for sch in p.get("schedules") or []:
+    for sch in schedules(p):
         t = now.astimezone(zone).replace(second=0, microsecond=0)
         while t > start:
             if report._cron_fires(sch["cron"], t):
@@ -1863,7 +1894,7 @@ def up_plan(snap, p):
     streams = [{"tool": "Monitor", "description": "foundry stream", "command": stream_cmd(ALL),
                 "timeout_ms": timeout_ms, "rearm": "on expiry or exit"}]
     crons = [{"tool": "CronCreate", "name": s["name"], "cron": cron_lead(s["cron"]), "pref_cron": s["cron"],
-              "recurring": True, "prompt": cron_prompt(s)} for s in p.get("schedules") or []]
+              "recurring": True, "prompt": cron_prompt(s)} for s in schedules(p)]
     lost, blocked = [], []
     for u in snap["units"].values():
         if u["kind"] == "foreman" or u["status"] == "done":
@@ -2007,7 +2038,7 @@ def cmd_up(a):
         except (OSError, ValueError) as e:
             print(f"refused: cannot read --crons: {e}", file=sys.stderr)
             return 2
-        res = cron_drift(live, _p().get("schedules") or [])
+        res = cron_drift(live, schedules(_p()))
         res.update(up_check(cl.load()))
         res["action"] = ("CronDelete each recreate.delete, then CronCreate each recreate and missing entry exactly as "
                          "given (recurring); CronDelete the extra ones only if no schedule should own them")

@@ -192,7 +192,7 @@ def _word_paths(word, home):
 
 def exempt_roots(snap):
     """Unit worktrees and registered repos: work trees, not state, even when they live under the state dir."""
-    out = [((u.get("worktree") or {}).get("path")) for u in (snap.get("units") or {}).values()]
+    out = [w["path"] for u in (snap.get("units") or {}).values() for w in cl.unit_worktrees(u)]
     try:
         import gitpolicy
         out += [r.get("path") for r in gitpolicy.repos().values()]
@@ -335,7 +335,7 @@ def where_ok(rule, tool, ti, ctx):
         return True
     if where in ("inside", "outside"):
         ps = paths(tool, ti, ctx.get("worktree"))
-        ins = [inside(p, ctx.get("worktree")) for p in ps]
+        ins = [any(inside(p, w) for w in [ctx.get("worktree"), *(ctx.get("worktrees") or [])]) for p in ps]
         # "outside" also holds when no absolute path is named: a relative path's base is not known here.
         return bool(ps) and all(ins) if where == "inside" else not ps or not all(ins)
     if where == "foreign-repo":
@@ -501,7 +501,8 @@ def handle(inp):
         key = request_key(tool, ti)
         base = {"session": inp.get("session_id"), "caller": caller, "unit": unit, "tool": tool, "key": key}
 
-        action, reason = classify(tool, ti, {"worktree": wt, "cfg": cfg, "unit": unit, "cwd": inp.get("cwd"),
+        more = [w["path"] for w in (snap["units"].get(unit) or {}).get("worktrees") or []]
+        action, reason = classify(tool, ti, {"worktree": wt, "worktrees": more, "cfg": cfg, "unit": unit, "cwd": inp.get("cwd"),
                                        "exempt": exempt_roots(snap)})
         # The foreman cannot answer its own session's requests while it is blocked in this hook, nor those of its
         # own subagents (dispatcher, advisor), which it is waiting on: route by the session's role, not the caller's.

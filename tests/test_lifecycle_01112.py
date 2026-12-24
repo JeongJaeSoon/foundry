@@ -101,7 +101,7 @@ class BatchTags(tg.GitPolicy):
 
 class Doc(unittest.TestCase):
     def test_the_lead_is_told_how_to_record_batch_tags(self):
-        with open(os.path.join(ROOT, "agents", "line-lead.md")) as f:
+        with open(os.path.join(ROOT, "skills", "foundry-release", "SKILL.md")) as f:
             self.assertIn("foundry release tag <unit> --tag", f.read())
 
 

@@ -235,7 +235,8 @@ def _finish(snap, m):
     carded = {c.get("key") or c.get("id") for c in m["cards"]}
     import decide
     import views
-    m["asks"] = [{"key": d["key"], "unit": d.get("unit"), "question": d.get("question") or d["key"], "asked": d.get("asked"),
+    import cards
+    m["asks"] = [{"key": d["key"], **decide.ask_fields(cards.timing(snap, d)), "unit": d.get("unit"), "question": d.get("question") or d["key"], "asked": d.get("asked"),
                   "headline": views.headline({"unit": d.get("unit"), "question": d.get("question") or d["key"]}, snap),
                   "outline": views.outline(d.get("question") or d["key"]),
                   # An option button records `answer` as the owner's free-text answer (decide answer <key> <answer>).
@@ -464,7 +465,8 @@ def _hl(c):
     """A decision's one-line headline (views.py) after its unit (the text board has no 단위 column); a model built
     without a snapshot still gets one."""
     import views
-    return f"{c.get('unit') or '-'} · {c.get('headline') or views.headline(c, {})}"
+    when = f" [{c['ask_text']}]" if c.get("ask_text") else ""
+    return f"{c.get('unit') or '-'} · {c.get('headline') or views.headline(c, {})}{when}"
 
 
 def _refs(r):
@@ -482,6 +484,8 @@ def flags(r):
         out.append(r["sync_text"])
     if r.get("mismatch"):
         out.append(i18n.t("board.flag_mismatch", text=str(r["mismatch"])))
+    if r.get("goal"):
+        out.append(r["goal"]["line"])
     if r.get("mode") == "plan":
         out.append("plan")
     if r.get("blocked_by"):
@@ -510,6 +514,8 @@ def band(m):
     stalled = sum(1 for sec in m["sections"] for r in sec["rows"] if r.get("stall"))
     if stalled:
         parts.insert(0, i18n.t("board.band_stalls", n=stalled))
+    if (m.get("battery") or {}).get("text"):
+        parts.insert(0, m["battery"]["text"])
     if m["foreman_down"]:
         parts.append("foreman down")
     if m.get("foreman_restart"):
@@ -589,7 +595,8 @@ def project_text(m):
         for g in b["groups"]:
             if g["rows"]:
                 out.append(f"  {g['mark']} {g['label']} ({g['n']})")
-            out += [f"      {fit(x['title'], 48)}  {fit(x['state'], 36)}  {fit(x['who_ko'], 16)}  "
+            out += [f"      {fit(x['title'], 48)}  {fit(' · '.join(filter(None, [x.get('goal'), x['state']])), 36)}  "
+                    f"{fit(x['who_ko'], 16)}  "
                     f"{age_text(x['age_h']):>4}  {_refs_text(x['refs'])}".rstrip() for x in g["rows"]]
     if not m.get("projects"):
         out.append("  " + tr("project_none"))
@@ -772,6 +779,11 @@ def _detail(r):
     parts = [f"<div class='dhead s-{e(r['status'])}'><b>{e(r['id'])}</b> {_badge(r['status'])} {e(r['title'])}</div>",
              f"<dl><dt>{tr('label_status')}</dt><dd><b>{e(v.get('status_line') or r['status'])}</b></dd>",
              f"<dt>{tr('label_next')}</dt><dd>{e(v.get('next') or '-')} <span class=dim>({e(v.get('who_ko') or '-')})</span></dd>"]
+    g = r.get("goal")
+    if g:
+        fin = "".join(f"<li>{'✓' if f['met'] else '○'} {e(f['text'])}</li>" for f in g["finish"])
+        parts.append(f"<dt>{tr('label_goal')}</dt><dd>{e(g['text'] or '-')} <span class=dim>{e(g['line'])}</span>"
+                     f"<ul>{fin}</ul></dd>")
     if v.get("blocked"):
         parts.append(f"<dt>{tr('label_blocked')}</dt><dd class='warn'>{e(' / '.join(v['blocked']))}</dd>")
     parts.append("</dl>")

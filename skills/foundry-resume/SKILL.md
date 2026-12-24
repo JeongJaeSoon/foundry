@@ -41,6 +41,38 @@ Each time the stream expires or exits, run `foundry up --check` and arm what it 
 3. `foundry events consume <eid> ...` for what you handled.
 4. Re-arm the waker. A stream that ended with no event is re-armed silently: no owner list, no board (the list comes only from `foundry decide digest` when it changed).
 
+## What a line asks for
+
+| Line | Act |
+|---|---|
+| `session ... -> lost\|done` | resume or relaunch |
+| `stall <unit> ...` | the recorded `stall.recover` action: nudge = SendMessage the lead the inbox note; triage = read the repeated error. A relaunch the stream already did itself: never stop or launch that lead again for it |
+| `... waits on nothing that will move it` | the stream will not resume that lead: resume it, or set the unit's real status |
+| `pressure danger ...` | hold launches, `foundry sweep pressure`, consider housekeeping |
+| `battery stop ...` | nothing to start or resume; foundry has told the owner. Launches and resumes come back by themselves |
+| `cards due ...` | `foundry decide digest`, one message to the owner, one `PushNotification` |
+| `sync ...` | send the dispatcher to drain (a probe line: one drain; a success closes the to-do) |
+| `outbox review-ask due` | send the dispatcher with `foundry outbox list` |
+| `slept <n> min` | re-arm first, then `foundry events pending` and the board before anything older |
+| `crons recreate now` | CronList, delete the stale foundry crons, create what `foundry up` prints (recurring crons expire after 7 days) |
+| `event _foreman release-gate` | the release unit's lead closes it (its inbox line resumes it), or you: `foundry unit status <id> done --note "<tag, dev evidence>"`, never with `--by owner` |
+| `escalated` | relay to the owner |
+
+`foundry up --check` also reports `late_asks` (scheduled review asks past their post time with no message ts: find the ts and run `foundry outbox posted <oid> --ts <ts>`) and `sync_lags` (per target, the units behind).
+
+An inbox note that a later note or prefs replaces is retired with `foundry inbox supersede <iid> --reason "<what replaces it>"`, so a resume never re-reads it. `foundry streams status` lists each stream's pid, version and age.
+
+## Crons after an update
+
+After a plugin install or update, or a change of prefs `schedules`: run CronList, write what it shows as JSON `[{"id", "cron", "prompt"}, ...]` to a file under `$TMPDIR`, and run `foundry up --check --crons <file>`. Exit 1 lists `recreate` (CronDelete its `delete` id, then CronCreate the entry exactly as given) and `missing` (CronCreate); `extra` foundry crons are yours to delete. Crons are matched by the `[foundry-cron <name> <hash>]` tag that starts each prompt, so CronList's cut-short prompts are fine.
+
+## PRs that wait
+
+The github stream runs `foundry pr age` and files a `review-remind` outbox item after `review.remind_business_days`; a row that says `no-ask-thread` needs the unit's lead to file the review ask first. Its cards, once answered:
+
+- `pr-aging:<ref>`: `close` -> the unit's lead closes the PR; `reassign` -> `foundry review assign <ref> --unit <unit>`; `wait` -> nothing; `drop` is applied by the stream.
+- `pr-orphan:<ref>` (an open PR no live unit owns): `adopt` -> `foundry pr adopt <ref> --unit <live unit>` (make the unit first when none fits); `drop` is applied by the stream.
+
 ## After a restart or reboot
 
 The SessionStart hook rebuilds the snapshot from the journal, marks subagents of earlier foreman sessions `lost`, regenerates the board and lists:

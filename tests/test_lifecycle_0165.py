@@ -26,6 +26,7 @@ class Materialize(tf.Base):
         cl._ZONE.clear()
         # what 0.1.65 left behind: the old org defaults as the last effective prefs
         self.old_effective = prefs.defaults()
+        self.old_effective["cards"]["batch"] = True  # the suite's overlay asks at once; the shipped default batches
         with open(os.path.join(self.dir, "prefs.valid.json"), "w") as f:
             json.dump(self.old_effective, f)
 

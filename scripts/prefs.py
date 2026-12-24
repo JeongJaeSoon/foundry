@@ -110,8 +110,31 @@ def validate(p):
     for k in ("deploy_pr_authors", "deploy_tag_files", "bump_pr_authors", "bump_files", "approval_waived_repos"):
         if k in mg and not (isinstance(mg[k], list) and all(isinstance(x, str) and x for x in mg[k])):
             errs.append(f"merge.{k}: a list of non-empty strings")
+    lr = mg.get("low_risk") if isinstance(mg.get("low_risk"), dict) else {}
+    for k, need in (("dev_paths", ("paths",)), ("render", ("paths", "cmd"))):
+        for e in lr.get(k) or [] if isinstance(lr.get(k), list) else []:
+            if not (isinstance(e, dict) and e.get("repo") and set(e) == {"repo", *need}
+                    and all(isinstance(e[n], list) and e[n] and all(isinstance(x, str) and x for x in e[n]) for n in need)):
+                errs.append(f"merge.low_risk.{k}: each entry needs repo and non-empty string lists {', '.join(need)}: {e!r}")
     if "bump_branch_glob" in mg and not (isinstance(mg["bump_branch_glob"], str) and "*" in mg["bump_branch_glob"]):
         errs.append("merge.bump_branch_glob: a branch glob whose * stands for the version, like release/bump-v*")
+    mt = p.get("maintenance") if isinstance(p.get("maintenance"), dict) else {}
+    import maintenance
+    if "tasks" in mt and not (isinstance(mt["tasks"], list) and mt["tasks"] and all(x in maintenance.TASKS for x in mt["tasks"])):
+        errs.append(f"maintenance.tasks: a non-empty list of {', '.join(maintenance.TASKS)} (enabled false turns it off)")
+    if "repos" in mt and not (isinstance(mt["repos"], list) and all(isinstance(x, str) and x for x in mt["repos"])):
+        errs.append("maintenance.repos: a list of registry repo names, first ones first")
+    if "cron" in mt and len(str(mt["cron"]).split()) != 5:
+        errs.append("maintenance.cron: five cron fields, like 0 10 * * 1")
+    cd = p.get("cards") if isinstance(p.get("cards"), dict) else {}
+    if "times" in cd and not (isinstance(cd["times"], list) and cd["times"]
+                              and all(HHMM_RE.match(str(x)) for x in cd["times"])):
+        errs.append("cards.times: a non-empty list like [\"11:00\", \"16:00\"] (cards.batch false asks at once)")
+    if "days" in cd and not (isinstance(cd["days"], list) and cd["days"] and all(x in range(1, 8) for x in cd["days"])):
+        errs.append("cards.days: a non-empty list of weekdays, 1 (Monday) to 7")
+    bt = base["battery"] | (p["battery"] if isinstance(p.get("battery"), dict) else {})
+    if all(_num(bt[k]) for k in ("stop_pct", "resume_pct")) and not 0 <= bt["stop_pct"] < bt["resume_pct"] <= 100:
+        errs.append("battery: stop_pct must be below resume_pct, both within 0-100")
     sy = p.get("sync") if isinstance(p.get("sync"), dict) else {}
     if "languages" in sy and not (isinstance(sy["languages"], dict)
                                   and all(isinstance(x, str) and x.strip() for x in sy["languages"].values())):

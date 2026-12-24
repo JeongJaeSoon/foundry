@@ -123,6 +123,8 @@ def cmd_unit(a):
             recs.append(("unit.origin", {"id": uid, "epic": a.epic, "thread": a.thread, "by": by}))
         if a.tracker:
             recs.append(("unit.tracker", {"id": uid, "tracker": a.tracker}))
+        if a.goal or a.finish:
+            recs.append(("unit.goal", {"id": uid, "text": a.goal or a.title, "finish": a.finish}))
         if a.status:  # e.g. queue / waiting_owner for work that should not start yet
             recs.append(("unit.status", {"id": uid, "status": a.status, "note": a.note or "created"}))
         elif a.note:
@@ -232,6 +234,13 @@ def cmd_wait(a):
         if why:
             print(f"refused: {why}", file=sys.stderr)
             return 2
+        if a.kind == "battery":
+            import battery
+            why = battery.wait_problem(a.id)
+            if why:
+                print(f"refused: {why}", file=sys.stderr)
+                return 2
+            a.wid = battery.WID
         if a.kind == "ci":
             try:
                 done = watch.ci_bucket(watch.gh_pr(a.ref).get("statusCheckRollup"))
@@ -362,6 +371,10 @@ def cmd_decision(a):
                   "note": "Already decided by the owner. Use this answer; do not ask again."})
             return EXIT_ANSWERED
         if d:
+            import cards
+            up = cards.urgent_record(snap, a.key, a.urgent)
+            if up:
+                cl.append_many([up])
             emit({"status": "pending", "key": a.key, "asked": d["asked"],
                   "note": "Already asked and waiting. Do not ask again; continue the unblocked parts."})
             return EXIT_PENDING
@@ -385,9 +398,14 @@ def cmd_decision(a):
             print(why, file=sys.stderr)
             return 2
         cl.append("decision.ask", key=a.key, unit=a.unit, question=a.question, **({"refs": refs} if refs else {}),
-                  **({"options": opts} if opts else {}))
-        emit({"status": "escalate", "key": a.key,
-              "next": "SendMessage(to='main') with this question; the foreman relays it and sends a push."})
+                  **({"options": opts} if opts else {}), **({"urgent": a.urgent} if a.urgent else {}))
+        import cards
+        snap = cl.load()
+        t = cards.timing(snap, snap["decisions"][a.key])
+        emit({"status": "escalate", "key": a.key, "ask": t,
+              "next": "It is on the board. " + ("The foreman relays it now (its stream says so)." if t["due"] else
+                                                f"The owner is asked with the other cards at {t['at']}.")
+                      + " Go on with what it does not block."})
         return EXIT_ESCALATE
     if a.sub == "answer":
         import decide
@@ -494,6 +512,8 @@ def parser():
     n.add_argument("--topic", action="append", default=[]); n.add_argument("--force", action="store_true")
     n.add_argument("--parent", help="the unit this one is a repo of: same ticket, its own lead and PR")
     n.add_argument("--tracker", choices=["jira", "linear", "github", "none"])
+    n.add_argument("--goal", help="what the unit is for, in the owner's words; one unit per goal, however many PRs")
+    n.add_argument("--finish", action="append", default=[], metavar="LINE", help="a line that says the goal is reached (repeat)")
     n.add_argument("--status", choices=cl.STATUSES); n.add_argument("--note")
     n.add_argument("--project", metavar="PID", help="file it into this project (owner or foreman)")
     n.add_argument("--epic", metavar="KEY"); n.add_argument("--thread", metavar="REF", help="origin hints for project suggest")
@@ -527,7 +547,7 @@ def parser():
 
     w = sp.add_parser("wait").add_subparsers(dest="sub", required=True)
     wa = w.add_parser("add"); wa.add_argument("id")
-    wa.add_argument("--kind", required=True, choices=["pr-review", "pr-merge", "ci", "mergeable", "jira", "time", "team", "deploy-window"])
+    wa.add_argument("--kind", required=True, choices=["pr-review", "pr-merge", "ci", "mergeable", "jira", "time", "team", "deploy-window", "battery"])
     wa.add_argument("--ref"); wa.add_argument("--until"); wa.add_argument("--note"); wa.add_argument("--wid")
     wc = w.add_parser("clear"); wc.add_argument("id"); wc.add_argument("--wid")
     w.add_parser("list")
@@ -556,6 +576,8 @@ def parser():
     da.add_argument("--option", action="append", default=[], metavar="KEY:LABEL",
                     help="an answer the owner picks on the board (as with decide open); without it, `- A: …` "
                          "bullets in the question become the options")
+    da.add_argument("--urgent", choices=("incident", "today", "blocks"), help="reach the owner now instead of at the next "
+                    "ask time (prefs cards.times): an incident, a deadline today, or other people blocked on the answer")
     dn = d.add_parser("answer"); dn.add_argument("--key", required=True); dn.add_argument("--answer", required=True)
     dn.add_argument("--quote", help="the owner's exact words from chat: required when the foreman relays them")
     d.add_parser("list")

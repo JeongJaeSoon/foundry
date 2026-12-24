@@ -1800,3 +1800,46 @@ test('0.1.187 /foundry-board answers when the refresh fails', async ($, on) => {
   h.state.run = argv => (isBoard(argv) ? CUT : undefined)
   expect((await $.command.run({ command: 'foundry-board', args: '' } as any)).text).toMatch(/^foundry board pane opened/)
 })
+
+test('0.1.195 a battery stop is a red pill in the band, gone when it does not hold', async ($, on) => {
+  const h = harness(on)
+  h.state.model = { ...model(), battery: { hold: true, pct: 24, text: '배터리 24% 멈춤' } }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount(BAND)
+  expect(await pill(band, '배터리 24% 멈춤')).toMatchObject({ backgroundColor: PASTEL.alarm.bg })
+  await band.unmount()
+
+  h.state.model = { ...model(), battery: { hold: false, pct: 80, text: null } }
+  const after = await $.ui.mount(BAND)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'refresh' })
+  expect(await after.find({ type: 'Text', text: /배터리/ })).toBeUndefined()
+  await ui.unmount()
+  await after.unmount()
+})
+
+test('0.1.195 a card that waits for its batch is on the board with its ask time', async ($, on) => {
+  const h = harness(on)
+  h.state.model = { ...full(), asks: [{ key: 'alpha:later', unit: 'alpha', question: '무엇으로 할까요?', asked: null, ask_text: '16:00' },
+    { key: 'alpha:now', unit: 'alpha', question: '지금?', asked: null, ask_text: null }] } as any
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'dec:alpha:later' }))?.text).toContain('[16:00] 무엇으로 할까요?')
+  expect((await ui.find({ type: 'Button', key: 'dec:alpha:now' }))?.text).not.toContain('[')
+  await ui.unmount()
+})
+
+test('0.1.195 a unit with a goal shows it with its finish lines', async ($, on) => {
+  const h = harness(on)
+  const m = model() as any
+  m.sections[1].rows[0].goal = { text: 'SSO 로 로그인', finish: [{ text: '개발 환경 로그인', met: true }, { text: '옛 로그인 제거', met: false }],
+    done: 1, total: 2, prs: 3, merged: 2, repos: ['app', 'gateway'], line: '완료 조건 1/2 · PR 2/3' }
+  h.state.model = m
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'alpha' })
+  expect((await ui.find({ type: 'Text', text: /^│ 목표 / }))?.text).toContain('SSO 로 로그인 · 완료 조건 1/2 · PR 2/3')
+  expect(await ui.find({ type: 'Text', text: /✓ 개발 환경 로그인/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /○ 옛 로그인 제거/ })).toBeDefined()
+  await ui.unmount()
+})

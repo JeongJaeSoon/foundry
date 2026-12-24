@@ -296,7 +296,7 @@ class ApproveGate(t58.ReviewIntake):
                     self.assertIn(words, why)
             for cmd in (RESOLVE, REPLY, LIST):
                 self.allowed(cmd)
-        with open(os.path.join(tf.ROOT, "agents", "line-lead.md")) as f:
+        with open(os.path.join(tf.ROOT, "skills", "foundry-lead-loop", "SKILL.md")) as f:
             doc = f.read()
         for words in THREAD_COMMANDS:
             self.assertIn(words, doc)

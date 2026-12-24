@@ -131,6 +131,12 @@ defaults carry no people, organization or service values; set yours:
   `foundry external slack-query`. Foundry never posts to those threads.
 - `required_mcp`: MCP servers a stage needs (preflight checks them).
 - `schedules`: cron entries the foreman arms.
+- `cards` (`batch`, `times`, `days`): when decision cards are asked in chat; urgent ones are always asked at once.
+- `battery` (`enabled`, `stop_pct` 30, `resume_pct` 40, `keep_awake`): below `stop_pct` and not charging, foundry stops
+  launching and parks its leads. `keep_awake` stops idle sleep while leads run; a closed lid still sleeps.
+- `maintenance` (`enabled`, `repos`, `cron`, `tasks`): a weekly upkeep unit per listed repo. No repo is listed by default.
+- `merge.low_risk` (`enabled` false, `dev_paths`, `render`): which owner-kept PRs merge without your order. Read
+  [the class](docs/concepts.md#the-low-risk-class) before you turn it on; only you can.
 
 Per-repo facts (path, default branch, tracker, merge mode, release step, Argo app) live in `repos.json`; see
 `defaults/repos.example.json`. Machine settings (worktree root, foreman directory, model and effort per role) are in
@@ -158,6 +164,7 @@ Every integration is off until configured. With GitHub alone you get units, lead
 - **Dependency graph**: `foundry unit block --on unit:|pr:|deploy:|ticket:|time:|lock:|decision:`, cycle refusal,
   `foundry next`, a verify gate before done, role-scoped `foundry unit set`, andon `foundry halt` / `resume-line`,
   and locks.
+- **Goals**: one unit per goal with finish lines, as many PRs and repos under one lead as it takes.
 - **Decision cards**: `foundry decide open|answer|chat|list|withdraw` with options, a recommendation, a dedup key and
   an optional deadline default.
 - **Git policy guard**: one raw `git -C <abs>` / `gh` command per call; denies chains, default-branch pushes, force
@@ -182,7 +189,8 @@ Every integration is off until configured. With GitHub alone you get units, lead
 
 - `agents/`: foreman, line-lead, shop-boss, hand-light / hand / hand-heavy, dispatcher, sweeper-judge, advisor
 - `skills/`: model-selection, foundry-launch, foundry-resume, foundry-handoff, foundry-escalate, foundry-feedback,
-  foundry-lead-loop, foundry-housekeeping, foundry-status, foundry-approve
+  foundry-lead-loop, foundry-housekeeping, foundry-status, foundry-approve, foundry-orders, foundry-projects,
+  foundry-release
 - `hooks/`: `hooks.json` (command hooks), `board-pane.tsx` (board pane) and `spawn.ts` (agent.spawn hook)
 - `scripts/`: `foundry.py` (the only state writer for agents) and its modules
 - `defaults/`: `prefs.json`, `i18n/`, `repos.example.json`

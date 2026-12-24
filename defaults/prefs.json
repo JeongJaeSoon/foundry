@@ -78,6 +78,11 @@
   "owner_repos": [],
   "owner_paths": [],
   "approval_waived_repos": [],
+  "low_risk": {
+   "enabled": false,
+   "dev_paths": [],
+   "render": []
+  },
   "argo_apps": [],
   "deploy_pr_authors": [],
   "deploy_tag_files": [],
@@ -123,6 +128,23 @@
   "disk_free_gb_warn": 50,
   "disk_free_gb_danger": 20,
   "docker_cpu_pct_warn": 50
+ },
+ "maintenance": {
+  "enabled": true,
+  "repos": [],
+  "cron": "0 10 * * 1",
+  "tasks": ["dead-code", "flaky-tests", "docs", "ci-speed"]
+ },
+ "cards": {
+  "batch": true,
+  "times": ["11:00", "16:00"],
+  "days": [1, 2, 3, 4, 5]
+ },
+ "battery": {
+  "enabled": true,
+  "stop_pct": 30,
+  "resume_pct": 40,
+  "keep_awake": true
  },
  "sync": {
   "drain_interval_min": 15,

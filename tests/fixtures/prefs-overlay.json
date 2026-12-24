@@ -4,6 +4,9 @@
  "ui": {
   "language": "ko"
  },
+ "cards": {
+  "batch": false
+ },
  "review": {
   "people": [
    {

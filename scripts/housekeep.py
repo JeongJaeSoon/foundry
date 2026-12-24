@@ -246,7 +246,7 @@ def with_proof(f, path, unit_status=None):
 def unit_status_of(snap, path):
     rp = os.path.realpath(path)
     return next((u.get("status") for u in snap["units"].values()
-                 if (u.get("worktree") or {}).get("path") and os.path.realpath(u["worktree"]["path"]) == rp), None)
+                 if any(os.path.realpath(w["path"]) == rp for w in cl.unit_worktrees(u))), None)
 
 
 def docker_prefix(cfg):
@@ -712,16 +712,18 @@ def reclaim(cands=None, snap=None):
     snap = snap or cl.load()
     facts = {os.path.realpath(c["target"]): c["facts"] for c in cands or [] if c["cls"] == "worktree"}
     out = {}
-    for uid, u in sorted(snap["units"].items()):
-        p = (u.get("worktree") or {}).get("path")
-        if u.get("status") not in RECLAIM_STATUS or not p or not os.path.isdir(p):
+    every = [(uid, u, i, w["path"]) for uid, u in sorted(snap["units"].items()) if u.get("status") in RECLAIM_STATUS
+             for i, w in enumerate(cl.unit_worktrees(u))]
+    for uid, u, i, p in every:
+        if not os.path.isdir(p):
             continue
+        note = f"{uid}+{i}" if i else uid  # the board reads a unit's own line; an added worktree gets its own
         rc, b, _ = run([*GIT, "-C", p, "rev-parse", "--abbrev-ref", "HEAD"])
         branch = b.strip() if rc == 0 and b.strip() != "HEAD" else None
         f = facts.get(os.path.realpath(p)) or with_proof(worktree_facts(p, branch or "HEAD"), p, u.get("status"))
         why = reclaim_reason(snap, uid, f) or ignored_reason(p)
         if why:
-            out[uid] = {"path": p, "kept": why}
+            out[note] = {"path": p, "kept": why}
             continue
         _, common, _ = run([*GIT, "-C", p, "rev-parse", "--path-format=absolute", "--git-common-dir"])
         res = (remove_proven(p, "foundry", "reclaim") if f["dirty"]
@@ -733,7 +735,7 @@ def reclaim(cands=None, snap=None):
                 rc, _, err = run([*GIT, "--git-dir", common.strip(), "branch", "-D", branch])
             res += "; branch deleted" if rc == 0 else f"; branch kept: {err.strip()[:120]}"
         cl.append("hk.done", hid=f"worktree:{p}", cls="worktree", target=p, result=f"{res} (unit {uid} {u['status']})")
-        out[uid] = {"path": p, "result": res} if res.startswith("removed") else {"path": p, "kept": res}
+        out[note] = {"path": p, "result": res} if res.startswith("removed") else {"path": p, "kept": res}
         if res.startswith("refused"):
             continue
     cl.write_atomic(cl.path("reclaim.json"), json.dumps(out, ensure_ascii=False))

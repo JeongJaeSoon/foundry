@@ -268,6 +268,10 @@ def cmd_repo(a):
 # ---------- gates, trust, worktrees ----------
 
 def held_reason(snap, cfg):
+    import battery
+    low = battery.held_reason(snap)
+    if low:
+        return low
     live = cl.slot_holders(snap)  # idle leads that only wait do not hold a slot
     if len(live) >= cfg["max_concurrent"]:
         return f"cap: {len(live)} working sessions >= max_concurrent {cfg['max_concurrent']}"
@@ -499,13 +503,11 @@ def plan_worktree(snap, u, cfg, branch=None, cwd=None):
             wt = {"repo": repo, "path": os.path.join(os.path.expanduser(cfg["worktree_root"]), repo, uid),
                   "branch": want}
     for v in snap["units"].values():
-        w = v.get("worktree") or {}
-        if v["id"] == uid or not w:
-            continue
-        if w.get("path") == wt["path"]:
-            return None, f"worktree {wt['path']} already belongs to unit {v['id']}"
-        if wt["branch"] and w.get("branch") == wt["branch"] and w.get("repo") == wt["repo"]:
-            return None, f"branch {wt['branch']} already belongs to unit {v['id']}"
+        for w in cl.unit_worktrees(v) if v["id"] != uid else []:
+            if w.get("path") == wt["path"]:
+                return None, f"worktree {wt['path']} already belongs to unit {v['id']}"
+            if wt["branch"] and w.get("branch") == wt["branch"] and w.get("repo") == wt["repo"]:
+                return None, f"branch {wt['branch']} already belongs to unit {v['id']}"
     if os.path.exists(wt["path"]) and not cwd and cur.get("path") != wt["path"]:
         return None, f"{wt['path']} exists but is not this unit's worktree; remove it or pass --cwd"
     return wt, None
@@ -970,11 +972,15 @@ def _pending_for(snap, uid):
 def parkable(snap):
     """[(unit, session name, wake source)]: idle leads whose unit only waits on something watched, with nothing
     queued for them to read."""
+    import battery
     out = []
     for name, sess in snap["sessions"].items():
         u = snap["units"].get(sess.get("unit") or "")
         if (not u or u.get("session") != name or sess.get("state") != "idle" or u["status"] not in cl.WAITING
-                or not cl.session_live(sess) or not sess.get("session_id") or _pending_for(snap, u["id"])):
+                or not cl.session_live(sess) or not sess.get("session_id")):
+            continue
+        stopping = battery.holds(snap) and battery.waits_on(u)  # what is queued is read after the stop
+        if battery.busy(snap, u["id"]) if stopping else _pending_for(snap, u["id"]):
             continue
         src = wake_source(snap, u)
         if src:
@@ -994,7 +1000,7 @@ def park(uid, name, src):
 # feedback_records).
 WAKE_IIDS = {"apr-": "owner approval answered", "rel-": "release done gate passed",
              "cfl-": "PR conflicts with its base", "adr-": "review feedback on its PR",
-             "rrv-": "PR changed after the owner's review"}
+             "rrv-": "PR changed after the owner's review", "bat-": "the battery stop is over"}
 
 
 def approval_wake(u):

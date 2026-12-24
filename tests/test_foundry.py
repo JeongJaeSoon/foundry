@@ -52,6 +52,7 @@ def _check_real_home():
 
 atexit.register(_check_real_home)
 FAKE_GH = f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_gh.py')}"
+os.environ.update(FOUNDRY_BATTERY_FAKE="{}", FOUNDRY_CAFFEINATE="true")  # never this machine's battery
 os.environ["FOUNDRY_GH"] = FAKE_GH  # in-process calls too (factory.repo_has_tags): never the real gh
 
 
@@ -68,7 +69,8 @@ class Base(unittest.TestCase):
                     "FOUNDRY_MCP_FAKE": json.dumps({"connected": ["plugin_acme_acme-atlassian",
                                                                   "plugin_acme_acme-datadog"]}),
                     "FOUNDRY_PRESSURE_FAKE": json.dumps({"disk_free_gb": {"/": 500}, "mem_free_pct": 50,
-                                                         "load_per_cpu": 0.1})}
+                                                         "load_per_cpu": 0.1}),
+                    "FOUNDRY_BATTERY_FAKE": "{}", "FOUNDRY_CAFFEINATE": "true"}
         # A run from inside a lead session inherits its role and unit; tests that need them set them (start_lead).
         for k in ("FOUNDRY_SESSION", "FOUNDRY_ROLE", "FOUNDRY_UNIT"):
             self.env.pop(k, None)

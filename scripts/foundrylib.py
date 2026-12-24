@@ -282,9 +282,9 @@ def rebuild():
 #   post_tool_use(inp, snap, ctx)
 #   board(snap, model)                         adds its sections to the board model
 # ctx = {"caller": role, "unit": unit id or None, "tool": name, "input": tool_input}
-MODULES = ("launcher", "approve", "sweep", "prefs", "graph", "decide", "gitpolicy", "intake", "triage",
+MODULES = ("launcher", "battery", "approve", "sweep", "prefs", "graph", "decide", "cards", "gitpolicy", "intake", "triage",
            "sync", "factory", "watchers", "release", "review", "hands", "outbox", "glyphs", "aging", "report", "firstrun",
-           "projects", "externals")
+           "projects", "externals", "goals", "maintenance", "risk")
 _MODS = None
 
 
@@ -472,6 +472,8 @@ def _apply(s, r):
             d["refs"] = sorted(set(d.get("refs") or []) | set(r["refs"]))
         if r.get("options"):
             d["options"] = r["options"]
+        if r.get("urgent"):
+            d["urgent"] = r["urgent"]
         if r.get("unit"):
             _unit(s, r["unit"])["status"] = "waiting_owner"
     elif op == "decision.answer":
@@ -840,6 +842,11 @@ def holds_slot(snap, sess, at=None):
 
 def slot_holders(snap, at=None):
     return [n for n, x in (snap.get("sessions") or {}).items() if holds_slot(snap, x, at)]
+
+
+def unit_worktrees(u):
+    """Every checkout of a unit: the one its session runs in, then those added by `foundry unit worktree`."""
+    return [w for w in [(u or {}).get("worktree") or {}, *((u or {}).get("worktrees") or [])] if w.get("path")]
 
 
 def lead_live(snap, u):

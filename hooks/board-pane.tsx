@@ -80,6 +80,7 @@ export const PANE_KO = {
   label_blocked: '막힌 것',
   label_caution: '주의',
   label_chain: '연결',
+  label_goal: '목표',
   label_held: '보류',
   label_session: '세션',
   label_status: '상태',
@@ -759,6 +760,7 @@ function bandPills(m: BoardModel, pc = false): Pill[] {
   const out: Pill[] = []
   if (m.halts?.length) out.push({ key: 'andon', text: `ANDON ${m.halts.length}`, tone: 'alarm' })
   if (m.foreman_down) out.push({ key: 'foreman', text: 'foreman down', tone: 'alarm' })
+  if (m.battery?.hold && m.battery.text) out.push({ key: 'battery', text: m.battery.text, tone: 'alarm' })
   if (m.agent_rm_failed) out.push({ key: 'agent-rm-failed', text: t('pill_agent_rm_failed', { n: m.agent_rm_failed }), tone: 'others' })
   if (m.stale_foremen) out.push({ key: 'stale-foremen', text: t(m.stale_foremen_failed ? 'pill_stale_foremen_failed' : 'pill_stale_foremen', { n: m.stale_foremen }), tone: 'others' })
   const stalled = m.sections.flatMap(s => s.rows).filter(r => r.stall).length
@@ -1252,6 +1254,10 @@ async function drawPane($: EngineInterface, e: any) {
     const facts: [string, TCell][] = [
       [t('label_status'), [[{ t: sum.line, bold: true, color: STATUS_COLOR[row.status] }]]],
       ...(waitLines.length ? [[t('label_wait'), waitLines.flat()] as [string, TCell]] : []),
+      ...(row.goal ? [[t('label_goal'), [
+        [{ t: `${row.goal.text ?? '-'} · ${row.goal.line}`, bold: true }],
+        ...row.goal.finish.map(f => [{ t: `${f.met ? '✓' : '○'} ${f.text}`, dim: f.met }]),
+      ]] as [string, TCell]] : []),
       ...(sum.blocked.length ? [[t('label_blocked'), [[{ t: sum.blocked.join(' / '), color: 'warning' }]]] as [string, TCell]] : []),
       ['repo', reposOf(row).length ? gitIcon(glyphs, 'repo') + reposOf(row).join(', ') : '-'],
       [t('label_ticket'), v.tracker ?? '-'],
@@ -1614,10 +1620,11 @@ async function drawPane($: EngineInterface, e: any) {
       k => { const o = (d.options ?? []).find(x => x.key === k); return o && pickAsk($, d.key, o.key, o.answer) },
       reposOf(rows.find(r => r.id === d.unit) ?? ({} as BoardRow))[0], `/foundry decide answer ${d.key} "…"`)
   // 결정 필요: cards then asks, one bordered table; ⏎ on a row opens it under the table.
+  const withAsk = (when: string | null | undefined, q: string) => (when ? `[${when}] ${q}` : q)
   const decItems = [
     ...(model.cards ?? []).filter(c => repo === 'all' || !c.repo || c.repo === repo)
-      .map(c => ({ id: c.id, unit: c.unit, q: c.headline ?? c.question ?? '', question: c.brief?.question ?? c.question, ts: c.opened, detail: (q?: boolean) => cardDetail(c, q) })),
-    ...(model.asks ?? []).map(d => ({ id: d.key, unit: d.unit, q: d.headline ?? d.question, question: d.brief?.question ?? d.question, ts: d.asked, detail: (q?: boolean) => askDetail(d, q) })),
+      .map(c => ({ id: c.id, unit: c.unit, q: withAsk(c.ask_text, c.headline ?? c.question ?? ''), question: c.brief?.question ?? c.question, ts: c.opened, detail: (q?: boolean) => cardDetail(c, q) })),
+    ...(model.asks ?? []).map(d => ({ id: d.key, unit: d.unit, q: withAsk(d.ask_text, d.headline ?? d.question), question: d.brief?.question ?? d.question, ts: d.asked, detail: (q?: boolean) => askDetail(d, q) })),
   ]
   const decOpen = decItems.find(x => x.id === cardSel)
   // The request: the tool, then the summary unless the summary already names the tool.
