@@ -162,7 +162,8 @@
   },
   "github": {
    "labels": [],
-   "footer": ""
+   "footer": "",
+   "unsigned_repos": []
   },
   "comment_footer": "🤖 Generated with Claude Code",
   "languages": {

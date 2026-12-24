@@ -142,6 +142,9 @@ def validate(p):
     gh = sy.get("github") if isinstance(sy.get("github"), dict) else {}
     if "labels" in gh and not (isinstance(gh["labels"], list) and all(isinstance(x, str) and x.strip() for x in gh["labels"])):
         errs.append("sync.github.labels: a list of label names foundry adds to the issues it comments on")
+    if "unsigned_repos" in gh and not (isinstance(gh["unsigned_repos"], list)
+                                       and all(isinstance(x, str) and x.strip() for x in gh["unsigned_repos"])):
+        errs.append("sync.github.unsigned_repos: a list of owner/repo globs whose GitHub texts the hook leaves unsigned")
     rl = p.get("release") if isinstance(p.get("release"), dict) else {}
     for e in rl.get("batch_repos") or [] if isinstance(rl.get("batch_repos"), list) else []:
         if not (isinstance(e, dict) and e.get("repo")):

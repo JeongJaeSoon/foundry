@@ -166,15 +166,16 @@ def strip_footer(text, foot=None):
     return "\n".join(lines[:-1]).rstrip() if lines and lines[-1].strip() == foot else (text or "")
 
 
-def with_footer(tool_input, foot=None):
-    """The input with a blank line and prefs slack.footer appended to a top-level message that lacks it (passed to
-    Claude Code as the PreToolUse updatedInput), or None when nothing changes: a thread reply, or the footer there."""
+def with_footer(tool_input, foot=None, draft=False):
+    """The input with a blank line and prefs slack.footer appended to a message or thread reply that does not end with
+    it (passed to Claude Code as the PreToolUse updatedInput), or None when nothing changes. A reply draft stays as it
+    is: the owner sends it as his own words."""
     key = "message" if "message" in tool_input else "text" if "text" in tool_input else None
-    if not key or tool_input.get("thread_ts") or not isinstance(tool_input[key], str):
+    if not key or (draft and tool_input.get("thread_ts")) or not isinstance(tool_input[key], str):
         return None
     foot = foot or _footer()
     text = tool_input[key].rstrip()
-    if text.split("\n")[-1].strip() == foot:
+    if text == foot or text.endswith(("\n" + foot, " " + foot)):  # on its own line, or after the last words
         return None
     return {**tool_input, key: f"{text}\n\n{foot}"}
 

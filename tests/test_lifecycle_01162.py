@@ -144,7 +144,7 @@ class Feedback(tf.Base):
                       "push", "Reply on each thread in ja", "Resolve only the threads your push really fixed",
                       "Re-request review from bob", "--add-reviewer", "foundry wait add alpha --kind pr-review"):
             self.assertIn(words, note["text"])
-        self.assertIn("ending with a blank line and `", note["text"])  # the comment footer
+        self.assertNotIn("blank line", note["text"])  # the hook signs the reply (0.1.197)
         for words in THREAD_COMMANDS:
             self.assertIn(words, note["text"])
         self.assertTrue(any("lead woken to address it" in x for x in lines), lines)

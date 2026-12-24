@@ -1,5 +1,5 @@
-"""0.1.89: Jira and GitHub tracker comments get prefs sync.comment_footer from the hook too: a new Jira comment through
-updatedInput, a `gh issue|pr comment --body-file /tmp/foundry-<batch>.md` by appending to that file. The sync items and
+"""0.1.89: Jira and GitHub tracker comments get prefs sync.comment_footer from the hook too, through updatedInput (since
+0.1.197 a gh body file is signed as a temporary copy: tests/test_github_signature_01197.py). The sync items and
 the dispatcher no longer mention it for them (Linear keeps the item footer: no hook sees its tool)."""
 
 import json
@@ -29,18 +29,19 @@ class TrackerFooter(tf.Base):
         out = self.pre(JIRA, {"cloudId": "c", "issueIdOrKey": "PROJ-1", "commentId": "9", "commentBody": "edit"})
         self.assertEqual(out["hookSpecificOutput"]["updatedInput"]["commentBody"], f"edit\n\n{FOOT}")  # 0.1.179
 
-    def test_a_gh_comment_body_file_is_signed_before_gh_reads_it(self):
+    def test_a_gh_comment_reads_a_signed_copy_of_its_body_file(self):
         path = "/tmp/foundry-sb-test0189.md"
         try:
             with open(path, "w") as f:
                 f.write("- step one\n")
             cmd = f"gh issue comment 7 -R o/r --body-file {path}"
             self.env["FOUNDRY_ROLE"] = "foreman"
-            for _ in range(2):  # twice: still one footer
-                out = self.pre("Bash", {"command": cmd})
-                self.assertFalse(self.denied(out), out)
-            with open(path) as f:
+            new = self.pre("Bash", {"command": cmd})["hookSpecificOutput"]["updatedInput"]["command"]
+            with open(new.split()[-1]) as f:
                 self.assertEqual(f.read(), f"- step one\n\n{FOOT}\n")
+            with open(path) as f:
+                self.assertEqual(f.read(), "- step one\n")
+            self.assertIsNone(self.pre("Bash", {"command": new}))  # signed already: still one footer
         finally:
             os.remove(path)
 
