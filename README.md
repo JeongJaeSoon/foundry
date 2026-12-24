@@ -102,6 +102,10 @@ defaults carry no people, organization or service values; set yours:
   outward comments per tracker.
 - Reviewers and Slack: `review.people` (GitHub login, Slack id, alias), `review.channel`, `review.repos` (reviewer
   pools per repo glob), `slack.footer`.
+- Comment signatures: the hook ends tracker comments with `sync.comment_footer`. `sync.github.footer` replaces it on
+  GitHub (one line of markdown, so an image works), `sync.jira.footer` in markdown Jira and Confluence comments, and
+  `sync.jira.footer_html` in HTML ones (inline HTML, where a custom emoji can be written). Empty by default; a comment
+  that already ends with any of them gets no second one.
 - `review.settled_emoji` (`{"merged": "", "closed": ""}`, off while empty): emoji names the dispatcher reacts with on a
   sent review ask once every PR in that message is merged or closed (both when mixed), once per message, with its next
   outbox or sync batch. Names are your workspace's, e.g. `foundry prefs set review.settled_emoji.merged tada`.

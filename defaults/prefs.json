@@ -156,10 +156,13 @@
   "jira": {
    "project": "",
    "scope": "tracked work",
-   "site": "your Atlassian site"
+   "site": "your Atlassian site",
+   "footer": "",
+   "footer_html": ""
   },
   "github": {
-   "labels": []
+   "labels": [],
+   "footer": ""
   },
   "comment_footer": "🤖 Generated with Claude Code",
   "languages": {

@@ -393,12 +393,17 @@ def pre_tool_use(inp):
         return None
 
     if JIRA_COMMENT_RE.match(tool):
-        foot = tracker_footer()
-        body = ti.get("commentBody")
-        if isinstance(body, str) and ti.get("contentFormat") != "html" \
-                and body.rstrip().split("\n")[-1].strip() != foot:
+        body = signed_comment(ti.get("commentBody"), ti.get("contentFormat"))
+        if body:
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {**ti, "commentBody": body}}})
+        return None
+
+    if CONFLUENCE_COMMENT_RE.match(tool):
+        b = ti.get("body") if isinstance(ti.get("body"), dict) else {}
+        value = signed_comment(b.get("value"), b.get("format"))
+        if value and len(value) <= CONFLUENCE_COMMENT_MAX:
             out({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                        "updatedInput": {**ti, "commentBody": f"{body.rstrip()}\n\n{foot}"}}})
+                                        "updatedInput": {**ti, "body": {**b, "value": value}}}})
         return None
 
     if sg.is_slack_draft(tool):
@@ -440,18 +445,25 @@ def pre_tool_use(inp):
 
 
 JIRA_COMMENT_RE = re.compile(r"^mcp__.+__addOrEditJiraIssueComment$")
+CONFLUENCE_COMMENT_RE = re.compile(r"^mcp__.+__(create|update)ConfluenceComment$")
+CONFLUENCE_COMMENT_MAX = 4096  # the tool refuses a longer value: an unsigned comment beats a refused one
 GH_COMMENT_RE = re.compile(r"^gh (issue|pr) comment\b")
 BODY_FILE_RE = re.compile(r"^/tmp/foundry-[\w.-]+\.md$")
 
 
-def tracker_footer():
+def signed_comment(body, fmt):
+    """A Jira or Confluence comment body with its signature (sync.sign), or None when nothing changes. A blank body is
+    left alone: Jira takes one to post media only."""
     import sync
-    return sync.footer(sync._prefs())
+    if not isinstance(body, str) or not body.strip():
+        return None
+    return sync.sign(body, sync._prefs(), "jira", fmt == "html")
 
 
 def sign_body_file(cmd):
     """A new tracker comment from a body file foundry names (/tmp/foundry-<batch>.md): the file gets a blank line
-    and prefs sync.comment_footer appended when it does not end with it, right before gh reads it."""
+    and prefs sync.github.footer (else sync.comment_footer) appended when it has no signature, right before gh reads
+    it."""
     try:
         argv = shlex.split(cmd)
     except ValueError:
@@ -461,12 +473,12 @@ def sign_body_file(cmd):
     path = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--body-file", "-F")), None)
     if not path or not BODY_FILE_RE.match(path) or not os.path.isfile(path):
         return
-    foot = tracker_footer()
+    import sync
     with open(path, encoding="utf-8") as f:
-        body = f.read().rstrip()
-    if body.split("\n")[-1].strip() != foot:
+        body = sync.sign(f.read(), sync._prefs(), "github")
+    if body:
         with open(path, "w", encoding="utf-8") as f:
-            f.write(f"{body}\n\n{foot}\n")
+            f.write(body + "\n")
 
 
 def signed(ti):

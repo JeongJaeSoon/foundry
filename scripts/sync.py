@@ -8,6 +8,7 @@ Repeated failures on a target raise one owner to-do to reconnect the MCP server,
 """
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -89,8 +90,17 @@ NO_PROJECT_RULE = ("This unit has no Jira ticket and prefs sync.jira.project is 
                    "or created: close with `sync done <batch> --ticket-status 'no ticket'`.")
 
 
+JIRA_HTML_RULE = ("Write the comment in HTML (`contentFormat: html`; `<p>`, `<ul><li>`, `<a href>`, `<code>`, with `&`, `<` "
+                  "and `>` in the text escaped) and add no signature: the hook appends it, and it only shows as meant "
+                  "in HTML.")
+
+
 def instructions(target, p):
-    return INSTRUCTIONS[target].format(**_jira(p)) if target == "jira" else INSTRUCTIONS[target]
+    if target != "jira":
+        return INSTRUCTIONS[target]
+    own = ((p.get("sync") or {}).get("jira") or {}).get("footer_html")
+    rule = " " + JIRA_HTML_RULE if isinstance(own, str) and own.strip() else ""
+    return INSTRUCTIONS[target].format(**_jira(p)) + rule
 
 
 INSTRUCTIONS = {
@@ -426,10 +436,40 @@ def _drainable(x, snap, t, retry):
     return b.get("state") != "open" or _minutes(t, cl.parse_ts(b.get("ts")) or t) >= retry
 
 
-def footer(p):
-    """prefs sync.comment_footer, else the owner's global rule; a blank or non-string value falls back."""
-    f = (p.get("sync") or {}).get("comment_footer")
-    return f.strip() if isinstance(f, str) and f.strip() else DEFAULT_FOOTER
+def footer(p, target=None):
+    """prefs sync.<target>.footer (github, or jira for Jira and Confluence markdown), else sync.comment_footer, else
+    the owner's global rule; a blank or non-string value falls back."""
+    sy = p.get("sync") or {}
+    own = sy.get(target) if target else None
+    for f in (own.get("footer") if isinstance(own, dict) else None, sy.get("comment_footer")):
+        if isinstance(f, str) and f.strip():
+            return f.strip()
+    return DEFAULT_FOOTER
+
+
+def footer_html(p):
+    """The signature of an HTML Jira or Confluence comment: prefs sync.jira.footer_html, else the text one escaped."""
+    j = (p.get("sync") or {}).get("jira")
+    f = j.get("footer_html") if isinstance(j, dict) else None
+    return f.strip() if isinstance(f, str) and f.strip() else html.escape(footer(p, "jira"), quote=False)
+
+
+BLOCK_TAG_RE = re.compile(r"</?(?:p|div|br|li|ul|ol|h[1-6]|table|tr|td|th|blockquote|pre|figure)\b[^>]*>", re.I)
+
+
+def _last_line(body, is_html):
+    if is_html:
+        body = html.unescape(re.sub(r"<[^>]+>", "", BLOCK_TAG_RE.sub("\n", body)))
+    return body.rstrip().split("\n")[-1].strip()
+
+
+def sign(body, p, target, is_html=False):
+    """The comment with its target's signature after a blank line (HTML: in its own paragraph), or None when it
+    already ends with a signature in any configured form."""
+    forms = {footer(p), footer(p, "github"), footer(p, "jira"), _last_line(footer_html(p), True)}
+    if _last_line(body, is_html) in forms:
+        return None
+    return f"{body.rstrip()}<p>{footer_html(p)}</p>" if is_html else f"{body.rstrip()}\n\n{footer(p, target)}"
 
 
 def language(target, p):

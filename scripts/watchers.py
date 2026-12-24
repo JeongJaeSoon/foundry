@@ -30,7 +30,8 @@ import prefs  # noqa: E402
 import roles  # noqa: E402
 import views  # noqa: E402
 
-KINDS = ("github", "sessions", "pressure", "sync", "stalls")
+# The order of a pass: pressure first, so a new stream reads the battery before anything slow or a launch.
+KINDS = ("pressure", "github", "sessions", "sync", "stalls")
 DEFAULT_INTERVAL = {"github": 120, "sessions": 120, "sync": 300, "stalls": 60}
 ALL = "all"
 ALL_HELD = (*KINDS, "events-wait")  # what an `all` stream claims beside `all` itself
@@ -700,6 +701,8 @@ def danger_line(rows, reasons, claimed):
 def cycle_pressure(now, p, quiet=False, claimed=False):
     """Journal the level when it changes. A per-kind stream prints each change; the `all` stream logs it and prints
     only danger_line."""
+    import battery
+    more, said = battery.cycle(p)  # before the sample: docker may take half a minute to answer
     s = sample()
     level, reasons = band(s, p["pressure"])
     rows = write_metric({"ts": cl.iso(now), **s, "level": level}, now, p["pressure"]["keep_hours"])
@@ -710,8 +713,6 @@ def cycle_pressure(now, p, quiet=False, claimed=False):
         lines = [Info(line) if quiet else line]
     if quiet:
         lines += [x for x in [danger_line(rows, reasons, claimed)] if x]
-    import battery
-    more, said = battery.cycle(p)
     if claimed:
         battery.keep_awake(cl.load(), p)
     lines += [Info(x) for x in said]
@@ -981,7 +982,7 @@ def feedback_records(snap, uid, ref, pr, p):
                   f"re-reviewed, `foundry review reviewed {uid} {ref} --head <headRefOid>` (`gh pr view {num} -R "
                   f"{repo} --json headRefOid`), then `gh pr review {num} -R {repo} --approve --body-file "
                   f".foundry-{uid}/approve.md` with a short body in {lang} ending with a blank line and "
-                  f"`{sync.footer(p)}`. The gate lets it through only while that head is the PR's head, every thread "
+                  f"`{sync.footer(p, 'github')}`. The gate lets it through only while that head is the PR's head, every thread "
                   "the owner started is resolved and the PR is open and not a draft; an answer from before this wake "
                   "no longer covers an approve. "
                   if rv.get("auto_rereview_approve", True) is not False else
@@ -1032,7 +1033,7 @@ def feedback_records(snap, uid, ref, pr, p):
            f"(prefs review.auto_address_own_prs). Read every unresolved review thread and review body (`gh pr view "
            f"{num} -R {repo} --comments`, and the threads below). For each comment: fix it in "
            "the unit worktree, or answer it with evidence (code, a test run, docs) when no change is right. Run the "
-           f"tests and push. Reply on each thread in {lang}, ending with a blank line and `{sync.footer(p)}`. Resolve "
+           f"tests and push. Reply on each thread in {lang}, ending with a blank line and `{sync.footer(p, 'github')}`. Resolve "
            "only the threads your push really fixed. Re-request review from "
            + (", ".join(cr) if cr else "the reviewers who asked for changes, if any")
            + f" (`gh pr edit {num} -R {repo} --add-reviewer <login> --add-assignee <login>`), then "
