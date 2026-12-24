@@ -90,8 +90,17 @@ NO_PROJECT_RULE = ("This unit has no Jira ticket and prefs sync.jira.project is 
                    "or created: close with `sync done <batch> --ticket-status 'no ticket'`.")
 
 
+JIRA_HTML_RULE = ("Write the comment in HTML (`contentFormat: html`; `<p>`, `<ul><li>`, `<a href>`, `<code>`, with `&`, `<` "
+                  "and `>` in the text escaped) and add no signature: the hook appends it, and it only shows as meant "
+                  "in HTML.")
+
+
 def instructions(target, p):
-    return INSTRUCTIONS[target].format(**_jira(p)) if target == "jira" else INSTRUCTIONS[target]
+    if target != "jira":
+        return INSTRUCTIONS[target]
+    own = ((p.get("sync") or {}).get("jira") or {}).get("footer_html")
+    rule = " " + JIRA_HTML_RULE if isinstance(own, str) and own.strip() else ""
+    return INSTRUCTIONS[target].format(**_jira(p)) + rule
 
 
 INSTRUCTIONS = {

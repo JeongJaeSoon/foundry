@@ -85,6 +85,13 @@ class Signatures(tf.Base):
         self.assertIsNone(self.page("markdown", "x" * 4090))  # over the tool's limit once signed
         self.assertIsNone(self.page("markdown", None))
 
+    def test_a_jira_item_asks_for_html_only_when_the_signature_needs_it(self):
+        base = prefs.defaults()
+        self.assertNotIn("contentFormat", sync.instructions("jira", base))
+        p = prefs.merge(base, {"sync": {"jira": {"footer_html": EMOJI}}})
+        self.assertIn("contentFormat: html", sync.instructions("jira", p))
+        self.assertNotIn("contentFormat", sync.instructions("linear", p))
+
     def test_the_defaults_are_neutral_and_validate(self):
         d = prefs.defaults()["sync"]
         self.assertEqual((d["github"]["footer"], d["jira"]["footer"], d["jira"]["footer_html"]), ("", "", ""))
