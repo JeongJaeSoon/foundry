@@ -43,7 +43,7 @@ WHO_KO = Labels({"foundry": "who_foundry", "reviewer": "reviewer", "owner": "who
 PR_STATE_KO = Labels({"draft": "draft", "review": "review_wait", "changes": "changes_requested",
                       "approved": "approved_ci_wait", "merge-wait": "merge_wait", "release-wait": "release_wait"})
 WAIT_KO = Labels({"pr-review": "review", "pr-merge": "merge", "ci": "ci", "jira": "jira", "time": "time",
-                  "team": "other_team", "deploy-window": "deploy_window"})
+                  "team": "other_team", "deploy-window": "deploy_window", "battery": "battery"})
 CI_KO = Labels({"review_gate": "ci_review_gate", "needs_approval": "ci_review_gate",
                 "workflow_approval": "ci_workflow_approval"})
 STATUS_KO = Labels({s: k.split(".", 1)[1] for s, k in i18n.STATUS_KEYS.items()}, ns="board")
@@ -790,7 +790,8 @@ def unit_view(snap, r, t):
                  "review": p.get("review"), "merge_state": p.get("merge_state"),
                  "gh": gh_state(None, p.get("state"), p.get("isDraft")), "gh_review": gh_review(p.get("review")),
                  "reviewers": p.get("reviewers") or [],
-                 "pick": ((u.get("review_picks") or {}).get(f"{p.get('repo')}#{p.get('number')}") or {}).get("reason")}
+                 "pick": _tr("low_risk_merged", classes=", ".join(p["low_risk"])) if p.get("low_risk") else
+                 ((u.get("review_picks") or {}).get(f"{p.get('repo')}#{p.get('number')}") or {}).get("reason")}
                 for p in prs],
         "waits": wv, "approvals": av, "owner_todos": todos, "dispatcher": disp, "timeline": timeline,
         "decisions": decs, "closed": closed,

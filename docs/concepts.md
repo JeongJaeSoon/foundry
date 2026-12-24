@@ -65,6 +65,14 @@ release unit or a released PR, else Done; a cancelled unit is Cancelled. Release
 the archive view (`foundry board --archived`) on `foundry board archive` or after prefs `board.archive_days`; nothing
 is deleted.
 
+### One unit, one goal
+
+A unit is a goal with finish lines (`foundry unit new --goal ... --finish ...`), not a ticket or a PR. Its lead opens as
+many PRs as the goal takes, in as many repos (`foundry unit worktree <id> --repo <name>` adds a checkout), and works on
+until every finish line has recorded evidence (`foundry unit goal <id> --met <n> --evidence ...`); done is refused before
+that, and still wants a merged PR or a verify as evidence. A lead may add a finish line, never drop one. A child unit is
+for a part that needs its own lead at the same time. Units made without a goal work as before.
+
 ## 4. Permission tiers
 
 Unattended sessions run in auto mode. The auto mode classifier sees every call first, and its denial is final.
@@ -86,6 +94,31 @@ Owner-only (tier 3; neither the foreman nor `foundry:advisor` answers for the ow
 The foreman's answers go into the ledger, so the next identical request ends at tier 1. A guard that reacted
 to wording rather than danger is a false positive: proceed once with a permitted tool, record it, and fix the
 pattern separately. Classifier denials are never false positives.
+
+### The low-risk class
+
+A PR that policy keeps for the owner (prefs `merge.owner_repos`, `merge.owner_paths`) may merge without his order when
+code has read its diff and found nothing in it for him to decide. It is off until the owner sets
+`merge.low_risk.enabled`; `merge` prefs are his alone. `foundry risk check <owner/repo#n>` judges the PR from git, and
+`foundry risk rules` prints the lists as the code applies them.
+
+| Class | A changed file is low risk when |
+| --- | --- |
+| docs | it is Markdown, reStructuredText or AsciiDoc, or an image under `docs/`, added or modified; never a file agents read as instructions |
+| comment | Python with the same syntax tree, or YAML where only whole comment lines differ; never a comment a tool acts on |
+| dev | it is YAML under `merge.low_risk.dev_paths`, only values of existing keys change, and none of those keys is sensitive |
+| render | it is a production file, and the owner's `merge.low_risk.render` command prints the same before and after |
+
+Every file must fall in a class. Never low risk: a path that names secrets, logins, IAM, network, security or audit, CI and
+repository rules, a removed, renamed, binary or mode-changed file, and anything the code cannot read with certainty. The
+merge hook takes a verdict only for the same head, merge base and rules, and still wants an approving review, green
+checks and a CLEAN state. Example:
+
+```json
+{"merge": {"low_risk": {"enabled": true,
+  "dev_paths": [{"repo": "my-org/deploy", "paths": ["apps/*/dev/*"]}],
+  "render": [{"repo": "my-org/deploy", "paths": ["apps/*/production/*"], "cmd": ["kustomize", "build", "{dir}"]}]}}}
+```
 
 ## 5. Housekeeping: watch, judge, execute
 
@@ -133,6 +166,23 @@ the mod API (pane, band, toasts, `/foundry`, `agent.spawn`), and hooks. Not used
 services, heartbeat crons or `/loop`, cloud routines (they cannot reach local worktrees), and agent teams (a lead must
 outlive whoever started it).
 
+### Low battery
+
+On battery and below prefs `battery.stop_pct` (30) foundry stops: nothing is launched or resumed, a running lead is told
+to finish the step it is in, record a checkpoint and stop, and the owner gets one notice. A lead that holds an Argo lock,
+watches a check or has hands running is not stopped in the middle. Work goes on again on mains power or at
+`battery.resume_pct` (40). Pulling the cord alone stops nothing.
+
+While leads work and no stop holds, foundry keeps the Mac from going to sleep on its own (`caffeinate -i`, prefs
+`battery.keep_awake`). **Closing the lid still puts it to sleep**, and nothing runs until it is opened again.
+
+### Weekly maintenance
+
+Prefs `maintenance.repos` (empty by default) names registered repos, the most important first. Every Monday at 10:00
+(`maintenance.cron`) `foundry maintenance run` queues at most one goal unit per repo and week that looks for dead code,
+flaky tests, outdated docs and slow CI (`maintenance.tasks`), in small PRs. Finding nothing is a fine result. Nothing is
+queued while a battery stop holds; `maintenance.enabled` false turns it off.
+
 ## 8. The board
 
 The board is a side pane (`/foundry-board`) that reads `board.py json` every 30 seconds, plus `foundry board` in text
@@ -144,6 +194,16 @@ units to start, escalations, stall and sync markers, the PR inventory, PC load, 
 detail (facts, decisions, hands, dependency chain). Every button runs a `foundry … --by owner` command; the pane
 writes nothing itself. A band above the prompt shows counts as pills (ANDON first, zeros hidden). See
 [snapshots.md](snapshots.md).
+
+A unit's row and detail show its goal, the finish lines met and all its PRs; a battery stop is on the first line.
+
+### When cards are asked
+
+The board shows every open card at once. The foreman asks in chat in batches: urgent cards right away, the others at
+prefs `cards.times` (11:00 and 16:00) on `cards.days` (weekdays); a waiting card shows its ask time on the board. Urgent
+means an incident, an answer that is useless tomorrow, or a unit with nothing else left to do (`--urgent
+incident|today|blocks`). A card whose PR loses an approval while it waits becomes urgent by itself. `cards.batch` false
+asks every card at once, as before.
 
 ## 9. Dependencies between units
 

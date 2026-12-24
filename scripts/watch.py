@@ -52,6 +52,9 @@ def known_apps(snap=None):
 
 def wait_problem(kind, ref, until, apps=None):
     """Why no watcher would ever resolve this wait, or None."""
+    if kind == "battery":  # the pressure cycle clears it when the stop ends
+        import battery
+        return None if battery.holds(cl.load()) else battery.wait_problem()
     if kind == "approval":
         return None if re.fullmatch(r"ap-[\w-]+", ref or "") else f"--kind approval needs --ref ap-<id> (got {ref!r})"
     if kind in PR_WAITS:

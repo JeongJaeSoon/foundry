@@ -268,7 +268,10 @@ def _unit_item(snap, m, u, r, group, prs, now):
     keep = {"fixing": ("changes", "review"), "review": ("review",), "deploy": RELEASE_STATES}.get(h)
     shown = [p for p in prs if not keep or p["state"] in keep]
     title = plain_title((r or {}).get("title") or u.get("title"), u.get("repo")) or u["id"]
-    return h, _row("unit", u["id"], u["id"], title, *st, now, _refs(snap, u["id"], shown))
+    row = _row("unit", u["id"], u["id"], title, *st, now, _refs(snap, u["id"], shown))
+    if (r or {}).get("goal"):
+        row["goal"] = r["goal"]["line"]
+    return h, row
 
 
 def items(snap, m):
@@ -298,7 +301,8 @@ def items(snap, m):
         q = views.gist(next((x for x in str(c.get("question") or "").splitlines() if x.strip()), c.get("headline")), 90)
         rec = c.get("recommended")
         out.append(("decide", _row("card" if c.get("id") else "ask", c.get("id") or c.get("key"), uid, q,
-                                   _tr("ps_recommended", pick=rec) if rec else _tr("ps_answer"), *owner,
+                                   " · ".join(x for x in (c.get("ask_text"), _tr("ps_recommended", pick=rec) if rec else None)
+                                              if x) or _tr("ps_answer"), *owner,
                                    c.get("opened") or c.get("asked"), now, links(uid)), home(uid)))
     todo_ts = {t.get("tid"): t.get("ts") for t in m.get("owner_todos") or []}
     for x in board.owner_items(m):
@@ -341,7 +345,8 @@ def _info(x):
     import views
     said = {_tr(k) for k in ("ps_answer", "ps_todo", "ps_check", "ps_approve", "ps_working", "ps_fixing", "ps_asked")}
     named = x["who"] == "reviewer" and x["who_ko"] != views.WHO_KO["reviewer"]
-    return " · ".join(([] if x["state"] in said else [x["state"]]) + ([x["who_ko"]] if named else []))
+    return " · ".join(([x["goal"]] if x.get("goal") else []) + ([] if x["state"] in said else [x["state"]])
+                      + ([x["who_ko"]] if named else []))
 
 
 def _groups(found):

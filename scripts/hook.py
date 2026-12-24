@@ -664,6 +664,9 @@ def lead_session_start(snap, unit, role):
     brief = intake.review_brief(snap, unit)
     if brief:
         ctx.append(brief)
+    import release
+    if release.is_release_unit(u):
+        ctx.append("[foundry] This is a release unit: read the foundry-release skill first.")
     if pending:
         ctx.append("Owner instructions queued for this unit since its last run (apply them now):")
         ctx += [f"- ({i['ts']}) {i['text']}" for i in pending]

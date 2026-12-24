@@ -134,7 +134,7 @@ class Text(unittest.TestCase):
     def test_docs_name_the_commands(self):
         with open(os.path.join(ROOT, "agents/foreman.md")) as f:
             self.assertIn("foundry release new", f.read())
-        with open(os.path.join(ROOT, "agents/line-lead.md")) as f:
+        with open(os.path.join(ROOT, "skills/foundry-release/SKILL.md")) as f:
             self.assertIn("foundry unit reviewed", f.read())
 
 

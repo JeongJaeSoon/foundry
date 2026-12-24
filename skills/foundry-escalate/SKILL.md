@@ -15,12 +15,14 @@ description: How a foundry lead, shop-boss or dispatcher asks the owner for a de
    - exit 0, `answered`: the owner already decided. Use the answer. Do not ask.
    - exit 3, `pending`: already asked. Do not ask again. Continue the unblocked work; if nothing else is left, checkpoint and report.
    - exit 10, `escalate`: new. Go on.
+   Cards reach the owner in batches (prefs `cards`: by default at 11:00 and 16:00 on weekdays); the board shows every card at once, with its ask time. Add `--urgent incident` (something is broken now), `today` (the answer is useless tomorrow) or `blocks` (everything left in the unit waits on it) only when that is true: it is asked at once. A card whose PR loses an approval while it waits becomes urgent by itself.
+   A merge the owner allowed as low risk needs no card: `foundry risk check <owner/repo#n>` says whether it is; the gate takes that answer only once he has switched the class on.
 3. Record it in the journal first, then message: `foundry unit report <unit> --text "[decision] <key>: <question, options, recommendation, what is blocked>"`, and `SendMessage(to: "foreman")` with the same text. The journal record is what reaches a foreman that is down.
 4. Keep going on everything the decision does not block. If only blocked work is left, checkpoint and let the session idle; the answer reaches you as a message (live session) or through the inbox at the next launch.
 
 ## Foreman side
 
-1. Relay the question to the owner in chat, once, with the key, in Korean, never with a shell command for the owner to type (merges go through the merge gate; an owner act is the board's [allow] or `/foundry approve allow <rid>`). Call `PushNotification` with a one-line summary (under 200 characters): `foundry: <unit> needs a decision: <short question>`. The board pane also toasts it.
+1. When it is due (the stream's `cards due` line; an urgent card is due at once), relay the question to the owner in chat, once, with the key, in Korean, never with a shell command for the owner to type (merges go through the merge gate; an owner act is the board's [allow] or `/foundry approve allow <rid>`). Several due cards go in one message with one `PushNotification` (under 200 characters): `foundry: <n> decisions: <short questions>`. The board pane also toasts it.
 2. When the owner answers: `foundry decision answer --key <key> --answer "<the answer>" --quote "<the owner's exact words>"` (the foreman's relay is refused without `--quote`). This also queues the answer in the unit's inbox.
 3. If the unit's session is live, SendMessage `lead-<unit>` the answer; otherwise it is applied at the next launch or resume.
 4. Never answer for the owner, and never re-ask a key `foundry decision list` shows as answered.

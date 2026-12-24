@@ -424,6 +424,9 @@ def next_units(snap, p=None, now=None):
         p = prefs.load()
     now = now or cl.now()
     ready = [u for u in queued_ready(snap) if has_repo(u)]
+    import battery
+    if battery.holds(snap):
+        return []
     rows = []
     for u in ready:
         down = len(chain(snap, u["id"])["down"])
@@ -652,8 +655,9 @@ def set_status(uid, status=None, by=None, note=None, priority=None, repo=None, q
             if open_kids:
                 return (f"refused: child unit(s) {', '.join(open_kids)} of the same ticket are still open; "
                         "done waits for them"), []
+            import goals
             import release
-            why = release.done_refusal(snap, u)
+            why = goals.done_refusal(u) or release.done_refusal(snap, u)
             if why:
                 return f"refused: {why}", []
         rec = {"id": uid, "status": status, "priority": priority, "note": note or (cl.RELAY_NOTE if relay else None),

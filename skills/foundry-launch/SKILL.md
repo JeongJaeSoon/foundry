@@ -11,15 +11,16 @@ description: How the foundry foreman creates a unit and launches its line-lead o
 
 1. Make sure it is new: `foundry unit find --text "<owner's words>" [--ticket PROJ-1] [--pr owner/repo#1] [--topic x]`. Any hit means feedback, not new work: use foundry-feedback.
 2. The repo must be in the registry (`foundry repo list`; add once with `foundry repo add <name> --path <local clone> --tracker jira|linear|github|none`; a tracker is refused unless prefs `trackers` lists it).
-3. Create the unit:
-   - project: `foundry unit new --title "<one short line in prefs language: what the work is, no id or repo>" --repo <name> [--ticket PROJ-123] [--pr owner/repo#n] [--topic <word>] [--tracker jira|linear|github|none]`.
+3. Create the unit, one per goal: its lead opens every PR the goal takes, in every repo it takes (`foundry unit worktree <id> --repo <other>` gives it a checkout there).
+   - project: `foundry unit new --title "<one short line in prefs language: what the work is, no id or repo>" --repo <name> --goal "<what is true when it is done>" --finish "<a check anyone can run>" [--finish ...] [--ticket PROJ-123] [--pr owner/repo#n] [--topic <word>] [--tracker jira|linear|github|none]`.
    - loose task in a repo: the repo's standing unit, created once with `foundry unit new --id repo-<name> --kind repo --repo <name> --title "<name> loose tasks"`; then `foundry inbox route --unit repo-<name> --text "<task>"`.
+   - a part that needs its own lead at the same time: a child, `--parent <id>`, or the same `--ticket` with another `--repo` (it becomes a child of the unit holding the ticket). The parent's done waits for its open children and its lead is woken when a child's PR merges or deploys. Never `--force` for this.
    `unit new` refuses a ticket or PR another unit already holds, and an `--id` that a settings path deny rule (such as `Edit(**/*token*)`) matches: use the id it suggests. An id made from the title leaves such words out, so read it from the output. A unit on a Jira repo without a ticket: have the dispatcher create one (assigned to the owner).
 4. `foundry unit launch <id>`. It:
    - refuses a unit whose session is still live (message or resume it instead);
-   - holds the launch (exit 6, `held`) while `max_concurrent` sessions (default 8) are live or the PC is under pressure — retry when a session ends or pressure clears;
+   - holds the launch (exit 6, `held`) while `max_concurrent` sessions (default 8) are live or the PC is under pressure or on low battery — retry when a session ends or the hold clears;
    - checks the MCP servers the unit's stages need (prefs `required_mcp`): one scoped to another project is added with `--mcp-config` (`mcp.added`), and none at all refuses the launch (exit 8) with an owner to-do;
-   - creates the worktree `~/work/wt/<repo>/<unit>` on branch `foundry/<unit>` (one unit = one worktree = one branch; it refuses a branch or path another unit holds);
+   - creates the worktree `~/work/wt/<repo>/<unit>` on branch `foundry/<unit>` (it refuses a branch or path another unit holds);
    - starts `claude --bg -n lead-<unit> --agent foundry:line-lead --model opus --effort medium --permission-mode auto --settings '{"env":{"FOUNDRY_ROLE":"line-lead","FOUNDRY_UNIT":"<unit>"}}' '/goal <unit recorded done or waiting, and reported; or stop after N turns>'` in the worktree (a shop-boss is `boss-<unit>` on Sonnet) and records the session in the journal. The lead's SessionStart hook hands it the unit's handoff and queued inbox.
 5. Queued units (`foundry next`) are launched the same way, in that order, whenever a slot is free (prefs `auto_launch`); no owner start order.
 6. Do not wait on it. Its reports land in the journal and reach the foreman as `event ...` lines on its stream. The owner can watch it with `claude attach lead-<unit>`.

@@ -170,9 +170,9 @@ def repo_by_path(path, snap=None, rs=None):
         if r.get("path") and _inside(path, r["path"]):
             return r
     for u in (snap or {}).get("units", {}).values():
-        w = u.get("worktree") or {}
-        if w.get("path") and _inside(path, w["path"]):
-            return repo_by_ref(w.get("repo") or u.get("repo"), rs)
+        for w in cl.unit_worktrees(u):
+            if _inside(path, w["path"]):
+                return repo_by_ref(w.get("repo") or u.get("repo"), rs)
     return None
 
 
@@ -211,7 +211,8 @@ def unit_branches(u):
     PR's second branch is the unit's too."""
     heads = [p.get("branch") for p in (u or {}).get("prs") or []
              if p.get("branch") and (p.get("state") or "OPEN").upper() == "OPEN"]
-    return list(dict.fromkeys([b for b in [unit_branch(u), *heads] if b]))
+    more = [current_branch(w["path"]) or w.get("branch") for w in (u or {}).get("worktrees") or []]
+    return list(dict.fromkeys([b for b in [unit_branch(u), *more, *heads] if b]))
 
 
 def _flag_value(args, name):
@@ -480,7 +481,7 @@ def commit_reason(u, argv, cwd):
     if not w.get("path"):
         return None
     d, _, args = git_parts(argv, cwd)
-    if d and _inside(d, w["path"]):
+    if d and any(_inside(d, x["path"]) for x in cl.unit_worktrees(u)):
         return None
     return f"commit only inside this unit's worktree {w['path']}: {_q(['git', '-C', w['path'], 'commit'] + args)}"
 
@@ -626,8 +627,14 @@ def gh_reason(snap, ctx, u, argv, cwd):
     mode = merge_mode(repo, mp)
     ordered = _owner_ordered(u, slug, num) or _prod_go(snap, u, slug, num) or bool(
         _unit_go(snap, u) and not deploy_pr_refusal(u, slug, num, mp))
-    if mode == "owner" and not ordered:
-        return (f"{name} merges are the owner's: ask on a decision card, in Korean, that the owner merge the PR on "
+    import risk
+    # What the owner would have to order may instead be low risk (prefs merge.low_risk, off by default): then it still
+    # needs an approving review, whatever is waived here, and a CLEAN state now rather than --auto.
+    why = None if ordered else risk.refusal(snap, repo, slug, num, sha, mp)
+    low = not ordered and why is None
+    hint = f"; {why}" if why else ""
+    if mode == "owner" and not ordered and not low:
+        return (f"{name} merges are the owner's{hint}: ask on a decision card, in Korean, that the owner merge the PR on "
                 "GitHub (its link, never a shell command for them to run) "
                 f"(or merge it after the foreman records the owner's explicit order: foundry unit order <unit> "
                 f"--pr {slug}#{num} --by foreman --quote \"<the owner's words>\")")
@@ -643,8 +650,8 @@ def gh_reason(snap, ctx, u, argv, cwd):
         return None
 
     waived = approval_waived(repo, mp, slug) or any(_same_sha(h, sha) for h in owner_order_heads(u, slug, num))
-    return merge_gate(slug, num, sha, "--auto" in rest, owner_paths(repo, mp), ordered, argv,
-                      argo_reason if rules else None, waived=waived)
+    return merge_gate(slug, num, sha, "--auto" in rest and not low, owner_paths(repo, mp), ordered or low, argv,
+                      argo_reason if rules else None, waived=waived and not low, hint=hint)
 
 
 def _flag_value(rest, flag):
@@ -1053,7 +1060,7 @@ def _settled_pr(slug, num, fields):
     return pr
 
 
-def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None, waived=False):
+def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None, waived=False, hint=""):
     """None when GitHub says the PR may merge now; else the reason. Fails closed when GitHub cannot be read.
     waived (the owner's allow-list or a head-pinned order): no approving review is needed, but the PR must be CLEAN
     even with --auto and every check green (none at all passes)."""
@@ -1095,7 +1102,7 @@ def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None
         hits = sorted({f.get("path") for f in pr.get("files") or [] if isinstance(f, dict)
                        and any(fnmatch.fnmatch(str(f.get("path") or ""), g) for g in prod_globs)})
         if hits:
-            return (f"{slug}#{num} touches production paths ({', '.join(hits[:3])}): it merges here once the owner's "
+            return (f"{slug}#{num} touches production paths ({', '.join(hits[:3])}){hint}: it merges here once the owner's "
                     "go is recorded: a `go` answer on the release unit's `<unit>:prod-deploy` card, or the foreman's "
                     f"`foundry unit order <unit> [--pr {slug}#{num}] --by foreman --quote \"<words>\"`. Until then it "
                     "is a wait; never hand the owner a merge line or a /foundry command")
@@ -1706,7 +1713,13 @@ def journal_records(inp, snap, ctx):
         if words == ["pr", "merge"] and "--auto" not in rest:
             url_repo, num = _pr_number(rest)
             repo = url_repo or _repo_name(snap, u, flag_repo, cwd)
-            return ([("pr.merged", {"unit": uid, "repo": repo, "number": num})]
+            rec = (snap.get("risk") or {}).get(f"{repo}#{num}".lower()) or {}
+            mp = _merge_prefs()
+            low = {"low_risk": sorted({f["class"] for f in rec.get("files") or []})} if (
+                rec.get("low") and (mp.get("low_risk") or {}).get("enabled") is True
+                and _same_sha(rec.get("head"), _flag_value(rest, "--match-head-commit"))
+                and not _owner_ordered(u, repo, num) and not _prod_go(snap, u, repo, num)) else {}
+            return ([("pr.merged", {"unit": uid, "repo": repo, "number": num, **low})]
                     + argo_lock_records(snap, uid, repo, num))
         return named
     return []
@@ -1783,6 +1796,8 @@ def _op_pr_merged(s, r, ts):
     for u in _units(s, r):
         p = _pr(u, r.get("repo"), r.get("number"))
         p.update({"state": "MERGED", "merged": ts})
+        if r.get("low_risk"):  # merged with no owner order: the unit's PR line says so
+            p["low_risk"] = r["low_risk"]
         u["updated"] = ts
 
 

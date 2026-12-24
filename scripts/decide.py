@@ -19,7 +19,7 @@ import graph  # noqa: E402
 
 STATE = {"cards": {}}
 FIELDS = ("id", "unit", "repo", "question", "context", "options", "recommended", "reason", "asked_by",
-          "deadline", "default", "key", "refs")
+          "deadline", "default", "key", "refs", "urgent")
 # What a card hinges on. Once every ref is settled the card is moot and foundry closes it (close_moot), never the
 # owner: pr:<owner/repo#n> merged, closed or dropped (`foundry pr drop`), approval:<rid> answered, unit:<id> done
 # or cancelled.
@@ -218,10 +218,12 @@ def open_card(**f):
     f["refs"] = parse_refs(f.get("refs")) or None
 
     def decide(snap):
+        import cards as cards_mod
         cards = snap.get("cards") or {}
         old = next((c for c in cards.values() if c.get("key") == f["key"]), None)
         if old:
-            return ("answered" if old["answer"] is not None else "pending", old), []
+            up = cards_mod.urgent_record(snap, old["id"], f.get("urgent")) if old["answer"] is None else None
+            return ("answered" if old["answer"] is not None else "pending", old), [up] if up else []
         why = settled_refusal(snap, f["refs"], "card")
         if why:
             raise ValueError(why.removeprefix("refused: "))
@@ -442,8 +444,13 @@ def owner_items(snap):
 
 def digest(owner_message=False):
     """The owner-question list, but only when it is news: its ids changed since the last list printed, or the
-    owner just wrote. Otherwise one line, so a no-event wake costs no list (prefs-free: the side file holds it)."""
-    items = owner_items(cl.load())
+    owner just wrote. Otherwise one line, so a no-event wake costs no list (the side file holds it). Cards still
+    waiting for their ask time (cards.timing) are left out and only named under `later`."""
+    import cards
+    snap = cl.load()
+    held = {cid: t["at"] for cid, c in cards.open_ones(snap) for t in [cards.timing(snap, c)] if not t["due"]}
+    items = [r for r in owner_items(snap) if r["kind"] not in ("card", "ask") or r["id"] not in held]
+    later = {"later": [{"id": k, "ask_at": v} for k, v in sorted(held.items(), key=lambda x: (x[1], x[0]))]} if held else {}
     h = hashlib.sha256(json.dumps(sorted((r["kind"], str(r["id"])) for r in items)).encode()).hexdigest()[:16]
     try:
         with open(cl.path(DIGEST)) as f:
@@ -453,9 +460,9 @@ def digest(owner_message=False):
     reason = "owner-message" if owner_message else ("changed" if last.get("hash") != h else None)
     if not reason:
         return {"changed": False, "count": len(items), "since": last.get("at"),
-                "line": f"owner list unchanged ({len(items)} open since {last.get('at')}): print nothing"}
+                "line": f"owner list unchanged ({len(items)} open since {last.get('at')}): print nothing", **later}
     cl.write_atomic(cl.path(DIGEST), json.dumps({"hash": h, "at": cl.iso()}))
-    return {"changed": True, "reason": reason, "count": len(items), "items": items}
+    return {"changed": True, "reason": reason, "count": len(items), "items": items, **later}
 
 
 def read_text(path, flag):
@@ -553,10 +560,12 @@ def cmd_decide(a):
             status, card = open_card(id=a.id, unit=a.unit, repo=a.repo, question=a.question, context=a.context,
                                      options=parse_options(a.option, a.option_json), recommended=a.recommend,
                                      reason=a.reason, asked_by=a.asked_by, deadline=a.deadline,
-                                     default=a.default, key=a.key, refs=a.ref)
+                                     default=a.default, key=a.key, refs=a.ref, urgent=a.urgent)
         except ValueError as e:
             return fail(f"refused: {e}")
-        return emit({"status": status, "card": card}) or 0
+        import cards
+        t = cards.timing(cl.load(), card)
+        return emit({"status": status, "card": card, "ask": t}) or 0
     if a.sub == "refs":
         try:
             refs = parse_refs(a.ref)
@@ -620,6 +629,8 @@ def add_cli(sp):
     o.add_argument("--key", required=True, help="dedup key: asking again returns the stored card")
     o.add_argument("--ref", action="append", default=[], metavar="pr:OWNER/REPO#N|approval:RID|unit:ID",
                    help="what the card hinges on: once every ref is settled foundry closes the card as moot")
+    o.add_argument("--urgent", choices=("incident", "today", "blocks"), help="reach the owner now instead of at the next "
+                   "ask time (prefs cards.times): an incident, a deadline today, or other people blocked on the answer")
     rf = s.add_parser("refs", help="attach refs to an open card or question (already settled: closed as moot now)")
     rf.add_argument("id"); rf.add_argument("--ref", action="append", required=True)
     an = s.add_parser("answer", help="answer a card (d-0001 B) or a lead's question (<decision key> \"<answer text>\")")
@@ -646,10 +657,17 @@ def add_cli(sp):
         p.set_defaults(func=cmd_decide)
 
 
+def ask_fields(t):
+    """What the board shows of a card's ask time."""
+    import cards
+    return {"ask_at": t["at"], "ask_due": t["due"], "urgent": t["urgent"], "ask_text": cards.label(t)}
+
+
 def board(snap, m):
     cards = [c for c in (snap.get("cards") or {}).values() if c.get("answer") is None and not moot_reason(snap, c)]
+    import cards as cards_mod
     import views
-    m["cards"] = [{"id": c["id"], "unit": c.get("unit"), "repo": c.get("repo"), "question": c["question"],
+    m["cards"] = [{"id": c["id"], **ask_fields(cards_mod.timing(snap, c)), "unit": c.get("unit"), "repo": c.get("repo"), "question": c["question"],
                    "context": c.get("context"),
                    "outline": views.outline(c["question"]) + views.outline(c.get("context")),
                    "options": c["options"], "recommended": c.get("recommended"), "reason": c.get("reason"),

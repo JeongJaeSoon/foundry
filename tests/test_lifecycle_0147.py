@@ -123,7 +123,7 @@ class ReleaseBump(tg.GitPolicy):
         import release
         goal = release._goal("example-org/app", ["example-org/app#12"], {}, "alpha")
         self.assertIn("release bump (owner standing rule)", goal)
-        with open(os.path.join(ROOT, "agents", "line-lead.md")) as f:
+        with open(os.path.join(ROOT, "skills", "foundry-release", "SKILL.md")) as f:
             self.assertIn("merge.bump_pr_authors", f.read())
 
 

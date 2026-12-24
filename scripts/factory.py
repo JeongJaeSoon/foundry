@@ -477,8 +477,10 @@ def inventory(snap, t=None, p=None, live=None, rs=None):
         finished = u.get("status") in housekeep.RECLAIM_STATUS
         wt = u.get("worktree") or {}
         if finished:  # a finished unit's worktree waits for the sweep's reclaim (or says why it stays), then drops
-            note = reclaim.get(uid) or {}
-            if wt.get("path") and os.path.isdir(os.path.expanduser(wt["path"])) and not note.get("result"):
+            for i, wt in enumerate(cl.unit_worktrees(u)):
+                note = reclaim.get(f"{uid}+{i}" if i else uid) or {}
+                if not os.path.isdir(os.path.expanduser(wt["path"])) or note.get("result"):
+                    continue
                 add(wt.get("repo") or u.get("repo"), {
                     "kind": "worktree", "ref": wt["path"], "unit": uid, "age_h": age(u.get("updated") or u.get("created")),
                     "waits_on": None, "stage": None, "stale": False, "status": u.get("status"),
