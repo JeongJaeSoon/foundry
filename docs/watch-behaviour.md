@@ -65,6 +65,8 @@ side files and outside calls.
 | Printed: crons over six days old, a changed foreman.md | `test_watchers.py::test_cron_age_is_journaled_and_recreate_is_said_once`, `test_lifecycle_0199.py::test_recorded_at_startup_said_once_when_the_installed_file_differs` |
 | Printed: a unit that waits on nothing, held while its lead is live or just reported | `test_lifecycle_01174.py::test_a_live_lead_holds_the_line_until_it_stops`, `test_lifecycle_01174.py::test_a_recent_report_holds_the_line_for_30_minutes` |
 | Housekeeping scan when a session ended, else every 15 minutes | `test_lifecycle_01134.py::test_first_cycle_scans_then_waits_unless_a_session_changed` |
+| The scan's own cleanup, with no verdict: removes a done or cancelled unit's worktree, its drafts after a backup, and its branch; one with other changes, in use or unpushed stays | `test_lifecycle_0184.py::test_a_memo_directory_of_a_finished_unit_is_removed_with_a_backup`, `test_lifecycle_0184.py::test_a_non_memo_untracked_file_beside_a_memo_dir_stays_a_proposal`, `test_lifecycle_0184.py::test_in_use_is_skipped_even_with_only_memo_files` |
+| Removes finished foundry rows from `claude agents` | `test_lifecycle_01132.py::test_only_finished_foundry_rows_go_and_the_open_units_newest_stays` |
 
 ## sync and stalls
 
@@ -74,3 +76,27 @@ side files and outside calls.
 | Printed: a held review-ask batch turning due | `test_lifecycle_0186.py::test_a_held_batch_turning_due_is_announced_once` |
 | Stalled lead: nudge, then relaunch; triage on a repeated error; owner card on the second stall | `test_watchers.py::test_no_progress_nudges_then_relaunches_after_kill_min`, `test_watchers.py::test_repeat_error_triages`, `test_watchers.py::test_progress_clears_and_a_second_stall_escalates_without_recovery` |
 | Printed: no running lead's transcript can be read, three passes in a row | `test_lifecycle_0199.py::test_three_broken_cycles_say_it_once_and_a_good_one_resets` |
+
+## What it changes outside its state directory
+
+The stream is not a reader. A state names real worktrees and sessions, so running the stream on a copy of a state acts on
+the real ones: on 2026-12-27 a comparison run deleted drafts from real worktrees that way (all restored from the backups
+the same step makes). Stand-ins for `gh`, `claude` and `git` do not stop the steps foundry does itself.
+
+| Step | What it changes | How |
+| --- | --- | --- |
+| Housekeeping, `housekeep.reclaim` | deletes a finished unit's drafts in its worktree | **directly** (`housekeep._drop`), after a copy in the state's `archive/` |
+| Housekeeping, `housekeep.reclaim` | removes that worktree and its branch | `git worktree remove`; `git branch -d`, or `-D` when the merged PR's head is the branch |
+| Housekeeping, `trust.unregister` | takes the removed worktree out of Claude's config file | **directly**, after a backup |
+| Housekeeping, `sweep.prune_agent_sessions` | removes finished session rows | `claude rm` |
+| Resume and relaunch, `launcher.resume` | makes a missing worktree, trusts it, starts a session | `git fetch`, `git worktree add`; the trust entry **directly**; `claude` |
+| Park and relaunch, `launcher.stop_session` | stops a session | `claude stop` |
+| Battery | keeps the Mac awake; a desktop notice | `caffeinate`; the notifier |
+
+It posts nothing to GitHub or Slack: reminders go into the outbox. Docker is only listed; the housekeeping executor and
+`watch.py poll` prune it.
+
+So `tests/parity/compare.py` runs every pass where the kernel refuses a change outside the pass's own directory
+(`tests/parity/jail.py`), and does not start unless it has just seen that refusal
+(`test_parity_01198.py::test_foundrys_own_delete_step_cannot_reach_out`). Never run a stream on a copied state any other
+way.

@@ -1,8 +1,8 @@
-"""Stands in for gh, claude and git while tests/parity/compare.py runs two versions of foundry on one recorded state.
+"""Stands in for gh while compare.py runs on a recorded state: `stub.py <args>`.
 
-`stub.py gh|claude|git <args>`: a read is answered from the recording (made once, through the real program), or passed to
-the real git. Anything that could change something outside the copied state is refused. Every call is logged, so two
-versions can also be compared by what they tried to do."""
+A read is answered from the tape. Only the warm-up pass ($PARITY_RECORD set) may ask the real gh, and puts the answer on
+the tape; the compared passes get what is there or a failure, so both versions see the same GitHub. Anything but a read is
+refused. Every call is logged with how it went, so two versions are also compared by what they asked."""
 
 import hashlib
 import json
@@ -11,52 +11,41 @@ import re
 import subprocess
 import sys
 
-GIT_READS = {"rev-parse", "rev-list", "status", "log", "remote", "for-each-ref", "merge-base", "ls-files", "diff", "show",
-             "cat-file", "check-ignore", "symbolic-ref", "ls-tree", "cherry", "show-ref"}
 
-
-def git_verb(args):
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-C", "-c") else 1
-    return args[i:]
-
-
-def reads(tool, args):
-    if tool == "claude":
-        return args[:1] == ["agents"]
-    if tool == "git":
-        v = git_verb(args)
-        return bool(v) and (v[0] in GIT_READS and not (v[0] == "remote" and v[1:2] not in ([], ["-v"], ["get-url"]))
-                            or v[:2] == ["worktree", "list"] or v[0] == "branch" and v[1:2] in (["--list"], ["--show-current"]))
-    if args[:2] in (["pr", "view"], ["pr", "list"], ["search", "prs"], ["search", "issues"], ["auth", "status"]):
+def reads(args):
+    if args[:2] in (["pr", "view"], ["pr", "list"], ["pr", "diff"], ["repo", "view"], ["search", "prs"], ["search", "issues"], ["auth", "status"]):
         return True
     if args[:2] == ["api", "graphql"]:
         query = next((a.split("=", 1)[1] for a in args if a.startswith("query=")), "")
         return bool(re.match(r"\s*(query\b|\{)", query)) and "mutation" not in query
-    return args[:1] == ["api"] and not set(args) & {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+    return args[:1] == ["api"] and not any(a.startswith(("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"))
+                                           for a in args)
 
 
-def main():
-    tool, args = sys.argv[1], sys.argv[2:]
-    ok = reads(tool, args)
-    with open(os.environ["PARITY_CALLS"], "a") as f:
-        f.write(json.dumps([tool, "read" if ok else "REFUSED", *args]) + "\n")
-    if not ok:
-        print("parity stub: refused", file=sys.stderr)
-        return 1
-    real = os.environ[f"PARITY_REAL_{tool.upper()}"]
-    if tool == "git":
-        return subprocess.run([real, *args]).returncode
-    key = hashlib.sha256(json.dumps([tool, *args]).encode()).hexdigest()[:24]
-    path = os.path.join(os.environ["PARITY_TAPE"], key + ".json")
+def answer(args):
+    """(how it went, exit code, stdout, stderr)"""
+    if not reads(args):
+        return "REFUSED", 1, "", "parity stub: REFUSED\n"
+    where = os.path.relpath(os.getcwd(), os.path.realpath(os.environ["HOME"]))  # gh reads the repository from it
+    key = json.dumps([where, *args])
+    path = os.path.join(os.environ["PARITY_TAPE"], hashlib.sha256(key.encode()).hexdigest()[:24] + ".json")
     if not os.path.exists(path):
-        env = {**os.environ, "HOME": os.environ["PARITY_HOME"]}
-        r = subprocess.run([real, *args], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        if not os.environ.get("PARITY_RECORD"):
+            return "NOT ON THE TAPE", 1, "", "parity stub: NOT ON THE TAPE\n"
+        r = subprocess.run([*json.loads(os.environ["PARITY_REAL_GH"]), *args], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env={**os.environ, "HOME": os.environ["PARITY_HOME"]})
         with open(path, "w") as f:
             json.dump([r.returncode, r.stdout, r.stderr], f)
     with open(path) as f:
         rc, out, err = json.load(f)
+    return "failed" if rc else "answered", rc, out, err
+
+
+def main():
+    args = sys.argv[1:]
+    how, rc, out, err = answer(args)
+    with open(os.environ["PARITY_CALLS"], "a") as f:
+        f.write(json.dumps([how, *args], ensure_ascii=False) + "\n")
     sys.stdout.write(out)
     sys.stderr.write(err)
     return rc
