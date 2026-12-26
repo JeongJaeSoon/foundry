@@ -9,6 +9,10 @@ python3 -m unittest discover -s tests     # the Python suite (stdlib only)
 claude plugin test .                      # the board pane
 ```
 
+A change to the watchers also runs `python3 tests/parity/compare.py --old <checkout of the last release> --new . --at <ISO
+time>`: with every new pref off, both versions must print, record and call the same ([what the stream
+does](docs/watch-behaviour.md)).
+
 Run them with a `PATH` that does not contain an installed `foundry` shim, so the tests exercise this checkout.
 
 ## Rules
