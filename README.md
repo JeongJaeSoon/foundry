@@ -85,7 +85,7 @@ foundry-handoff skill), then `claude stop <id>` with the current foreman's short
 needed" hint prints the command; `claude stop foreman` is ambiguous once stale sessions share the name), then run
 the start line above.
 
-Nothing is installed as a system service. The foreman arms one Monitor, `foundry watch stream --kind all`: it runs
+Nothing is installed as a system service. The foreman arms one stream, `foundry watch stream --kind all`: it runs
 every watcher and prints each journal event as an `event ...` line (there is no separate `foundry events wait`).
 Each time it expires or exits, the foreman runs `foundry up --check` and arms what it lists. CronCreate is used only
 for prefs `schedules`. `foundry up` prints what to arm.
@@ -140,6 +140,10 @@ defaults carry no people, organization or service values; set yours:
 - `schedules`: cron entries the foreman arms.
 - `days_off` (`[]`): your days off, as dates or ranges: `foundry prefs set days_off '["2026-12-29..2027-01-03"]'`. They count as
   a weekend for schedules, review reminders, card batches and business-day counts; urgent cards still come at once.
+- `wake` (`mode` monitor, `max_hours` 8, `compare` false): how the stream wakes the foreman. `monitor` is a 30-minute
+  Monitor he re-arms, so he also wakes when nothing happened; `exit` is a background command that ends only when there
+  is something to do, or after `max_hours`. `compare` tries `exit` beside the stream in use, with no second poller:
+  `foundry watch compare` lists any line it missed.
 - `cards` (`batch`, `times`, `days`): when decision cards are asked in chat; urgent ones are always asked at once.
 - `checkup` (`enabled` false, `time` 09:30, `business_days` per kind): one list per workday morning of the waits and units
   that did not move, each with the act that fits; review reminders are then filed at that time too.

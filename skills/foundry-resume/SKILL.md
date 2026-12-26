@@ -13,7 +13,7 @@ A lead waiting on a review, CI, a deploy window, another team or Jira records th
 
 ## Keep the waker armed
 
-Arm one Monitor (`timeout_ms` as `foundry up` prints it):
+Arm the one stream `foundry up` prints, with the tool it names. By default that is a Monitor (`timeout_ms` as printed):
 
 ```
 foundry watch stream --kind all
@@ -27,6 +27,10 @@ What needs no act from you goes only to `watch.log`:
 - a `waits on nothing that will move it` line while the unit's lead is live, or reported or merged in the last 30 min;
 - a session going running, idle or launching (`lost`, `done` and `stopped` print), a lead parked or resumed (a park or resume that failed prints), a stall cleared or relaunched, a PR released in a tag or dropped, a wait registered or re-pinned, a merge request withdrawn, a card closed as 자동 종료, a review reminder filed, a pressure level change, and `unit ready` while prefs `auto_launch` is on;
 - a sync lag up to 120 min; above it one line per target, again only when more units fall behind, and only a probe line every 45 min while that target's `mcp-reconnect:<target>` to-do is open. Pressure prints once per danger episode.
+
+With prefs `wake.mode` `exit` it is a background Bash command (`--until-line`, `run_in_background` true): silent until something needs you, then it prints every line of that pass and exits, and the exit wakes you. Read its whole output, re-arm, and only then act: what happens between its exit and the re-arm is kept and said by the next one. It also exits, with no output, after `wake.max_hours`: re-arm it silently.
+
+With prefs `wake.compare` on, `foundry up --check` also lists `foundry watch shadow`, a trial copy. When it exits, arm it again and do nothing for its `[shadow n]` lines: the stream says the same ones. `foundry watch compare` shows the trial so far.
 
 Each time the stream expires or exits, run `foundry up --check` and arm what it lists under `rearm` (a PC sleep kills the stream; one still running is not listed); its `pending_events` lists every unconsumed event whether or not the stream said it, so one you left unhandled is not lost. A `slept <n> min` line means the machine slept: re-arm first, then read `foundry events pending` and the board before acting on anything older.
 

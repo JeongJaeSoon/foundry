@@ -74,6 +74,8 @@ side files and outside calls.
 | --- | --- | --- |
 | `days_off` | No reminder is filed on a day off; weekday schedules, card batches and business-day counts skip it | `test_days_off_01199.py::test_no_reminder_is_filed_on_a_day_off` |
 | `checkup.enabled` | Printed: `checkup (<n>)`, once per workday morning; due review reminders are filed at that time only | `test_checkup_01200.py::test_one_line_a_morning`, `test_checkup_01200.py::test_reminders_are_gathered_into_the_morning` |
+| `wake.mode` `exit` | The same passes in a background command that ends after the first one that printed; what comes up before the next is armed is said by that one | `test_wake_01201.py::test_the_same_day_gives_the_same_lines_each_once`, `test_wake_01201.py::test_a_long_foreman_turn_between_two_armings_loses_nothing`, `test_wake_01201.py::test_every_line_of_the_pass_comes_before_the_exit` |
+| `wake.compare` | Keeps each printed line for the trial; a second command hands them over and changes nothing else | `test_wake_01201.py::test_the_shadow_hands_over_each_line_once_and_changes_nothing_else`, `test_wake_01201.py::test_a_line_nobody_handed_over_is_reported` |
 
 ## sync and stalls
 
