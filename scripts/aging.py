@@ -413,6 +413,9 @@ def pr_cycle(p=None, now=None, dedupe=False):
         if isinstance(v, dict) and v.get("state"):
             live[ref] = str(v["state"]).upper()
 
+    import checkup
+    hold = checkup.reminders_wait(p, now or cl.now(), claimed=dedupe)
+
     def decide_(snap):
         t, zone = now or cl.now(), factory._zone(p)
         inv = factory.inventory(snap, t, p)
@@ -424,8 +427,8 @@ def pr_cycle(p=None, now=None, dedupe=False):
         for ref, act in sorted(actions(snap, t, p, inv).items()):
             r = rows[ref]
             uid = r.get("unit")
-            if act == "remind" and prefs.is_off(t.astimezone(zone).date(), prefs.days_off(p)):
-                continue  # filed on the next day that is not off
+            if act == "remind" and (hold or prefs.is_off(t.astimezone(zone).date(), prefs.days_off(p))):
+                continue  # filed on the next day that is not off, or with the next morning check
             if act == "remind":
                 channel, thread, _ = _ask_thread(snap, ref)
                 to = due_reviewers(snap, ref, t, zone, p["review"].get("remind_business_days", 1))

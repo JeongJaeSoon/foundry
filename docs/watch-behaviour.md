@@ -68,6 +68,13 @@ side files and outside calls.
 | The scan's own cleanup, with no verdict: removes a done or cancelled unit's worktree, its drafts after a backup, and its branch; one with other changes, in use or unpushed stays | `test_lifecycle_0184.py::test_a_memo_directory_of_a_finished_unit_is_removed_with_a_backup`, `test_lifecycle_0184.py::test_a_non_memo_untracked_file_beside_a_memo_dir_stays_a_proposal`, `test_lifecycle_0184.py::test_in_use_is_skipped_even_with_only_memo_files` |
 | Removes finished foundry rows from `claude agents` | `test_lifecycle_01132.py::test_only_finished_foundry_rows_go_and_the_open_units_newest_stays` |
 
+## New since 0.1.197, each off by default
+
+| Pref | What it does | Test |
+| --- | --- | --- |
+| `days_off` | No reminder is filed on a day off; weekday schedules, card batches and business-day counts skip it | `test_days_off_01199.py::test_no_reminder_is_filed_on_a_day_off` |
+| `checkup.enabled` | Printed: `checkup (<n>)`, once per workday morning; due review reminders are filed at that time only | `test_checkup_01200.py::test_one_line_a_morning`, `test_checkup_01200.py::test_reminders_are_gathered_into_the_morning` |
+
 ## sync and stalls
 
 | What it does | Test |

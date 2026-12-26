@@ -51,6 +51,7 @@ Each time the stream expires or exits, run `foundry up --check` and arm what it 
 | `pressure danger ...` | hold launches, `foundry sweep pressure`, consider housekeeping |
 | `battery stop ...` | nothing to start or resume; foundry has told the owner. Launches and resumes come back by themselves |
 | `cards due ...` | `foundry decide digest`, one message to the owner, one `PushNotification` |
+| `checkup (<n>): ...` | `foundry checkup` once, then "The morning check" below |
 | `sync ...` | send the dispatcher to drain (a probe line: one drain; a success closes the to-do) |
 | `outbox review-ask due` | send the dispatcher with `foundry outbox list` |
 | `slept <n> min` | re-arm first, then `foundry events pending` and the board before anything older |
@@ -72,6 +73,17 @@ The github stream runs `foundry pr age` and files a `review-remind` outbox item 
 
 - `pr-aging:<ref>`: `close` -> the unit's lead closes the PR; `reassign` -> `foundry review assign <ref> --unit <unit>`; `wait` -> nothing; `drop` is applied by the stream.
 - `pr-orphan:<ref>` (an open PR no live unit owns): `adopt` -> `foundry pr adopt <ref> --unit <live unit>` (make the unit first when none fits); `drop` is applied by the stream.
+
+## The morning check
+
+With prefs `checkup.enabled` on (off by default), the stream says `checkup (<n>)` at most once per workday, from `checkup.time`. `foundry checkup` prints every wait and unit that passed its check-by time with no progress and records them as listed, so each comes back only after its whole time passed again (`--dry-run` only looks). Do all of them in that one turn:
+
+- `review`: what the item says. The reminders due that morning are filed by foundry; never send a second one for the same ask.
+- `team`: read the threads under `read` with the Slack MCP, all of them in one go. Answered: tell the lead and clear the wait. Not answered: draft one reminder, show it to the owner on a card, and send it only on his word.
+- `ci`, `deploy`, `merge`: look at the thing itself, then tell the lead or give the wait a new time.
+- `jira`: read the ticket. `lead`: one nudge, by SendMessage or `foundry unit resume`.
+
+Nothing here goes out at night, on a weekend or on a day of prefs `days_off`.
 
 ## After a restart or reboot
 

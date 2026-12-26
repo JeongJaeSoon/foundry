@@ -1371,6 +1371,8 @@ def cycle_sessions(now, p, quiet=False, claimed=False):
     lines += park_lines(p)
     lines += launch_lines(now, p)
     lines += stuck_lines(p, quiet=quiet)
+    import checkup
+    lines += checkup.lines(now, p, claimed)
     try:  # sessions ending leave worktrees and containers: announce new cleanup candidates here
         import housekeep
         import sweep
