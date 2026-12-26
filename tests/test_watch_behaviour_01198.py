@@ -26,7 +26,7 @@ class TheList(unittest.TestCase):
     def test_every_row_names_a_test_that_exists(self):
         with open(os.path.join(tf.ROOT, "docs", "watch-behaviour.md"), encoding="utf-8") as f:
             listed = f.read().split("## What it changes outside")[0]  # the table after it names steps, not tests
-        rows = [x for x in listed.splitlines() if x.startswith("| ") and not x.startswith(("| What", "| ---"))]
+        rows = [x for x in listed.splitlines() if x.startswith("| ") and not x.startswith(("| What", "| Pref |", "| ---"))]
         self.assertGreater(len(rows), 30)
         for row in rows:
             named = ROW.findall(row)

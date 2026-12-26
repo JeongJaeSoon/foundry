@@ -136,6 +136,9 @@ def validate(p):
         errs.append("cards.times: a non-empty list like [\"11:00\", \"16:00\"] (cards.batch false asks at once)")
     if "days" in cd and not (isinstance(cd["days"], list) and cd["days"] and all(x in range(1, 8) for x in cd["days"])):
         errs.append("cards.days: a non-empty list of weekdays, 1 (Monday) to 7")
+    ck = p.get("checkup") if isinstance(p.get("checkup"), dict) else {}
+    if "time" in ck and not HHMM_RE.match(str(ck["time"])):
+        errs.append("checkup.time: must look like 09:30")
     bt = base["battery"] | (p["battery"] if isinstance(p.get("battery"), dict) else {})
     if all(_num(bt[k]) for k in ("stop_pct", "resume_pct")) and not 0 <= bt["stop_pct"] < bt["resume_pct"] <= 100:
         errs.append("battery: stop_pct must be below resume_pct, both within 0-100")

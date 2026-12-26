@@ -141,6 +141,8 @@ defaults carry no people, organization or service values; set yours:
 - `days_off` (`[]`): your days off, as dates or ranges: `foundry prefs set days_off '["2026-12-29..2027-01-03"]'`. They count as
   a weekend for schedules, review reminders, card batches and business-day counts; urgent cards still come at once.
 - `cards` (`batch`, `times`, `days`): when decision cards are asked in chat; urgent ones are always asked at once.
+- `checkup` (`enabled` false, `time` 09:30, `business_days` per kind): one list per workday morning of the waits and units
+  that did not move, each with the act that fits; review reminders are then filed at that time too.
 - `battery` (`enabled`, `stop_pct` 30, `resume_pct` 40, `keep_awake`): below `stop_pct` and not charging, foundry stops
   launching and parks its leads. `keep_awake` stops idle sleep while leads run; a closed lid still sleeps.
 - `maintenance` (`enabled`, `repos`, `cron`, `tasks`): a weekly upkeep unit per listed repo. No repo is listed by default.

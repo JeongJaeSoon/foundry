@@ -141,6 +141,19 @@
   "times": ["11:00", "16:00"],
   "days": [1, 2, 3, 4, 5]
  },
+ "checkup": {
+  "enabled": false,
+  "time": "09:30",
+  "business_days": {
+   "review": 2,
+   "merge": 1,
+   "ci": 0.5,
+   "deploy": 1,
+   "team": 2,
+   "jira": 3,
+   "lead": 1
+  }
+ },
  "battery": {
   "enabled": true,
   "stop_pct": 30,
