@@ -1612,6 +1612,22 @@ AFTER_COMMIT = []  # side-file writes a cycle defers until its records are in th
 AFTER_PRINT = []  # "said" side-file writes a cycle defers until its lines are printed (never at-most-once)
 
 
+SPOKE = [0]  # lines this process printed: `--until-line` ends after the pass that raised it
+
+
+def say(line, ledger=False):
+    """Print one stream line. ledger (the claimed `all` stream with prefs wake.compare): keep it for wake.py too."""
+    print(line, flush=True)
+    SPOKE[0] += 1
+    if ledger:
+        import wake
+        wake.keep(line)
+
+
+def _ledger(p, claimed):
+    return claimed and bool((p.get("wake") or {}).get("compare"))
+
+
 def run_cycle(kind, p, quiet=False, claimed=False):
     """One cycle of `kind`. quiet (the `all` stream): Info lines go to watch.log only, `event ...` lines are left
     to the journal poll, which prints every event the cycles recorded, and pressure, sync and late asks print one
@@ -1639,7 +1655,7 @@ def run_cycle(kind, p, quiet=False, claimed=False):
         if quiet and isinstance(line, Info):
             cl.append_log("watch.log", {"stream": kind, "info": line})
         elif not (quiet and line.startswith("event ")):
-            print(f"[foundry {kind}] {line}", flush=True)
+            say(f"[foundry {kind}] {line}", quiet and _ledger(p, claimed))
     while AFTER_PRINT:
         AFTER_PRINT.pop(0)()
     return lines
@@ -1712,18 +1728,24 @@ def announce_events(said, persist=False, p=None):
             else:
                 if e["kind"] == "report":
                     line = f"event {e['unit']} report: {report_line(e)}"
-                print(f"[foundry {ALL}] {line}", flush=True)
+                say(f"[foundry {ALL}] {line}", _ledger(p, persist))
     keep = {"session": key, "eids": sorted(said & {e["eid"] for e in open_})}
     if persist and keep != side:
         _side_write(EVENTS_SAID, keep)
 
 
-def stream_all(once=False, max_minutes=None):
+def stream_all(once=False, max_minutes=None, until_line=False):
     """Every kind in one process on its own interval, and the unconsumed journal events (what `events wait` did).
-    A kind another live process owns (a per-kind stream an older foreman armed) is skipped until that one is gone."""
+    A kind another live process owns (a per-kind stream an older foreman armed) is skipped until that one is gone.
+    until_line (prefs wake.mode exit): run for up to wake.max_hours as a background command, and return after the first
+    pass that printed anything, so its exit wakes the foreman with every line of that pass; prefs are read each pass."""
     p = _p()
     cap = p["monitor_max_wait_min"]
-    end = time.time() + min(max_minutes or cap, cap, 30) * 60 - CYCLE_ROOM_S
+    if until_line:
+        end = time.time() + (max_minutes or p["wake"]["max_hours"] * 60) * 60
+    else:
+        end = time.time() + min(max_minutes or cap, cap, 30) * 60 - CYCLE_ROOM_S
+    spoke = SPOKE[0]
     every = {k: p["pressure"]["sample_seconds"] if k == "pressure" else DEFAULT_INTERVAL[k] for k in KINDS}
     due, said, last = dict.fromkeys(KINDS, 0.0), set(), None
     if not once:
@@ -1737,22 +1759,24 @@ def stream_all(once=False, max_minutes=None):
         while True:
             t = time.time()
             if last is not None and t - last >= SLEPT_MIN * 60:
-                print(f"[foundry {ALL}] slept {int((t - last) // 60)} min: run `foundry up --check`, re-arm what it "
-                      "lists, then read `foundry events pending` and the board before acting on anything older",
-                      flush=True)
+                say(f"[foundry {ALL}] slept {int((t - last) // 60)} min: run `foundry up --check`, re-arm what it "
+                    "lists, then read `foundry events pending` and the board before acting on anything older",
+                    _ledger(p, not once))
             if last is not None and t > end:  # woke past the deadline: the Monitor is gone or about to be
                 return 0
             last = t
             if not once and not cl.owns_instance(ALL):
                 print(f"[foundry {ALL}] superseded by a newer {ALL} stream: exiting", flush=True)
                 return 0
+            if until_line and time.time() >= min(due.values()):  # hours long: a prefs change must not wait for its end
+                p = _p()
             for k in KINDS:
                 if once or (time.time() >= due[k] and cl.hold_instance(k)):
                     run_cycle(k, p, quiet=True, claimed=not once)
                     due[k] = time.time() + every[k]
                     poll()
             poll()
-            if once or time.time() + EVENT_POLL_S > end:
+            if once or time.time() + EVENT_POLL_S > end or until_line and SPOKE[0] > spoke:
                 return 0
             time.sleep(EVENT_POLL_S)
     finally:
@@ -1761,9 +1785,9 @@ def stream_all(once=False, max_minutes=None):
                 cl.release_instance(k)
 
 
-def stream(kind, once=False, interval=None, max_minutes=None):
+def stream(kind, once=False, interval=None, max_minutes=None, until_line=False):
     if kind == ALL:
-        return stream_all(once, max_minutes)
+        return stream_all(once, max_minutes, until_line)
     p = _p()
     cap = p["monitor_max_wait_min"]
     max_minutes = min(max_minutes or cap, cap, 30)
@@ -1786,7 +1810,10 @@ def stream(kind, once=False, interval=None, max_minutes=None):
 
 
 def cmd_watch(a):
-    return stream(a.kind, a.once, a.interval, a.max_minutes)
+    if a.until_line and (a.kind != ALL or a.once):
+        print("refused: --until-line goes with --kind all, without --once", file=sys.stderr)
+        return 2
+    return stream(a.kind, a.once, a.interval, a.max_minutes, a.until_line)
 
 
 # ---------- foundry up ----------
@@ -1796,6 +1823,13 @@ def cmd_watch(a):
 # and an absolute cache path dies on the next plugin update.
 def stream_cmd(kind):
     return f"foundry watch stream --kind {kind}"
+
+
+def arming(p):
+    """The tool call that arms the `all` stream: a Monitor, or with prefs wake.mode exit a background Bash command."""
+    if (p.get("wake") or {}).get("mode") == "exit":
+        return {"tool": "Bash", "command": stream_cmd(ALL) + " --until-line", "run_in_background": True}
+    return {"tool": "Monitor", "command": stream_cmd(ALL), "timeout_ms": min(p["monitor_max_wait_min"], 30) * 60 * 1000}
 
 
 # Claude Code delays every recurring cron job by a fixed per-job offset: min(hash(id) * 0.5 * period, 30 min)
@@ -1910,9 +1944,8 @@ def missed_schedules(snap, p, now=None):
 
 def up_plan(snap, p):
     import launcher
-    timeout_ms = min(p["monitor_max_wait_min"], 30) * 60 * 1000
-    streams = [{"tool": "Monitor", "description": "foundry stream", "command": stream_cmd(ALL),
-                "timeout_ms": timeout_ms, "rearm": "on expiry or exit"}]
+    arm = arming(p)
+    streams = [{"tool": arm["tool"], "description": "foundry stream", **arm, "rearm": "on expiry or exit"}]
     crons = [{"tool": "CronCreate", "name": s["name"], "cron": cron_lead(s["cron"]), "pref_cron": s["cron"],
               "recurring": True, "prompt": cron_prompt(s)} for s in schedules(p)]
     lost, blocked = [], []
@@ -1928,9 +1961,13 @@ def up_plan(snap, p):
                             "blocked_by": u.get("blocked_by") or []})
     catch_up = missed_schedules(snap, p)
     return {"streams": streams, "crons": crons, "catch_up": catch_up,
-            "steps": ["Arm the stream with the Monitor tool (timeout_ms as given). Each time it expires or exits, run "
-                      "`foundry up --check` and arm what it lists under rearm. It prints every unconsumed journal "
-                      "event as an `event ...` line: there is no separate `foundry events wait`.",
+            "steps": [("Arm the stream with the Monitor tool (timeout_ms as given). Each time it expires or exits, run "
+                       "`foundry up --check` and arm what it lists under rearm. It prints every unconsumed journal "
+                       "event as an `event ...` line: there is no separate `foundry events wait`."
+                       if arm["tool"] == "Monitor" else
+                       "Arm the stream with the Bash tool, run_in_background true. It stays silent until something needs you, "
+                       "then exits: read its whole output, run `foundry up --check`, arm what it lists under rearm, and only "
+                       "then act on the lines. It prints every unconsumed journal event as an `event ...` line."),
                       *(["Run each catch_up entry once now, oldest first: its schedule fired while the foreman was "
                          "down, so its cron never ran it."] if catch_up else []),
                       "CronList; CronDelete foundry crons left from an earlier run; CronCreate each entry in crons "
@@ -2011,12 +2048,13 @@ def stream_health(snap, now=None):
     now = now or cl.now()
     live = {k for k, v in cl.instances().items() if v["running"]}
     p = _p()
-    timeout_ms = min(p["monitor_max_wait_min"], 30) * 60 * 1000
-    rearm = [] if ALL in live else [{"kind": ALL, "line": f"re-arm: {ALL}", "tool": "Monitor",
-                                     "command": stream_cmd(ALL), "timeout_ms": timeout_ms}]
+    rearm = [] if ALL in live else [{"kind": ALL, "line": f"re-arm: {ALL}", **arming(p)}]
     beat = cl.parse_ts((snap.get("foreman") or {}).get("ts"))
     gap = int((now - beat).total_seconds() // 60) if beat else None
     slept = gap is not None and gap >= SLEPT_MIN and not all_stream_live()
+    if (p.get("wake") or {}).get("compare") and "shadow" not in live:
+        import wake
+        rearm.append(wake.ARM)
     return {"rearm": rearm, "slept_min": gap if slept else None}
 
 
@@ -2211,7 +2249,12 @@ def add_cli(sp):
     s.add_argument("--once", action="store_true")
     s.add_argument("--interval", type=float)
     s.add_argument("--max-minutes", type=float)
+    s.add_argument("--until-line", action="store_true",
+                   help="with --kind all, as a background command: run quietly for up to prefs wake.max_hours and exit after "
+                        "the first pass that prints anything")
     s.set_defaults(func=cmd_watch)
+    import wake
+    wake.add_watch_cli(w)
     up = sp.add_parser("up", help="what the foreman arms after a start or reboot")
     up.add_argument("--check", action="store_true",
                     help="list the stream to re-arm (none running), a sleep gap, and with --crons (CronList as JSON) "

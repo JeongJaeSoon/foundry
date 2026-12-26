@@ -136,6 +136,12 @@ def validate(p):
         errs.append("cards.times: a non-empty list like [\"11:00\", \"16:00\"] (cards.batch false asks at once)")
     if "days" in cd and not (isinstance(cd["days"], list) and cd["days"] and all(x in range(1, 8) for x in cd["days"])):
         errs.append("cards.days: a non-empty list of weekdays, 1 (Monday) to 7")
+    wk = p.get("wake") if isinstance(p.get("wake"), dict) else {}
+    if wk.get("mode", "monitor") not in ("monitor", "exit"):
+        errs.append("wake.mode: monitor (a 30-minute Monitor, re-armed) or exit (a background command that ends at the first "
+                    "lines worth acting on)")
+    if _num(wk.get("max_hours")) and not 0 < wk["max_hours"] <= 24:
+        errs.append("wake.max_hours: more than 0, at most 24")
     ck = p.get("checkup") if isinstance(p.get("checkup"), dict) else {}
     if "time" in ck and not HHMM_RE.match(str(ck["time"])):
         errs.append("checkup.time: must look like 09:30")
