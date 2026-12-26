@@ -877,6 +877,18 @@ def stop(inp):
         out({"decision": "block", "reason": f"[foundry] {ask}"})
 
 
+def user_prompt_submit(inp):
+    """A weekday schedule's cron prompt on the owner's day off (prefs days_off) ends here, before any model turn."""
+    text = str(inp.get("prompt") or "")
+    if not text.startswith("[foundry-cron "):
+        return
+    import watchers
+    name = watchers.rests_today(text)
+    if name:
+        log_decision(event="UserPromptSubmit", decision="day-off", reason=name)
+        out({"decision": "block", "reason": f"[foundry] day off (prefs days_off): schedule {name} skipped"})
+
+
 def permission_denied(inp):
     run_module_hook("permission_denied", inp)
     release_send(inp)
@@ -901,6 +913,7 @@ HANDLERS = {
     "Stop": stop,
     "PermissionRequest": permission_request,
     "PermissionDenied": permission_denied,
+    "UserPromptSubmit": user_prompt_submit,
 }
 
 

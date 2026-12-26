@@ -1864,6 +1864,24 @@ def schedules(p):
     return [*(p.get("schedules") or []), *([more] if more else [])]
 
 
+def rests_today(prompt, now=None, p=None):
+    """The name of the prefs schedule a cron prompt (by its tag) belongs to when the owner's day off silences it, else
+    None. A cron fires up to CRON_LEAD_MIN before its pref time, so the day is the one that time falls on."""
+    m = CRON_TAG_RE.match(prompt or "")
+    if not m:
+        return None
+    import report
+    p = p or _p()
+    s = next((s for s in schedules(p) if s["name"] == m.group(1)), None)
+    if not s:
+        return None
+    t = (now or cl.now()).astimezone(prefs.tz(p)).replace(second=0, microsecond=0)
+    if cron_lead(s["cron"]) != s["cron"]:
+        ahead = (t + dt.timedelta(minutes=i) for i in range(CRON_LEAD_MIN + 1))
+        t = next((x for x in ahead if report._cron_fires(s["cron"], x)), t)
+    return s["name"] if report.cron_rests(s["cron"], t.date(), prefs.days_off(p)) else None
+
+
 CATCH_UP_H = 24  # a schedule missed longer ago than this is skipped, not run late
 
 
@@ -1877,11 +1895,11 @@ def missed_schedules(snap, p, now=None):
         return []
     zone = report._tz(p)
     start = max(last, now - dt.timedelta(hours=CATCH_UP_H))
-    out = []
+    out, off = [], prefs.days_off(p)
     for sch in schedules(p):
         t = now.astimezone(zone).replace(second=0, microsecond=0)
         while t > start:
-            if report._cron_fires(sch["cron"], t):
+            if report._cron_fires(sch["cron"], t) and not report.cron_rests(sch["cron"], t.date(), off):
                 out.append({"name": sch["name"], "missed": cl.iso(t), "run": cron_base_prompt(sch)})
                 break
             t -= dt.timedelta(minutes=1)

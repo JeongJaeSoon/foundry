@@ -33,7 +33,7 @@ After recording, quote the words in the lead's inbox. The lead approves the depl
 - Approval: `foundry approve deny <rid> --quote "..."`, tier 3 included.
 - Card: `foundry decide withdraw <d-id> --by foreman --reason "..." --quote "..."`, or `foundry decide answer <d-id> <option> --by foreman --quote "..."`. A lead's question: `foundry decide withdraw <key> --by foreman --reason "..."`, or `foundry decision answer --key <key> --answer "<answer>" --quote "<words>"`.
 - The board's finished list (「완료된 거 정리해줘」): `foundry board archive --all-done --quote "..."` (or `--older 3d`); it deletes nothing.
-- Prefs: `foundry prefs set <key> <value> --by foreman --quote "..."`. Prefs `merge`, `release` and `auto_trust_worktrees` are refused: the owner sets them himself.
+- Prefs: `foundry prefs set <key> <value> --by foreman --quote "..."`. Prefs `merge`, `release` and `auto_trust_worktrees` are refused: the owner sets them himself. His days off go into `days_off`, the whole list each time: `foundry prefs set days_off '["2026-12-29..2027-01-03"]' --by foreman --quote "..."`.
 - A PR or repo that is not his (「내 담당 아님」, 「제외해줘」): `foundry pr drop <ref> --reason "<words>"`, or `--repo <owner/repo | owner/*>`; `foundry pr undrop` undoes it. Only on his word.
 - He says a PR was approved, merged or pushed (「머지했어」): `foundry pr refresh <owner/repo#n>` at once, before the next step.
 

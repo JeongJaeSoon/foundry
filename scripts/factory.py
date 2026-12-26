@@ -89,16 +89,19 @@ def _zone(p):
     return prefs.tz(p)
 
 
-def business_hours(a, b, zone):
-    """Hours between a and b that fall on Monday-Friday in the given zone."""
+def business_hours(a, b, zone, off=None):
+    """Hours between a and b that fall on Monday-Friday in the given zone, without the owner's days off (off:
+    prefs.days_off spans, read here when a caller does not pass them)."""
     if not a or not b or b <= a:
         return 0.0
+    import prefs
+    off = prefs.days_off() if off is None else off
     a, b = a.astimezone(zone), b.astimezone(zone)
     total = 0.0
     day = a.replace(hour=0, minute=0, second=0, microsecond=0)
     while day < b:
         nxt = (day + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        if day.weekday() < 5:
+        if day.weekday() < 5 and not prefs.is_off(day.date(), off):
             lo, hi = max(a, day), min(b, nxt)
             if hi > lo:
                 total += (hi - lo).total_seconds() / 3600
@@ -417,7 +420,8 @@ def ahead_of(path, branch, sha=None):
 def inventory(snap, t=None, p=None, live=None, rs=None):
     p = p or _prefs()
     t = t or cl.now()
-    zone = _zone(p)
+    import prefs
+    zone, off = _zone(p), prefs.days_off(p)
     limit_h = 24 * (p.get("stale_business_days") or 1)
     repos = {}
     if rs is None:
@@ -455,7 +459,7 @@ def inventory(snap, t=None, p=None, live=None, rs=None):
             continue
         revs, auto = review.split_reviewers(pr, pool, review._picked(snap, ref, pr.get("unit")))
         since = cl.parse_ts(pr.get("review_requested") or pr.get("opened") or pr.get("createdAt"))
-        stale = stage in OPEN_STAGES and business_hours(since, t, zone) > limit_h
+        stale = stage in OPEN_STAGES and business_hours(since, t, zone, off) > limit_h
         waits = (", ".join(revs) or "reviewer") if stage == "review" else WAITS_ON[stage]
         add(pr.get("repo"), {"kind": "pr", "ref": ref, "unit": pr.get("unit"), "title": pr.get("title"),
                              "age_h": age(pr.get("opened") or pr.get("createdAt")), "waits_on": waits,
@@ -874,7 +878,8 @@ def pr_changes(snap, inv, since, t=None, p=None):
     p = p or _prefs()
     if not since:
         return []
-    zone = _zone(p)
+    import prefs
+    zone, off = _zone(p), prefs.days_off(p)
     limit_h = 24 * (p.get("stale_business_days") or 1)
     esc_h = 24 * ((p.get("review") or {}).get("escalate_business_days") or 5)
     out, seen = [], set()
@@ -901,7 +906,7 @@ def pr_changes(snap, inv, since, t=None, p=None):
         if r.get("stage") != "review":
             continue
         start = cl.parse_ts(r.get("since"))
-        then, now = business_hours(start, since, zone), business_hours(start, t, zone)
+        then, now = business_hours(start, since, zone, off), business_hours(start, t, zone, off)
         if then < esc_h <= now:
             add(r["ref"], r.get("unit"), t, i18n.t("cli.pr_owner_call"), r.get("title"))
         elif then <= limit_h < now:

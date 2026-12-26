@@ -11,6 +11,17 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\" UserPromptSubmit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "^(Agent|Task|SendMessage|Bash|Write|Edit|MultiEdit|NotebookEdit)$|^mcp__.+__(addOrEditJiraIssueComment|editJiraIssue|createJiraIssue|createConfluenceContent|updateConfluenceContent|createConfluenceComment|updateConfluenceComment)$|^mcp__.+__[Ss][Ll][Aa][Cc][Kk]_(send_message|send_message_draft|schedule_message|complete_file_upload)$",

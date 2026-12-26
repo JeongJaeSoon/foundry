@@ -445,13 +445,14 @@ OPS = {"intake.item": _op_item, "unit.mode": _op_mode, "intake.promoted": _op_pr
 
 # ---------- CLI and board ----------
 
-def next_fire(expr, now, zone, horizon_days=8):
-    """The next minute `expr` (a 5-field cron, local time) fires after now, or None within the horizon."""
+def next_fire(expr, now, zone, horizon_days=8, off=()):
+    """The next minute `expr` (a 5-field cron, local time) fires after now, or None within the horizon. off: the
+    prefs.days_off spans, which a weekday-only cron skips."""
     import datetime as dt
     import report
     t = now.astimezone(zone).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
     for _ in range(horizon_days * 24 * 60):
-        if report._cron_fires(expr, t):
+        if report._cron_fires(expr, t) and not report.cron_rests(expr, t.date(), off):
             return t
         t += dt.timedelta(minutes=1)
     return None
@@ -469,7 +470,7 @@ def status(snap=None, p=None, now=None):
     today = sum(1 for i in (snap.get("intake") or {}).get("items", {}).values() if i.get("scanned")
                 and (cl.parse_ts(i.get("ts")) or now).astimezone(zone).date() == day)
     sched = next((s for s in p.get("schedules") or [] if "intake scan" in str(s.get("run") or "")), None)
-    nxt = next_fire(sched["cron"], now, zone) if sched else None
+    nxt = next_fire(sched["cron"], now, zone, off=prefs.days_off(p)) if sched else None
     return {"seeded": sc.get("seeded"), "last_scan": sc.get("last"), "seen_total": len(sc.get("seen") or []),
             "last": sc.get("last_result") or {}, "proposed_today": today,
             "cap": int((p.get("intake") or {}).get("scan_max_per_day", 5)),

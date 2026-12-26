@@ -7,9 +7,9 @@ An entry is resolved when its pattern was resolved at or after it; resolved entr
 expire after `nearmiss.expire_days`. A fixed pattern that recurs is open again.
 
 Waiting PRs: `pr_cycle` (the github stream) files one reminder in the PR's existing ask thread after
-`review.remind_business_days` without review, opens one owner card (close / reassign / keep waiting) after
-`review.escalate_business_days`, and asks the owner to adopt or drop an open PR no live unit owns. Dropped PRs
-leave the board with their reason; a drop key `owner/repo#*` or `owner/*#*` drops every PR it matches (`is_dropped`).
+`review.remind_business_days` without review (never on a day of prefs `days_off`), opens one owner card (close /
+reassign / keep waiting) after `review.escalate_business_days`, and asks the owner to adopt or drop an open PR no
+live unit owns. Dropped PRs leave the board with their reason; a drop key `owner/repo#*` or `owner/*#*` drops every PR it matches (`is_dropped`).
 """
 
 import fnmatch
@@ -337,7 +337,8 @@ def actions(snap, t=None, p=None, inv=None):
     p = p or _p()
     t = t or cl.now()
     rv = p.get("review") or {}
-    zone = factory._zone(p)
+    import prefs
+    zone, off = factory._zone(p), prefs.days_off(p)
     inv = inv or factory.inventory(snap, t, p)
     out = {}
     for rows in inv["repos"].values():
@@ -353,7 +354,7 @@ def actions(snap, t=None, p=None, inv=None):
                 continue
             if not factory.in_review(r["stage"]) or r.get("gh_review") == "changes":  # changes requested: the author's turn
                 continue
-            bd = factory.business_hours(cl.parse_ts(r.get("since")), t, zone) / 24
+            bd = factory.business_hours(cl.parse_ts(r.get("since")), t, zone, off) / 24
             if bd >= rv.get("escalate_business_days", 5):
                 out[r["ref"]] = "owner-decision"
             elif ask_pending(snap, r["ref"]):
@@ -382,6 +383,7 @@ def pr_cycle(p=None, now=None, dedupe=False):
     import decide
     import factory
     import outbox
+    import prefs
     import watch
     import watchers
     Info = watchers.Info
@@ -412,7 +414,7 @@ def pr_cycle(p=None, now=None, dedupe=False):
             live[ref] = str(v["state"]).upper()
 
     def decide_(snap):
-        t = now or cl.now()
+        t, zone = now or cl.now(), factory._zone(p)
         inv = factory.inventory(snap, t, p)
         rows = {r["ref"]: r for rs in inv["repos"].values() for r in rs if r["kind"] == "pr"}
         recs, lines, opened = [], [], []
@@ -422,9 +424,11 @@ def pr_cycle(p=None, now=None, dedupe=False):
         for ref, act in sorted(actions(snap, t, p, inv).items()):
             r = rows[ref]
             uid = r.get("unit")
+            if act == "remind" and prefs.is_off(t.astimezone(zone).date(), prefs.days_off(p)):
+                continue  # filed on the next day that is not off
             if act == "remind":
                 channel, thread, _ = _ask_thread(snap, ref)
-                to = due_reviewers(snap, ref, t, factory._zone(p), p["review"].get("remind_business_days", 1))
+                to = due_reviewers(snap, ref, t, zone, p["review"].get("remind_business_days", 1))
                 rec = outbox.record(uid, channel, thread, "review-remind",
                                     f"{ref} のレビューのリマインドです。お手すきの際にご確認をお願いします。", [ref],
                                     [w for w in to if w])

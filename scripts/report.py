@@ -437,20 +437,31 @@ def review_gaps(p=None, now=None):
 
 # ---------- the daily report ----------
 
+def _cron_hit(field, v):
+    for part in field.split(","):
+        if part == "*":
+            return True
+        a, _, b = part.partition("-")
+        if a.isdigit() and (int(a) <= v <= int(b) if b.isdigit() else int(a) == v):
+            return True
+    return False
+
+
 def _cron_fires(expr, t):
-    def hit(field, v):
-        for part in field.split(","):
-            if part == "*":
-                return True
-            a, _, b = part.partition("-")
-            if a.isdigit() and (int(a) <= v <= int(b) if b.isdigit() else int(a) == v):
-                return True
-        return False
+    hit = _cron_hit
     f = expr.split()
     if len(f) != 5:
         return False
     return (hit(f[0], t.minute) and hit(f[1], t.hour) and hit(f[2], t.day) and hit(f[3], t.month)
             and hit(f[4], (t.weekday() + 1) % 7))
+
+
+def cron_rests(expr, day, off):
+    """Whether a day off (prefs.days_off spans) silences this cron on `day`: it does when the cron never runs on a
+    Saturday or Sunday. A daily one runs on weekends, so it runs on a day off too."""
+    import prefs
+    f = expr.split()
+    return len(f) == 5 and not any(_cron_hit(f[4], d) for d in (0, 6, 7)) and prefs.is_off(day, off)
 
 
 def tonight(snap, p, now):
@@ -460,10 +471,10 @@ def tonight(snap, p, now):
     out, t = [], now.astimezone(_tz(p)).replace(second=0, microsecond=0)
     names = []
     import watchers
-    every = watchers.schedules(p)
+    every, off = watchers.schedules(p), prefs.days_off(p)
     while t <= end:
         for s in every:
-            if _cron_fires(s.get("cron") or "", t) and s["name"] not in names:
+            if s["name"] not in names and _cron_fires(s.get("cron") or "", t) and not cron_rests(s["cron"], t.date(), off):
                 names.append(s["name"])
                 out.append(f"{t.strftime('%H:%M')} {s['name']}")
         t += dt.timedelta(minutes=1)
@@ -1054,7 +1065,7 @@ def _send_at(p, now, at=None):
         t = now.astimezone(zone).replace(hour=h, minute=m, second=0, microsecond=0)
         if t <= now:
             t += dt.timedelta(days=1)
-        while t.weekday() >= 5:
+        while not prefs.is_workday(t, p):
             t += dt.timedelta(days=1)
     probe = t or now
     if prefs.in_window(probe, p["slack_quiet"], zone):
