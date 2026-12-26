@@ -1,5 +1,5 @@
 """When a decision card or question reaches the owner: at once when it is urgent, else at the next of prefs `cards.times`
-on `cards.days`. The board always shows every open one, with its ask time.
+on `cards.days`, never on a day off (prefs `days_off`). The board always shows every open one, with its ask time.
 
 Urgent: the asker's `--urgent incident|today|blocks`; a deadline that falls before the next ask time or today; a
 review the owner gives on someone else's PR (they wait on him); a PR the card names that lost its approval while the
@@ -47,12 +47,13 @@ def conf(p=None):
     return p.get("cards") or {}
 
 
-def next_slot(t, c, zone):
-    """The first ask time at or after t."""
+def next_slot(t, c, zone, off=()):
+    """The first ask time at or after t, on a day of `cards.days` that is not one of the days off (prefs.days_off)."""
+    import prefs
     t = t.astimezone(zone)
-    for day in range(8):
+    for day in range(366):
         d = t + dt.timedelta(days=day)
-        if d.isoweekday() not in c["days"]:
+        if d.isoweekday() not in c["days"] or prefs.is_off(d.date(), off):
             continue
         for hhmm in sorted(c["times"]):
             at = d.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
@@ -77,9 +78,11 @@ def lost_approval(snap, card, since):
 def timing(snap, card, p=None, now=None):
     """{"due", "at", "urgent"}: whether an open card (or ask) has reached its ask time, when that is, and why it does
     not wait for one (a reason code, else None)."""
+    import prefs
+    p = p or prefs.load()
     c, now, zone = conf(p), now or cl.now(), cl.zone()
     opened = cl.parse_ts(card.get("opened") or card.get("asked") or "") or now
-    slot = next_slot(opened, c, zone)
+    slot = next_slot(opened, c, zone, prefs.days_off(p))
     deadline = cl.parse_ts(card.get("deadline")) if card.get("deadline") else None
     why = card.get("urgent")
     if not why and deadline and (deadline <= slot or deadline.astimezone(zone).date() <= now.astimezone(zone).date()):

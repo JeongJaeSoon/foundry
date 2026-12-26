@@ -11,6 +11,7 @@
  "night_window": "22:00-08:00",
  "slack_quiet": "22:00-08:00",
  "handover_time": "08:00",
+ "days_off": [],
  "push_exceptions_at_night": [],
  "concurrency_max": 8,
  "auto_launch": true,

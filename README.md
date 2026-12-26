@@ -138,6 +138,8 @@ defaults carry no people, organization or service values; set yours:
   `foundry external slack-query`. Foundry never posts to those threads.
 - `required_mcp`: MCP servers a stage needs (preflight checks them).
 - `schedules`: cron entries the foreman arms.
+- `days_off` (`[]`): your days off, as dates or ranges: `foundry prefs set days_off '["2026-12-29..2027-01-03"]'`. They count as
+  a weekend for schedules, review reminders, card batches and business-day counts; urgent cards still come at once.
 - `cards` (`batch`, `times`, `days`): when decision cards are asked in chat; urgent ones are always asked at once.
 - `battery` (`enabled`, `stop_pct` 30, `resume_pct` 40, `keep_awake`): below `stop_pct` and not charging, foundry stops
   launching and parks its leads. `keep_awake` stops idle sleep while leads run; a closed lid still sleeps.

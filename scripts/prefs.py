@@ -21,6 +21,7 @@ import foundrylib as cl  # noqa: E402
 DEFAULTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "defaults", "prefs.json")
 WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+DAY_OFF_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$", re.ASCII)
 LAST_ERROR = {"error": None}
 
 
@@ -85,6 +86,9 @@ def validate(p):
             errs.append(f"{k}: must look like 22:00-08:00")
     if not HHMM_RE.match(str(p.get("handover_time", base["handover_time"]))):
         errs.append("handover_time: must look like 08:00")
+    for e in p.get("days_off") or [] if isinstance(p.get("days_off"), list) else []:
+        if not _span(e):
+            errs.append(f"days_off: each entry is a date like 2026-12-29, or first..last like 2026-12-29..2027-01-03: {e!r}")
     try:
         import zoneinfo
         zoneinfo.ZoneInfo(p.get("timezone", base["timezone"]))
@@ -315,6 +319,34 @@ def tz(p=None):
         return zoneinfo.ZoneInfo(p["timezone"])
     except Exception:
         return cl.JST
+
+
+def _span(e):
+    """(first, last) of one days_off entry, or None when it is not a real date or range."""
+    m = DAY_OFF_RE.match(e) if isinstance(e, str) else None
+    try:
+        a = dt.date.fromisoformat(m[1])
+        b = dt.date.fromisoformat(m[2] or m[1])
+    except (TypeError, ValueError):
+        return None
+    return (a, b) if a <= b else None
+
+
+def days_off(p=None):
+    """[(first, last)] of prefs days_off: the owner's dates that count as a weekend."""
+    return [x for x in map(_span, (p or load()).get("days_off") or []) if x]
+
+
+def is_off(day, off):
+    """Whether a date falls in one of the days_off spans."""
+    return any(a <= day <= b for a, b in off)
+
+
+def is_workday(t, p=None):
+    """Monday to Friday, and not one of the owner's days off, in the prefs timezone."""
+    p = p or load()
+    day = t.astimezone(tz(p)).date()
+    return day.weekday() < 5 and not is_off(day, days_off(p))
 
 
 def in_window(t, window, zone):
