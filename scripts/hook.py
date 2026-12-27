@@ -207,6 +207,14 @@ def proc_gone(proc):
     return not line or bool(start and line != start)
 
 
+def foreman_running(snap, sid, own):
+    """True when the recorded current foreman is another session whose claude process still runs, whatever `claude
+    agents` can list. own is this session's process: the foreman's own one may move to another conversation."""
+    cur = (snap.get("foreman_current") or {}).get("session")
+    procs = (snap["foundry_sessions"].get(cur) or {}).get("procs") or []
+    return bool(cur and cur != sid and procs and list(procs[0]) != list(own or []) and not proc_gone(procs[0]))
+
+
 def lost_agents(snap, sid, source, caller):
     """Running subagents with positive evidence they ended. Compaction (and /clear) keeps a session's
     subagents running, so those sources mark nothing. A resumed or restarted session's own earlier
@@ -612,16 +620,23 @@ def session_start(inp):
         records.append(("session.cleared", {"session": sid}))
     import watchers
     import launcher
-    # an old foreman conversation opened again while the recorded foreman runs is not a restart: it neither becomes
-    # the current foreman (so the running one is never told stale) nor records the definition it loaded
+    # a second session with the foreman's role while the recorded foreman runs (an old conversation opened again, a
+    # `claude -p` that inherited FOUNDRY_ROLE) is not a restart: it neither becomes the current foreman (so the running
+    # one is never told stale and stopped) nor records the definition it loaded. A /clear is the foreman's own new
+    # session id, unless it is known to come from another process than the running foreman's.
     side = False
-    if caller == roles.FOREMAN and source == "resume":
+    if caller == roles.FOREMAN:
+        own = ancestors[0] if ancestors else None
         try:
-            side = launcher.keeps_current(snap, sid, launcher.foreman_entries(snap))
+            if source == "clear":
+                side = bool(own) and foreman_running(snap, sid, own)
+            else:
+                side = (foreman_running(snap, sid, own)
+                        or launcher.keeps_current(snap, sid, launcher.foreman_entries(snap)))
         except Exception as e:  # cannot tell: it becomes current, as every foreman start did before
             log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
     if side:
-        log_decision(event="SessionStart", note=f"resumed foreman {sid} kept off: the recorded foreman is live")
+        log_decision(event="SessionStart", note=f"foreman session {sid} ({source}) kept off: the recorded foreman is live")
     if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
     if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
