@@ -1919,6 +1919,9 @@ def _op_pr_state(s, r, ts):
             p["opened"] = r["created"]
         if r.get("state") == "MERGED" and not p["merged"]:
             p["merged"] = ts
+            at = cl.parse_ts(r.get("merged_at"))
+            if at:  # GitHub's time; a record before 0.1.205 has none
+                p["merged"], p["merged_seen"] = cl.iso(at), ts
         for x in u.get("review_submits") or []:  # who is asked after a submit: a re-request names the owner again
             if r.get("reviewers") is not None and str(x.get("pr")).lower() == f"{p['repo']}#{p['number']}".lower():
                 x["reviewers_after"] = list(r["reviewers"])

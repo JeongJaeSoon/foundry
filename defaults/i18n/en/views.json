@@ -80,5 +80,7 @@
  "why_head_moved": "head moved ({pinned} → {head})",
  "why_merge_state": "Merge state {state}",
  "why_review": "Review {review}",
- "worktree": "Worktrees"
+ "worktree": "Worktrees",
+ "on_dev": "On dev only",
+ "pr_other": "Other"
 }

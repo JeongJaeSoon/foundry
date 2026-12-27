@@ -41,7 +41,8 @@ SENT = re.compile(r"(?<=[.!?。])\s+")
 GREEN = ("success", "pass", "none")
 WHO_KO = Labels({"foundry": "who_foundry", "reviewer": "reviewer", "owner": "who_owner", "others": "who_others"})
 PR_STATE_KO = Labels({"draft": "draft", "review": "review_wait", "changes": "changes_requested",
-                      "approved": "approved_ci_wait", "merge-wait": "merge_wait", "release-wait": "release_wait"})
+                      "approved": "approved_ci_wait", "merge-wait": "merge_wait", "release-wait": "release_wait",
+                      "deployed-dev": "on_dev", "prod-waiting": "on_dev"})
 WAIT_KO = Labels({"pr-review": "review", "pr-merge": "merge", "ci": "ci", "jira": "jira", "time": "time",
                   "team": "other_team", "deploy-window": "deploy_window", "battery": "battery"})
 CI_KO = Labels({"review_gate": "ci_review_gate", "needs_approval": "ci_review_gate",
@@ -352,14 +353,17 @@ def pr_rows(snap, m):
 # Each bucket: (key, catalog key of its label, the PR states it counts).
 PR_BUCKETS = (("review", "review_wait", ("review",)), ("changes", "changes_requested", ("changes",)),
               ("merge", "merge_wait", ("approved", "merge-wait")),
-              ("release", "release_wait", ("release-wait",)), ("draft", "draft", ("draft",)))
+              ("release", "release_wait", ("release-wait",)), ("dev", "on_dev", ("deployed-dev", "prod-waiting")),
+              ("draft", "draft", ("draft",)))
 
 
 def pr_counts(rows):
-    """{total, stale, buckets: [{key, label, n}], text: "PR 16 · 리뷰 대기 11 · 머지 대기 1 · 릴리스 대기 4"}."""
+    """{total, stale, buckets: [{key, label, n}], text: "PR 16 · 리뷰 대기 11 · 머지 대기 1 · 릴리스 대기 4"}. The
+    buckets add up to the total: a state none of them names is counted as `other`."""
     rows = list(rows or [])
     buckets = [{"key": k, "label": _tr(label), "n": sum(1 for r in rows if r.get("state") in states)}
                for k, label, states in PR_BUCKETS]
+    buckets.append({"key": "other", "label": _tr("pr_other"), "n": len(rows) - sum(b["n"] for b in buckets)})
     buckets = [b for b in buckets if b["n"]]
     text = " · ".join([f"PR {len(rows)}"] + [f"{b['label']} {b['n']}" for b in buckets])
     return {"total": len(rows), "stale": sum(1 for r in rows if r.get("stale")), "buckets": buckets, "text": text}

@@ -18,6 +18,13 @@ import octicons  # noqa: E402
 # the last four (or in 팀 대기 while a PR of it is still open), by unit_state.
 SECTION_KEYS = ("in_progress", "waiting_owner", "waiting_others", "queue", "release_wait", "released", "done",
                 "cancelled")
+# What the status view draws (lanes): the sections, with 팀 대기 split by what a unit waits for and 보류 apart from
+# 대기열. Display only: every other reader keeps SECTION_KEYS. Each lane: (key, catalog key of its label).
+LANES = (("in_progress", "section_in_progress"), ("waiting_owner", "section_waiting_owner"),
+         ("due_today", "lane_due_today"), ("waiting_people", "lane_waiting_people"), ("dated", "lane_dated"),
+         ("queue", "section_queue"), ("parked", "status_parked"), ("release_wait", "section_release_wait"),
+         ("released", "section_released"), ("done", "section_done"), ("cancelled", "section_cancelled"))
+DATE_WAITS = ("time", "deploy-window")
 ARCHIVABLE = ("released", "done", "cancelled")  # never 팀 대기 or release_wait: something still moves there
 
 
@@ -148,12 +155,85 @@ def summary(m):
             sec["items"], sec["count"] = items, len(items)
     counts = {sec["key"]: sec["count"] for sec in m["sections"]}
     m["counts"] = counts
+    m["lanes"] = lanes(m)
     decisions = len(m["cards"]) + len(m["asks"])
     m["cards_open"] = decisions
     owner = len(items)
     attention = bool(decisions or m["approvals"] or m["halts"] or m["foreman_down"] or owner)
-    return {"counts": counts, "decisions": decisions, "approvals": len(m["approvals"]), "attention": attention,
-            "owner_wait": owner}
+    return {"counts": counts, "lanes": {x["key"]: x["count"] for x in m["lanes"]}, "decisions": decisions,
+            "approvals": len(m["approvals"]), "attention": attention, "owner_wait": owner}
+
+
+def lane_of(r, section, now, fresh):
+    """(lane, date) of a row. An open 팀 대기 row: a lead running a turn is 진행 중 (the session state the sessions
+    stream records from `claude agents`' status, believed only while that stream collects); else a date wait due today
+    or overdue; else 날짜 예약 when dates are all it waits on; else (a person, CI, no wait, an unknown kind) 리뷰·다른 팀
+    대기. A finished unit is never open work: with a PR still recorded open it is drawn under 완료."""
+    if section == "queue":
+        return ("parked" if r["status"] == "parked" else "queue"), None
+    if section != "waiting_others":
+        return section, None
+    if r["closed"]:
+        return "done", None
+    if fresh and (r["session"] or {}).get("state") == "running":
+        return "in_progress", None
+    dates = [cl.parse_ts(w.get("until")) if w["kind"] in DATE_WAITS else None for w in r["waits"]]
+    first = min((d for d in dates if d), default=None)
+    if first and first.astimezone(cl.zone()).date() <= now.astimezone(cl.zone()).date():
+        return "due_today", first
+    return ("dated", first) if first and all(dates) else ("waiting_people", None)
+
+
+def lanes(m):
+    """m["lanes"]: [{key, label, section, count, units, when}], each row of m["sections"] in exactly one lane, by id.
+    section: what the heading already says of a row's status or group; when: {unit: the text its row leads with}."""
+    now = cl.parse_ts(m.get("generated")) or cl.now()
+    fresh = bool((m.get("foreman") or {}).get("alive"))
+    found = {k: [] for k, _ in LANES}
+    for sec in m["sections"]:
+        for r in sec["rows"]:
+            lane, at = lane_of(r, sec["key"], now, fresh)
+            found[lane].append((at, r))
+    out = []
+    for key, label in LANES:
+        rows = found[key]
+        if key in ("due_today", "dated"):
+            rows.sort(key=lambda x: x[0])
+        when = {r["id"]: _when(at, now) for at, r in rows if at}
+        if key == "done":
+            when = {r["id"]: i18n.t("board.ps_pr_open", pr=r["state"]["detail"]) for _, r in rows
+                    if r["group"] == "waiting_others"}
+        out.append({"key": key, "label": i18n.t("board." + label), "units": [r["id"] for _, r in rows], "when": when,
+                    "section": "waiting_others" if key in ("due_today", "waiting_people", "dated") else key,
+                    "count": m["counts"]["waiting_owner"] if key == "waiting_owner" else len(rows)})
+    return out
+
+
+def _when(at, now):
+    at, now = at.astimezone(cl.zone()), now.astimezone(cl.zone())
+    return at.strftime("%H:%M" if at.date() == now.date() else "%m-%d %H:%M")
+
+
+def lane_sections(m):
+    """The lanes as the renderers draw them: section-shaped, with their rows (오너 대기 with its items)."""
+    rows = {r["id"]: r for sec in m["sections"] for r in sec["rows"]}
+    items = {sec["key"]: sec["items"] for sec in m["sections"] if "items" in sec}
+    return [{**x, "rows": [rows[uid] for uid in x["units"]],
+             **({"items": items[x["key"]]} if x["key"] in items else {})} for x in m["lanes"]]
+
+
+def _now_text(r, when=None):
+    """A row's 지금 text. In a lane that names a date: that, what else it waits on, and the due wait's note (the bare
+    ISO dates of its summary would only repeat it)."""
+    if not when or r["closed"]:  # a finished unit's `when` already names the PR its summary does
+        return when or r["summary"]
+    if r["held"] or r.get("monitor_wait"):
+        return f"{when} · {r['summary']}"
+    import views
+    due = min((w for w in r["waits"] if w["kind"] in DATE_WAITS and cl.parse_ts(w.get("until"))),
+              key=lambda w: cl.parse_ts(w["until"]))
+    others = "; ".join(f"{w['kind']} {w.get('ref') or ''}".strip() for w in r["waits"] if w["kind"] not in DATE_WAITS)
+    return " · ".join(filter(None, [when, others, views.gist(due.get("note"), 90)]))
 
 
 def owner_wait(m):
@@ -504,8 +584,7 @@ def chain_text(c):
 
 def band(m):
     sm = m.get("summary") or summary(m)
-    c = sm["counts"]
-    parts = ["  ".join(f"{sec['label']} {c[sec['key']]}" for sec in m["sections"] if sec["key"] != "waiting_owner"),
+    parts = ["  ".join(f"{x['label']} {x['count']}" for x in m["lanes"] if x["key"] != "waiting_owner"),
              i18n.t("board.band_owner_wait", n=sm["owner_wait"]), i18n.t("board.band_decisions", n=sm["decisions"]),
              i18n.t("board.band_approvals", n=sm["approvals"]),
              i18n.t("board.band_pressure", level=m["pressure"].get("level") or "ok")]
@@ -530,13 +609,13 @@ def band(m):
     return " | ".join(parts)
 
 
-def _row_text(r, col):
+def _row_text(r, col, when=None):
     sess = f" [{r['session']['state']}]" if r["session"] else ""
     inbox = f" [inbox {len(r['inbox'])}]" if r["inbox"] else ""
     appr = f" [approvals {len(r['approvals'])}]" if r["approvals"] else ""
     refs = f" ({_refs(r)})" if _refs(r) else ""
     fl = "".join(f" <{f}>" for f in flags(r))
-    return f"  {r['id']:<24} {col[:22]:<22} {r['title'][:36]:<36} {r['summary'][:50]}{refs}{fl}{inbox}{appr}{sess}"
+    return f"  {r['id']:<24} {col[:22]:<22} {r['title'][:36]:<36} {_now_text(r, when)[:50]}{refs}{fl}{inbox}{appr}{sess}"
 
 
 def render_text(snap, view="status", repo=None):
@@ -653,7 +732,7 @@ def text_of(m):
                 r, label = by_id[uid]
                 out.append(_row_text(r, label))
     else:
-        for sec in m["sections"]:
+        for sec in lane_sections(m):
             out.append(f"\n## {sec['label']} ({sec['count']})")
             if "items" in sec:
                 out.extend(f"  {x['unit'] or '-':<24} {x['state'][:60]:<60} {x['title'][:36]}" for x in sec["items"])
@@ -663,7 +742,7 @@ def text_of(m):
             if not sec["rows"]:
                 out.append("  -")
             for r in sec["rows"]:
-                out.append(_row_text(r, ", ".join(r["repos"]) or "-"))
+                out.append(_row_text(r, ", ".join(r["repos"]) or "-", sec["when"].get(r["id"])))
     approvals = [a for a in m["approvals"] if not by_project or (a.get("tier") or 0) < 3]
     if approvals:
         out.append("\n## " + i18n.t("board.h_approvals", n=len(approvals)))
@@ -1150,7 +1229,7 @@ def html_of(m):
     none = tr("none")
     empty = f"<tr><td colspan='5' class='empty'>{none}</td></tr>"
     secs = []
-    for sec in m["sections"]:
+    for sec in lane_sections(m):
         if "items" in sec:
             rows = "".join(f"<tr class='row'><td title='{e(x['unit'] or '')}'>{e(views.short_unit(x['unit']) or '-')}</td><td>{e(x['title'])}</td><td>{e(x['state'])}</td>"
                            f"<td colspan='2' class='dim'>{e(x['text'][:120])}</td></tr>" for x in sec["items"]) \
@@ -1162,7 +1241,7 @@ def html_of(m):
             continue
         rows = "".join(
             f"<tr class='row' onclick=\"toggle('{e(r['id'])}')\"><td title='{e(r['id'])}'>{e(views.short_unit(r['id']))} {_badge(r['status'])}</td><td>{e(r['title'])}</td>"
-            f"<td>{e(r['summary'])}</td><td>{e((r['updated'] or '')[5:16].replace('T', ' '))}</td>"
+            f"<td>{e(_now_text(r, sec['when'].get(r['id'])))}</td><td>{e((r['updated'] or '')[5:16].replace('T', ' '))}</td>"
             f"<td>{e(r['session']['state'] if r['session'] else '')}</td></tr>"
             f"<tr id='d-{e(r['id'])}' class='detail' hidden><td colspan='5'>{_detail(r)}</td></tr>"
             for r in sec["rows"]) or empty
@@ -1194,7 +1273,7 @@ h1{{font-size:18px;margin:0 0 4px}} .gen{{color:#8b949e;font-size:12px;margin-bo
 section{{margin-bottom:20px}} h2{{font-size:14px;margin:0 0 6px;border-left:4px solid #8b949e;padding-left:8px}}
 h2 span{{color:#8b949e;font-weight:normal}} h3{{font-size:13px;margin:10px 0 4px}} ul.ho{{margin:0;padding-left:18px}}
 section.waiting_owner h2{{border-color:#d29922}} section.in_progress h2{{border-color:#2f81f7}}
-section.waiting_others h2{{border-color:#a371f7}} section.done h2,section.released h2{{border-color:#3fb950}}
+section.waiting_people h2{{border-color:#a371f7}} section.due_today h2{{border-color:#db6d28}} section.done h2,section.released h2{{border-color:#3fb950}}
 section.release_wait h2{{border-color:#8250df}} section.cancelled h2{{border-color:#8b949e}}
 table{{border-collapse:collapse;width:100%;table-layout:fixed}} th:nth-child(1){{width:18%}} th:nth-child(2){{width:24%}} th:nth-child(4){{width:11%}} th:nth-child(5){{width:8%}} th,td{{text-align:left;padding:5px 8px;border-bottom:1px solid #8b949e33;vertical-align:top}}
 th{{background:#f6f8fa;font-weight:600;font-size:12px}} tr.row{{cursor:pointer}} tr.row:hover{{background:#f6f8fa}}

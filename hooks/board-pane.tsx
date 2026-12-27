@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Approval, BoardModel, BoardRow, Card, CardBrief, ColumnKey, Escalation, Handover, InventoryItem, Metrics, ProjectGroup, ProjectItem, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
+import type { Approval, BoardModel, BoardRow, Card, CardBrief, ColumnKey, Escalation, Handover, InventoryItem, Metrics, OwnerItem, ProjectGroup, ProjectItem, PrSummary, PrTabRow, RepoBlock, ReviewerLoad, Tile, UnitView, View } from '../types'
 import { GH_COLOR, GH_NERD, GH_REVIEW, HEADING_BADGE, NOTE_COLOR, PASTEL, PROJECT_BAR, repoAccent, SECTION_TONE, STATUS_TONE, type Tone } from './palette'
 import { declareSlash, ownerRun, slashRun, stateDir } from './slash'
 import { registerSpawn } from './spawn'
@@ -218,6 +218,8 @@ export const PANE_KO = {
   waiton_merge: '머지 대기',
   waiton_release: '릴리스 대기',
   waiton_reviewer: '리뷰 대기',
+  prtab_on_dev: 'dev만 배포됨',
+  prtab_other: '그 외',
 } as const
 export type PaneKey = keyof typeof PANE_KO
 export type Tr = (key: PaneKey, vars?: Record<string, string | number>) => string
@@ -674,11 +676,14 @@ const wtState = (it: InventoryItem, t: Tr = KO_TR): Exclude<Cell, string> | null
 // or a repo filter.
 const PR_BUCKETS: [string, PaneKey, string[]][] = [
   ['review', 'prtab_review', ['review']], ['changes', 'review_changes', ['changes']],
-  ['merge', 'prtab_merge_wait', ['approved', 'merge-wait']], ['release', 'prtab_release_wait', ['release-wait']], ['draft', 'prtab_draft', ['draft']],
+  ['merge', 'prtab_merge_wait', ['approved', 'merge-wait']], ['release', 'prtab_release_wait', ['release-wait']],
+  ['dev', 'prtab_on_dev', ['deployed-dev', 'prod-waiting']], ['draft', 'prtab_draft', ['draft']],
 ]
 export function prSummaryOf(m: BoardModel, rows: PrTabRow[], t: Tr = KO_TR): PrSummary {
   if (m.pr_summary && rows.length === m.pr_summary.total) return m.pr_summary
-  const buckets = PR_BUCKETS.map(([k, label, sts]) => ({ key: k, label: t(label), n: rows.filter(r => sts.includes(r.state)).length })).filter(b => b.n)
+  const named = PR_BUCKETS.map(([k, label, sts]) => ({ key: k, label: t(label), n: rows.filter(r => sts.includes(r.state)).length }))
+  const other = rows.length - named.reduce((n, b) => n + b.n, 0)
+  const buckets = [...named, { key: 'other', label: t('prtab_other'), n: other }].filter(b => b.n)
   return { total: rows.length, stale: rows.filter(r => r.stale).length, buckets,
            text: [`PR ${rows.length}`, ...buckets.map(b => `${b.label} ${b.n}`)].join(' · ') }
 }
@@ -752,6 +757,16 @@ const INV_COLS = (t: Tr): Col[] => [
 // left out. ANDON and a down foreman come first, rose; the text alone carries the meaning, the pastel tone ranks it.
 type Pill = { key: string; text: string; tone: Tone }
 
+// The status view's headings: board.py's lanes with their rows, or the sections themselves from an older model.
+type LaneView = { key: string; label: string; count: number; section: string; rows: BoardRow[]; when: Record<string, string>; items?: OwnerItem[] }
+export function lanesOf(m: BoardModel): LaneView[] {
+  if (!m.lanes) return m.sections.map(s => ({ ...s, section: s.key, when: {} }))
+  const byId = new Map(m.sections.flatMap(s => s.rows).map(r => [r.id, r]))
+  return m.lanes.map(({ units, ...l }) => ({
+    ...l, rows: units.flatMap(id => byId.get(id) ?? []), items: m.sections.find(s => s.key === l.key)?.items,
+  }))
+}
+
 // Counts come from board.py's summary(), the same numbers the text/HTML band and the board headers show.
 function bandPills(m: BoardModel, pc = false): Pill[] {
   const t = trOf(m)
@@ -765,7 +780,7 @@ function bandPills(m: BoardModel, pc = false): Pill[] {
   if (m.stale_foremen) out.push({ key: 'stale-foremen', text: t(m.stale_foremen_failed ? 'pill_stale_foremen_failed' : 'pill_stale_foremen', { n: m.stale_foremen }), tone: 'others' })
   const stalled = m.sections.flatMap(s => s.rows).filter(r => r.stall).length
   if (stalled) out.push({ key: 'stall', text: t('pill_stall', { n: stalled }), tone: 'alarm' })
-  const run = count('in_progress')
+  const run = m.summary?.lanes?.in_progress ?? count('in_progress')
   if (run) out.push({ key: 'run', text: t('pill_run', { n: run }), tone: 'run' })
   const owner = m.summary?.owner_wait ?? count('waiting_owner')
   if (owner) out.push({ key: 'owner', text: t('pill_owner', { n: owner }), tone: 'owner' })
@@ -930,6 +945,14 @@ function stateOf(r: BoardRow, t: Tr, section?: string): Cell {
   const d = detailOf(r, t)
   if (section === r.status && d) return { t: d.t, color: d.color ?? STATUS_COLOR[r.status] }
   return { t: word, color: STATUS_COLOR[r.status], sub: d?.t ?? '', subColor: d?.color }
+}
+
+// A row whose lane names a date (or a finished unit's open PR): that first, then a flag or what else it waits on.
+function whenCell(r: BoardRow, t: Tr, when: string): Cell {
+  if (r.closed) return { t: when, color: STATUS_COLOR.done }
+  const flag = rowFlags(r, t)[0]
+  const w = r.waits.find(x => x.kind !== 'time' && x.kind !== 'deploy-window')
+  return { t: when, color: STATUS_COLOR[r.status], sub: flag ?? (w ? waitText(w, t) : ''), subColor: flag ? 'warning' : undefined }
 }
 
 function rowFlags(r: BoardRow, t: Tr = KO_TR) {
@@ -1144,7 +1167,7 @@ async function drawPane($: EngineInterface, e: any) {
         {notice}
         <Band m={model} Text={Text} Box={Box} hint={false} pc />
         <Box key="fold-counts">
-          <Text dimColor>{[...model.sections.map(s => `${s.label} ${s.count}`), ...(model.archived_count ? [t('pill_archived', { n: model.archived_count })] : [])].join(' · ')}</Text>
+          <Text dimColor>{[...lanesOf(model).map(s => `${s.label} ${s.count}`), ...(model.archived_count ? [t('pill_archived', { n: model.archived_count })] : [])].join(' · ')}</Text>
         </Box>
       </Box>
     )
@@ -1503,17 +1526,17 @@ async function drawPane($: EngineInterface, e: any) {
   const tabs = fitTabs(repoNames, repo, avail, `PR (${prAll.length})`, t)
   const decisionsOpen = model.summary?.decisions ?? model.cards_open ?? (model.cards ?? []).length
   // A unit row: its title (the branch is foundry/<KEY>, the key again, so it stays in the detail view).
-  const boardRow = (r: BoardRow, section?: string) => (
+  const boardRow = (r: BoardRow, section?: string, when?: string) => (
     <Button key={r.id} plain onPress={() => update($, selected, () => r.id)}>
       {' '}
       {cells(unitCols, {
-        id: r.id, title: r.title || r.id, pr: { t: prOf(r), dim: true }, st: stateOf(r, t, section),
+        id: r.id, title: r.title || r.id, pr: { t: prOf(r), dim: true }, st: when ? whenCell(r, t, when) : stateOf(r, t, section),
         age: { t: fmtAge(hoursSince(r.updated, model.generated)), dim: true },
       })}
     </Button>
   )
-  const unitTable = (k: string, rs: BoardRow[], section?: string) =>
-    [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section))]
+  const unitTable = (k: string, rs: BoardRow[], section?: string, when: Record<string, string> = {}) =>
+    [<Head key={`h-${k}`} k={k} cs={unitCols} />, ...rs.map(r => boardRow(r, section, when[r.id]))]
   const units =
     view === 'project'
       ? null
@@ -1526,7 +1549,7 @@ async function drawPane($: EngineInterface, e: any) {
             </Section>
           )
         })
-      : model.sections.map(s => {
+      : lanesOf(model).map(s => {
           // 오너 대기 lists summary.owner_wait's own union (board.py owner_items): one row per card, ask, owner
           // to-do or bare waiting_owner unit, so its header always equals the band's 오너 대기 pill.
           if (s.items)
@@ -1547,7 +1570,7 @@ async function drawPane($: EngineInterface, e: any) {
           const rs = s.rows.filter(keep)
           return (
             <Section key={`s-${s.key}`} tone={SECTION_TONE[s.key] ?? 'others'} title={`${s.label} (${rs.length})`}>
-              {rs.length === 0 ? <Text dimColor> -</Text> : unitTable(`s-${s.key}`, rs, s.key)}
+              {rs.length === 0 ? <Text dimColor> -</Text> : unitTable(`s-${s.key}`, rs, s.section, s.when)}
             </Section>
           )
         })

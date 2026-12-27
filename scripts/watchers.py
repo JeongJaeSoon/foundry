@@ -1061,7 +1061,8 @@ def pr_state_record(uid, ref, pr):
              "draft": pr.get("isDraft"), "review": pr.get("reviewDecision"), "ci": ci, "head": pr.get("headRefOid"),
              "branch": pr.get("headRefName"), "title": pr.get("title"), "created": pr.get("createdAt"),
              "merge_state": pr.get("mergeStateStatus"), "reviewers": revs, "approvers": apps,
-             "auto_reviewers": auto, "feedback": reviews, "threads": threads}
+             "auto_reviewers": auto, "feedback": reviews, "threads": threads,
+             **({"merged_at": pr["mergedAt"]} if pr.get("mergedAt") else {})}
 
 
 def pr_unit(snap, ref):

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import {
-  ageCell, bar, buildText, cols, fitRef, ghCell, gitIcon, ICONS, invKind, openable, prState, fitKeys, fitTabs, fmtAge, isNewer, pad, RIGHT_MARGIN, shortPath, shortPaths, STATUS_KO, tileColumns, TILE_W,
+  ageCell, bar, buildText, cols, prSummaryOf, fitRef, ghCell, gitIcon, ICONS, invKind, openable, prState, fitKeys, fitTabs, fmtAge, isNewer, pad, RIGHT_MARGIN, shortPath, shortPaths, STATUS_KO, tileColumns, TILE_W,
   failText, FAIL_LOG, knownRepos, prHref, resultLine, RESULT_TTL_MS, shortUnit, tableLines, tableWidths, wrapSegs,
 } from './board-pane'
 import type { TCell } from './board-pane'
@@ -1088,6 +1088,42 @@ test('0.1.31 repo accent: the hash matches views.py, every pair reads at 4.5:1, 
   expect([openable('https://github.com/o/r/pull/1'), openable('file:///etc/hosts'), openable('https://x y'), openable(null)])
     .toEqual([true, false, false, false])
   expect([ageCell(2).dim, ageCell(30).color, ageCell(10).color, ageCell(10).dim]).toEqual([true, 'warning', undefined, undefined])
+})
+
+test('0.1.205 the status view, the band and the folded line follow board.py’s lanes; a row leads with its date', async ($, on) => {
+  const h = harness(on)
+  const m = model() as any
+  const wait = (kind: string, until: string | null) => ({ wid: kind, kind, ref: kind === 'time' ? null : 'example-org/x#1', until, note: null })
+  const others = (id: string, waits: any[], patch = {}) =>
+    ({ ...row(id, id, 'x'), status: 'waiting_others', waits, approvals: [], ...patch })
+  m.sections[2].rows = [others('busy', [wait('pr-review', null)]), others('due', [wait('pr-review', null), wait('time', '2026-11-18T15:30:00+09:00')]),
+    others('rev', [wait('pr-review', null)]),
+    { ...others('fin', []), status: 'done', closed: true, state: { group: 'waiting_others', label: '팀 대기', detail: 'PR #1' } }]
+  m.sections[4].rows = [{ ...row('stop', 'stop', 'x'), status: 'parked', waits: [], approvals: [] }]
+  const lane = (key: string, label: string, section: string, units: string[], when = {}) => ({ key, label, section, count: units.length, units, when })
+  m.lanes = [lane('in_progress', '진행 중', 'in_progress', ['alpha', 'busy']), lane('due_today', '오늘 할 일', 'waiting_others', ['due'], { due: '15:30' }),
+    lane('waiting_people', '리뷰·다른 팀 대기', 'waiting_others', ['rev']), lane('queue', '대기열', 'queue', []),
+    lane('parked', '보류', 'parked', ['stop']), lane('done', '완료', 'done', ['fin'], { fin: '완료 · PR #1 열려 있음' })]
+  m.summary = { counts: { in_progress: 1 }, lanes: { in_progress: 2 }, decisions: 0, approvals: 0, attention: false, owner_wait: 0 }
+  h.state.model = m
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount(BAND)
+  expect(await pill(band, '진행 2')).toBeTruthy()
+  await band.unmount()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  for (const title of ['진행 중 (2)', '오늘 할 일 (1)', '리뷰·다른 팀 대기 (1)', '대기열 (0)', '보류 (1)', '완료 (1)'])
+    expect((await ui.findAll({ type: 'Text' })).some((x: any) => x.text === title)).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /^타인 대기 \(/ })).toBeUndefined()
+  const line = async (key: string) => (await ui.find({ type: 'Button', key }))!.text
+  expect(await line('due')).toMatch(/15:30 리뷰 대기 #1/)
+  expect(await line('busy')).toContain('팀 대기')  // drawn under 진행 중, so its own status is named
+  expect(await line('fin')).toContain('완료 · PR #1')
+  await ui.unmount()
+})
+
+test('0.1.205 the PR parts of a filtered list add up too', () => {
+  const s = prSummaryOf(model() as any, ['review', 'deployed-dev', 'prod-waiting', 'odd'].map(state => ({ state })) as any)
+  expect(s.text).toBe('PR 4 · 리뷰 대기 1 · dev만 배포됨 2 · 그 외 1')
 })
 
 test('0.1.31 PR tab: one block per repo with its accent header, a link on the ref and the unit, a press opens the PR', async ($, on) => {

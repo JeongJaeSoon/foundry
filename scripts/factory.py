@@ -894,7 +894,8 @@ def pr_changes(snap, inv, since, t=None, p=None):
 
     for uid, u in (snap.get("units") or {}).items():
         for pr in u.get("prs") or []:
-            when = cl.parse_ts(pr.get("merged"))
+            # when foundry saw it: a merge just before the snapshot, read after it, is news to that snapshot
+            when = cl.parse_ts(pr.get("merged_seen") or pr.get("merged"))
             if when and when > since:
                 add(f"{pr.get('repo')}#{pr.get('number')}", uid, when, i18n.t("cli.pr_merged"), pr.get("title"))
     rows = [r for rs in (inv.get("repos") or {}).values() for r in rs if r.get("kind") == "pr"]
