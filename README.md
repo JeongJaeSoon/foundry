@@ -165,7 +165,8 @@ Every integration is off until configured. With GitHub alone you get units, lead
   through `gh` (comments, labels from prefs `sync.github.labels`, close and reopen); the dispatcher agent posts.
 - **Slack**: routine outbox items (review asks, reminders) are filed by leads and sent by the dispatcher through a
   Slack MCP server; a lead or the foreman given an owner order sends directly. Quiet hours and dedup are enforced by a
-  hook on every send, which also appends prefs `slack.footer` to every message and thread reply. Without a channel nothing is sent.
+  hook on every send, which also appends prefs `slack.footer` to every message, thread reply, edited message and upload
+  comment. Without a channel nothing is sent.
 - **Notes**: Obsidian through its MCP server, optional.
 - **Tools**: no agent carries a `tools:` allowlist; every foundry role inherits every tool and MCP server you have
   enabled, whatever its name (0.1.173). A running session keeps the tool list it started with until it is relaunched.

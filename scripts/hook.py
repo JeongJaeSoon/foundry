@@ -207,6 +207,14 @@ def proc_gone(proc):
     return not line or bool(start and line != start)
 
 
+def foreman_running(snap, sid, own):
+    """True when the recorded current foreman is another session whose claude process still runs, whatever `claude
+    agents` can list. own is this session's process: the foreman's own one may move to another conversation."""
+    cur = (snap.get("foreman_current") or {}).get("session")
+    procs = (snap["foundry_sessions"].get(cur) or {}).get("procs") or []
+    return bool(cur and cur != sid and procs and list(procs[0]) != list(own or []) and not proc_gone(procs[0]))
+
+
 def lost_agents(snap, sid, source, caller):
     """Running subagents with positive evidence they ended. Compaction (and /clear) keeps a session's
     subagents running, so those sources mark nothing. A resumed or restarted session's own earlier
@@ -416,6 +424,15 @@ def pre_tool_use(inp):
                      reason=why or "draft")
         return deny(why) if why else signed(ti, draft=True)
 
+    if sg.is_slack_edit(tool):
+        warnings = []
+        why = sg.edit_decision(tool, ti, cl.now(), cl.load_config(), snap["send_overrides"], warnings.append)
+        target = str(ti.get("channel_id") or "")[:40]
+        for w in warnings:
+            log_decision(**base, target=target, decision="warn", reason=w)
+        log_decision(**base, target=target, decision="deny" if why else "allow", reason=why or "edit")
+        return deny(why) if why else update_input(sg.signed_edit(ti))
+
     if sg.is_slack_send(tool):
         t = cl.now()
         cfg = cl.load_config()
@@ -478,7 +495,10 @@ def signed_command(cmd, cwd):
 def signed(ti, draft=False):
     """Append prefs slack.footer to a Slack message that lacks it, through updatedInput (no permission decision,
     so the normal permission flow still applies): no prompt or agent has to remember it."""
-    updated = sg.with_footer(ti, draft=draft)
+    update_input(sg.with_footer(ti, draft=draft))
+
+
+def update_input(updated):
     if updated:
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 
@@ -600,16 +620,23 @@ def session_start(inp):
         records.append(("session.cleared", {"session": sid}))
     import watchers
     import launcher
-    # an old foreman conversation opened again while the recorded foreman runs is not a restart: it neither becomes
-    # the current foreman (so the running one is never told stale) nor records the definition it loaded
+    # a second session with the foreman's role while the recorded foreman runs (an old conversation opened again, a
+    # `claude -p` that inherited FOUNDRY_ROLE) is not a restart: it neither becomes the current foreman (so the running
+    # one is never told stale and stopped) nor records the definition it loaded. A /clear is the foreman's own new
+    # session id, unless it is known to come from another process than the running foreman's.
     side = False
-    if caller == roles.FOREMAN and source == "resume":
+    if caller == roles.FOREMAN:
+        own = ancestors[0] if ancestors else None
         try:
-            side = launcher.keeps_current(snap, sid, launcher.foreman_entries(snap))
+            if source == "clear":
+                side = bool(own) and foreman_running(snap, sid, own)
+            else:
+                side = (foreman_running(snap, sid, own)
+                        or launcher.keeps_current(snap, sid, launcher.foreman_entries(snap)))
         except Exception as e:  # cannot tell: it becomes current, as every foreman start did before
             log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
     if side:
-        log_decision(event="SessionStart", note=f"resumed foreman {sid} kept off: the recorded foreman is live")
+        log_decision(event="SessionStart", note=f"foreman session {sid} ({source}) kept off: the recorded foreman is live")
     if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
     if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
@@ -938,13 +965,13 @@ def main():
 
 
 def fail_closed(inp):
-    """Without state: a foundry session, or a Slack send, is denied when its guard crashed; others fail open.
+    """Without state: a foundry session, or a Slack send, draft or edit, is denied when its guard crashed; others fail open.
     A session known only from the journal is looked up in snapshot.json read raw (load() may be what crashed)."""
     if inp.get("tool_name") == "Write":
         return False  # the Write hook only warns about size: it never denies, not even when it crashes
     if (os.environ.get("FOUNDRY_ROLE") or os.environ.get("FOUNDRY_SESSION") == "1"
             or str(inp.get("agent_type") or "").startswith("foundry:")
-            or sg.is_slack_send(str(inp.get("tool_name") or "")) or sg.is_slack_draft(str(inp.get("tool_name") or ""))):
+            or any(f(str(inp.get("tool_name") or "")) for f in (sg.is_slack_send, sg.is_slack_draft, sg.is_slack_edit))):
         return True
     try:
         with open(cl.path("snapshot.json")) as f:

@@ -28,6 +28,8 @@ SUCCESS_RE = re.compile(r'"ok"\s*:\s*true|\b\d{10}\.\d{6}\b|slack\.com/archives/
 
 SEND_RE = re.compile(r"(?i)^mcp__.+__slack_(send_message|schedule_message|complete_file_upload)$")
 DRAFT_RE = re.compile(r"(?i)^mcp__.+__slack_send_message_draft$")
+EDIT_RE = re.compile(r"(?i)^mcp__.+__slack_edit_message$")
+PING_RE = re.compile(MENTION_RE.pattern + r"|<!(?:here|channel|everyone)\b")
 LINK_RE = re.compile(r"https://[\w.-]*slack\.com/[^\s\"'<>)]+")
 
 
@@ -39,6 +41,11 @@ def is_slack_send(tool_name):
 def is_slack_draft(tool_name):
     """A draft saved in the owner's Slack (Drafts & Sent), never posted: format rules apply, send gates do not."""
     return bool(DRAFT_RE.match(tool_name or ""))
+
+
+def is_slack_edit(tool_name):
+    """New text for a message already posted: signed like a sent one, but no new post (edit_decision)."""
+    return bool(EDIT_RE.match(tool_name or ""))
 
 
 def draft_decision(tool_input):
@@ -167,10 +174,12 @@ def strip_footer(text, foot=None):
 
 
 def with_footer(tool_input, foot=None, draft=False):
-    """The input with a blank line and prefs slack.footer appended to a message or thread reply that does not end with
-    it (passed to Claude Code as the PreToolUse updatedInput), or None when nothing changes. A reply draft stays as it
-    is: the owner sends it as his own words."""
+    """The input with a blank line and prefs slack.footer appended to a message, thread reply or upload comment that
+    does not end with it (passed to Claude Code as the PreToolUse updatedInput), or None when nothing changes. A reply
+    draft stays as it is: the owner sends it as his own words. An upload without a comment gets none."""
     key = "message" if "message" in tool_input else "text" if "text" in tool_input else None
+    if not key and str(tool_input.get("initial_comment") or "").strip():
+        key = "initial_comment"
     if not key or (draft and tool_input.get("thread_ts")) or not isinstance(tool_input[key], str):
         return None
     foot = foot or _footer()
@@ -178,6 +187,20 @@ def with_footer(tool_input, foot=None, draft=False):
     if text == foot or text.endswith(("\n" + foot, " " + foot)):  # on its own line, or after the last words
         return None
     return {**tool_input, key: f"{text}\n\n{foot}"}
+
+
+def signed_edit(tool_input, foot=None):
+    """with_footer for an edit, or None when nothing changes. The new text is often the posted one read back with
+    lines added below its signature: that old signature line goes, so one is left at the end."""
+    foot, text = foot or _footer(), tool_input.get("message")
+    if not isinstance(text, str):
+        return None
+    lines = text.rstrip().split("\n")
+    if foot not in (ln.strip() for ln in lines[:-1]):
+        return with_footer(tool_input, foot)
+    body = "\n".join(ln for ln in lines if ln.strip() != foot)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return {**tool_input, "message": f"{body}\n\n{foot}" if body else foot}
 
 
 def broadcast_decision(tool_input):
@@ -236,6 +259,19 @@ def quiet_decision(tool_name, tool_input, t, cfg, overrides, warn=lambda msg: No
             "Only the owner can lift quiet hours for one channel (`foundry send allow-now` from a separate terminal "
             "tab, or an explicit send-now order in chat that they then approve at the permission prompt); do not try "
             "to lift it yourself.")
+
+
+def edit_decision(tool_name, tool_input, t, cfg, overrides, warn=lambda msg: None):
+    """Quiet hours for an edit, only when its new text mentions someone: an added mention can notify, and the hook
+    cannot see whether the old text had it. The broadcast and duplicate rules are about new posts; an edit is none."""
+    if not PING_RE.search(str(tool_input.get("message") or "")):
+        return None
+    if not quiet_decision(tool_name, tool_input, t, cfg, overrides, warn):
+        return None
+    w, end = quiet_text()
+    return (f"It is {w} quiet hours and the edited text mentions someone, which can notify them. Edit it after {end}, "
+            "or leave the mention out. Only the owner can lift quiet hours for one channel (`foundry send allow-now` "
+            "from a separate terminal tab); do not try to lift it yourself.")
 
 
 def post_time(tool_name, tool_input, now):
