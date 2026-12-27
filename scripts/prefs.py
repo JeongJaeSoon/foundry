@@ -180,6 +180,10 @@ def validate(p):
     sk = p.get("slack") if isinstance(p.get("slack"), dict) else {}
     if "footer" in sk and not (isinstance(sk["footer"], str) and sk["footer"].strip()):
         errs.append("slack.footer: a non-empty string (the signature every foundry Slack message ends with)")
+    for k, rx, what in (("night_bots", r"[UW][A-Z0-9]{2,}", "bot user ids like U0123ABCD"),
+                        ("night_channels", r"[CDG][A-Z0-9]{2,}", "channel ids like C0123ABCD")):
+        if k in sk and not (isinstance(sk[k], list) and all(isinstance(x, str) and re.fullmatch(rx, x) for x in sk[k])):
+            errs.append(f"slack.{k}: a list of {what}")
     rp = p.get("report") if isinstance(p.get("report"), dict) else {}
     if rp.get("language") and rp["language"] not in i18n.LANGS:
         errs.append(f"report.language: one of {', '.join(i18n.LANGS)}, or empty for ui.language (the daily report's labels)")
