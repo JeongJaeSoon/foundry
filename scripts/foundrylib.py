@@ -579,11 +579,11 @@ def _apply(s, r):
                 e["consumed"] = ts
     elif op == "session.foundry":
         prev = s["foundry_sessions"].get(r["session"], {})
+        own = ([r["proc"]] if r.get("proc") else []) + (r.get("above") or [])
         s["foundry_sessions"][r["session"]] = {"started": prev.get("started", ts), "last_start": ts, "source": r.get("source"),
                                                "role": r.get("role") or prev.get("role"),
                                                "unit": r.get("unit") or prev.get("unit"),
-                                               "procs": ([r["proc"]] if r.get("proc") else []) + [
-                                                   p for p in prev.get("procs") or [] if p != r.get("proc")][:3],
+                                               "procs": own + [p for p in prev.get("procs") or [] if p not in own][:3],
                                             "compactions": prev.get("compactions", 0)}
     elif op == "session.compact":
         sess = s["foundry_sessions"].setdefault(r["session"], {"started": ts, "source": None, "compactions": 0})
@@ -886,16 +886,18 @@ def pressure_room(snap, at=None):
 # ---------- caller identity ----------
 
 def _ps(pid, fields):
-    try:
-        r = subprocess.run(["ps", "-o", fields, "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    try:  # LC_ALL=C: a start time is compared as text with one another session recorded
+        r = subprocess.run(["ps", "-o", fields, "-p", str(pid)], capture_output=True, text=True, timeout=5,
+                           env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout.strip()
 
 
 def claude_ancestors(limit=24):
-    """[(pid, start time)] of every `claude` process above this one. A clean environment (`env -i`, a script
-    that drops it) cannot shed these, so they identify the session that started a command."""
+    """[(pid, start time)] of every `claude` process above this one, the session's own first. A clean environment
+    (`env -i`, a script that drops it) cannot shed these, so they identify the session that started a command. A
+    background session runs as `claude bg-spare` under `claude bg-pty-host`, under the daemon all of them share."""
     fake = os.environ.get("FOUNDRY_TEST_ANCESTORS")  # tests run under a real claude; FOUNDRY_* cannot be set by a lead
     if fake is not None:
         return json.loads(fake)
@@ -906,12 +908,18 @@ def claude_ancestors(limit=24):
             break
         parts = line.split()
         ppid, start, comm = parts[0], " ".join(parts[1:6]), " ".join(parts[6:])
-        if os.path.basename(comm) == "claude" and pid != os.getpid():
+        if os.path.basename(comm).split(" ")[0] == "claude" and pid != os.getpid():
             out.append([pid, start])
         if not ppid.isdigit() or int(ppid) <= 1:
             break
         pid = int(ppid)
     return out
+
+
+def is_claude_daemon(pid):
+    """Whether pid is the daemon background sessions share: it was recorded as the session's process before 0.1.203,
+    and says nothing about one session."""
+    return _ps(pid, "args=").split()[1:2] == ["daemon"]
 
 
 def in_foundry_session(snap=None):

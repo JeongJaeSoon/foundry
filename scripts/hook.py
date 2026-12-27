@@ -212,14 +212,16 @@ def foreman_running(snap, sid, own):
     agents` can list. own is this session's process: the foreman's own one may move to another conversation."""
     cur = (snap.get("foreman_current") or {}).get("session")
     procs = (snap["foundry_sessions"].get(cur) or {}).get("procs") or []
-    return bool(cur and cur != sid and procs and list(procs[0]) != list(own or []) and not proc_gone(procs[0]))
+    return bool(cur and cur != sid and procs and list(procs[0]) != list(own or []) and not proc_gone(procs[0])
+                and not cl.is_claude_daemon(procs[0][0]))
 
 
-def lost_agents(snap, sid, source, caller):
+def lost_agents(snap, sid, source, caller, side=False):
     """Running subagents with positive evidence they ended. Compaction (and /clear) keeps a session's
     subagents running, so those sources mark nothing. A resumed or restarted session's own earlier
     subagents died with its old process; another foreman session's count only once its recorded process
-    is gone. Without a process record nothing is marked: a false loss re-dispatches live work."""
+    is gone, and never for a second session beside the running foreman (side). Without a process record nothing is
+    marked: a false loss re-dispatches live work."""
     if source in ("compact", "clear"):
         return []
     out = []
@@ -230,7 +232,8 @@ def lost_agents(snap, sid, source, caller):
             out.append(a["agent_id"])
             continue
         srec = snap["foundry_sessions"].get(a.get("session")) or {}
-        if caller == roles.FOREMAN and srec.get("role") in (None, "foreman") and proc_gone((srec.get("procs") or [None])[0]):
+        if (caller == roles.FOREMAN and not side and srec.get("role") in (None, "foreman")
+                and proc_gone((srec.get("procs") or [None])[0])):
             out.append(a["agent_id"])
     return out
 
@@ -612,10 +615,7 @@ def session_start(inp):
         log_decision(event="SessionStart", error=f"claude_ancestors: {e!r}")
         ancestors = []
     records = [("session.foundry", {"session": sid, "source": source, "role": role, "unit": unit,
-                                    "proc": ancestors[0] if ancestors else None})]
-    lost = lost_agents(snap, sid, source, caller)
-    if lost:
-        records.append(("agent.lost", {"agent_ids": lost}))
+                                    "proc": ancestors[0] if ancestors else None, "above": ancestors[1:]})]
     if source == "clear":
         records.append(("session.cleared", {"session": sid}))
     import watchers
@@ -637,6 +637,9 @@ def session_start(inp):
             log_decision(event="SessionStart", error=f"keeps_current: {e!r}")
     if side:
         log_decision(event="SessionStart", note=f"foreman session {sid} ({source}) kept off: the recorded foreman is live")
+    lost = lost_agents(snap, sid, source, caller, side)
+    if lost:
+        records.append(("agent.lost", {"agent_ids": lost}))
     if caller == roles.FOREMAN and source in ("startup", "resume") and not side:  # the definition is (re)loaded now
         records.append(("foreman.def", {"session": sid, "hash": watchers.foreman_def_hash()}))
     if caller == roles.FOREMAN and not side:  # every start, /clear included: the foreman stale ones are told from
@@ -860,10 +863,8 @@ def last_assistant_text(inp):
 def card_check(inp, snap, caller):
     """Why the foreman's or a lead's closing message needs a decision card first, else None."""
     import decide
-    if caller == roles.FOREMAN:
-        rec = session_rec(inp, snap)
-        return decide.uncarded_question(last_assistant_text(inp), snap, None, rec.get("last_start") or rec.get("started"))
-    return decide.uncarded_question(last_assistant_text(inp), snap, unit_of_agent(inp, snap))
+    unit = None if caller == roles.FOREMAN else unit_of_agent(inp, snap)
+    return decide.uncarded_question(last_assistant_text(inp), snap, unit)
 
 
 def stop(inp):
