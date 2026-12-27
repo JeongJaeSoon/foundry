@@ -863,10 +863,8 @@ def last_assistant_text(inp):
 def card_check(inp, snap, caller):
     """Why the foreman's or a lead's closing message needs a decision card first, else None."""
     import decide
-    if caller == roles.FOREMAN:
-        rec = session_rec(inp, snap)
-        return decide.uncarded_question(last_assistant_text(inp), snap, None, rec.get("last_start") or rec.get("started"))
-    return decide.uncarded_question(last_assistant_text(inp), snap, unit_of_agent(inp, snap))
+    unit = None if caller == roles.FOREMAN else unit_of_agent(inp, snap)
+    return decide.uncarded_question(last_assistant_text(inp), snap, unit)
 
 
 def stop(inp):

@@ -345,17 +345,17 @@ def owner_question(text):
     return None
 
 
-def open_questions(snap, unit=None, since=None):
-    """Unanswered cards and `decision ask` questions (of `unit` when given, opened at or after `since` when given)."""
-    rows = [(c.get("unit"), c.get("opened")) for c in (snap.get("cards") or {}).values() if c.get("answer") is None]
-    rows += [(d.get("unit"), d.get("asked")) for d in (snap.get("decisions") or {}).values() if d.get("answer") is None]
-    return [r for r in rows if (unit is None or r[0] == unit) and (since is None or (r[1] or "") >= since)]
+def open_questions(snap, unit=None):
+    """Unanswered cards and `decision ask` questions (of `unit` when given), however long they have been open."""
+    rows = [*(snap.get("cards") or {}).values(), *(snap.get("decisions") or {}).values()]
+    return [r for r in rows if r.get("answer") is None and (unit is None or r.get("unit") == unit)]
 
 
-def uncarded_question(text, snap, unit=None, since=None):
-    """Why a message needs a decision card: it asks the owner a question and no open card or ask backs it."""
+def uncarded_question(text, snap, unit=None):
+    """Why a message needs a decision card: it asks the owner a question and no card or ask is open (which one the
+    message is about cannot be told, so any open one backs it)."""
     q = owner_question(text)
-    if not q or open_questions(snap, unit, since):
+    if not q or open_questions(snap, unit):
         return None
     return (f"this message asks the owner a question (\"{q}\") but no decision card is open"
             + (f" for {unit}" if unit else "") + ": owner questions go on a card — `foundry decide open --key <key> "
