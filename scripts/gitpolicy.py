@@ -586,7 +586,7 @@ def api_review_post(argv, cwd=None):
     return API_REVIEW_POST_RE.match(paths[0]).group(1) == "comments" or api_review_event(argv, cwd) in REVIEW_EVENTS
 
 
-def gh_reason(snap, ctx, u, argv, cwd):
+def gh_reason(inp, snap, ctx, u, argv, cwd):
     flag_repo, words, rest = gh_parts(argv)
     if words[:1] == ["api"]:
         return api_merge_reason(strip_env(argv), cwd)
@@ -625,6 +625,10 @@ def gh_reason(snap, ctx, u, argv, cwd):
         return (f"name the PR and its repo so the merge gate can read it: "
                 f"gh pr merge <n> -R <owner/repo> --match-head-commit {sha}")
     mode = merge_mode(repo, mp)
+    uid, no_order = ctx.get("unit"), ""
+    if ctx.get("caller") == roles.FOREMAN and not u:
+        u, no_order = foreman_order(inp, snap, slug, num, rest)
+        uid = u["id"] if u else uid
     ordered = _owner_ordered(u, slug, num) or _prod_go(snap, u, slug, num) or bool(
         _unit_go(snap, u) and not deploy_pr_refusal(u, slug, num, mp))
     import risk
@@ -634,6 +638,8 @@ def gh_reason(snap, ctx, u, argv, cwd):
     low = not ordered and why is None
     hint = f"; {why}" if why else ""
     if mode == "owner" and not ordered and not low:
+        if no_order:
+            return f"{name} merges are the owner's{hint}: {no_order}"
         return (f"{name} merges are the owner's{hint}: ask on a decision card, in Korean, that the owner merge the PR on "
                 "GitHub (its link, never a shell command for them to run) "
                 f"(or merge it after the foreman records the owner's explicit order: foundry unit order <unit> "
@@ -642,7 +648,7 @@ def gh_reason(snap, ctx, u, argv, cwd):
 
     def argo_reason(files):
         for app in argo_apps_hit(rules, files):
-            holder = held_lock(snap, app, ctx.get("unit"))
+            holder = held_lock(snap, app, uid)
             if holder:
                 return (f"Argo app {app} is locked by unit {holder}: merge after its sync and PreSync hook finish "
                         f"and it runs `foundry lock release {argo_lock(app)} --unit {holder}` "
@@ -651,7 +657,7 @@ def gh_reason(snap, ctx, u, argv, cwd):
 
     waived = approval_waived(repo, mp, slug) or any(_same_sha(h, sha) for h in owner_order_heads(u, slug, num))
     return merge_gate(slug, num, sha, "--auto" in rest and not low, owner_paths(repo, mp), ordered or low, argv,
-                      argo_reason if rules else None, waived=waived and not low, hint=hint)
+                      argo_reason if rules else None, waived=waived and not low, hint=hint, no_order=no_order)
 
 
 def _flag_value(rest, flag):
@@ -669,6 +675,95 @@ def _owner_ordered(u, slug, num):
     own = ref in (((u or {}).get("keys") or {}).get("pr") or [])
     return any(o.get("quote") and not o.get("approve") and (o.get("pr") == ref or (o.get("pr") is None and own))
                for o in (u or {}).get("owner_orders") or [])
+
+
+# Inside a message the owner typed: a block he pasted, or a note the harness added. Neither is his typing.
+NOT_TYPED_RE = re.compile(r"<(pasted_content|system-reminder)\b([^>]*)>.*?(?:</\1\2>|\Z)", re.S)
+
+
+def owner_typed(inp):
+    """The texts the owner typed into this session, from its transcript; None when it cannot be read. A message he sent
+    while a turn ran is a queued_command. Left out: tool results, hook and system texts, notices, other sessions'
+    messages, a compaction's summary, commands, suggestions he accepted (the model's words), what he pasted."""
+    sid, path = inp.get("session_id"), str(inp.get("transcript_path") or "")
+    if not sid or os.path.basename(path) != f"{sid}.jsonl":
+        return None
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"human"' not in line:  # a foreman's transcript is hundreds of MB: parse only what can count
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(e, dict) or e.get("sessionId") != sid or e.get("isSidechain") or e.get("isMeta"):
+                    continue
+                if e.get("type") == "user" and e.get("promptSource") in ("typed", "queued"):
+                    said, content = e, (e.get("message") or {}).get("content")
+                elif e.get("type") == "attachment":
+                    said = e.get("attachment") or {}
+                    if (said.get("type"), said.get("commandMode"), said.get("inputSource")) != (
+                            "queued_command", "prompt", None):
+                        continue
+                    content = said.get("prompt")
+                else:
+                    continue
+                if (said.get("origin") or {}).get("kind") != "human":
+                    continue
+                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+                out += [NOT_TYPED_RE.sub("\n", b.get("text") or "") for b in blocks
+                        if isinstance(b, dict) and b.get("type") == "text"]
+    except (OSError, AttributeError, TypeError):  # or an entry of a shape this does not know
+        return None
+    return out
+
+
+def _quoted_in(quote, texts):
+    """Whether the quote stands in one of the texts word for word, whatever the whitespace between the words."""
+    words = [re.escape(w) for w in quote.split()]
+    rx = re.compile(r"(?<!\w)" + r"\s+".join(words) + r"(?!\w)")
+    return bool(words) and any(rx.search(t) for t in texts)
+
+
+def foreman_order(inp, snap, slug, num, rest):
+    """(unit, "") when the running foreman's own session may merge slug#num on the owner's order, else (None, why not).
+    The foreman has no unit, so the order is looked up on the open unit that holds it, and his words must be ones he
+    typed in this very session. The unit comes back with that one order and without its --head: the foreman never
+    merges on a waived review."""
+    ref = f"{slug}#{num}"
+    cur = (snap.get("foreman_current") or {}).get("session")
+    if inp.get("agent_id") or not cur or inp.get("session_id") != cur:
+        return None, ("[wrong session] only the running foreman's own main session merges on an owner order, and this is "
+                      "not it: the unit's lead merges, or the running foreman does")
+    held = sorted(((o.get("ts") or "", x["id"], o) for x in (snap.get("units") or {}).values()
+                   if x.get("status") not in graph.CLOSED for o in x.get("owner_orders") or []
+                   if o.get("pr") == ref and o.get("quote") and not o.get("approve")), key=lambda h: h[:2], reverse=True)
+    if not held:
+        return None, (f"[no order] no open unit holds a merge order that names {ref} (an order without --pr, or one to "
+                      f"approve, does not count here): when the owner ordered it in this chat, `foundry unit order <unit> "
+                      f"--pr {ref} --by foreman --quote \"<his exact words>\"`; else ask on a decision card")
+    if any(a == "--auto" or a.startswith("--auto=") for a in rest):
+        return None, "[no --auto] the foreman merges a production PR only once it is CLEAN: drop --auto"
+    sha = _flag_value(rest, "--match-head-commit")
+    held = [h for h in held if not h[2].get("head") or _same_sha(h[2]["head"], sha)]
+    if not held:
+        return None, f"[head pin] the owner's order for {ref} covers another head than {sha}: a new push needs his new words"
+    held = [h for h in held if snap["units"][h[1]].get("mode") != "plan"]
+    if not held:
+        return None, f"[plan mode] the unit that holds the order for {ref} is in plan mode: nothing of it merges"
+    texts = owner_typed(inp)
+    if texts is None:
+        return None, ("[quote] this session's transcript could not be read, so the owner's words cannot be checked: the "
+                      "unit's lead merges on the recorded order")
+    for _, uid, o in held:
+        if _quoted_in(o["quote"], texts):
+            return {**snap["units"][uid], "owner_orders": [{**o, "head": None}]}, ""
+    return None, (f"[quote] the words recorded for {ref} (\"{held[0][2]['quote'][:80]}\") are in no message the owner "
+                  "typed in this session. Pasted text, accepted suggestions, tool results, notices and other sessions' "
+                  "messages do not count, nor does what he typed before a /clear. If he typed the order here, record it "
+                  "again word for word; else the unit's lead merges on the recorded order")
 
 
 PROD_GO = "go"
@@ -1060,7 +1155,8 @@ def _settled_pr(slug, num, fields):
     return pr
 
 
-def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None, waived=False, hint=""):
+def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None, waived=False, hint="",
+               no_order=""):
     """None when GitHub says the PR may merge now; else the reason. Fails closed when GitHub cannot be read.
     waived (the owner's allow-list or a head-pinned order): no approving review is needed, but the PR must be CLEAN
     even with --auto and every check green (none at all passes)."""
@@ -1101,6 +1197,8 @@ def merge_gate(slug, num, sha, auto, prod_globs, ordered, argv, argo_reason=None
     if prod_globs and not ordered:
         hits = sorted({f.get("path") for f in pr.get("files") or [] if isinstance(f, dict)
                        and any(fnmatch.fnmatch(str(f.get("path") or ""), g) for g in prod_globs)})
+        if hits and no_order:
+            return f"{slug}#{num} touches production paths ({', '.join(hits[:3])}){hint}: {no_order}"
         if hits:
             return (f"{slug}#{num} touches production paths ({', '.join(hits[:3])}){hint}: it merges here once the owner's "
                     "go is recorded: a `go` answer on the release unit's `<unit>:prod-deploy` card, or the foreman's "
@@ -1559,7 +1657,7 @@ def bash_reason(inp, snap, ctx):
         if sub == "commit":
             return commit_reason(u, argv, cwd)
     elif prog == "gh":
-        return gh_reason(snap, ctx, u, argv, cwd)
+        return gh_reason(inp, snap, ctx, u, argv, cwd)
     return None
 
 
@@ -1713,6 +1811,9 @@ def journal_records(inp, snap, ctx):
         if words == ["pr", "merge"] and "--auto" not in rest:
             url_repo, num = _pr_number(rest)
             repo = url_repo or _repo_name(snap, u, flag_repo, cwd)
+            if ctx.get("caller") == roles.FOREMAN and not u:  # the merge and its Argo lock are the ordering unit's
+                u, _ = foreman_order(inp, snap, url_repo or (repo_by_ref(repo) or {}).get("slug") or repo, num, rest)
+                uid = u["id"] if u else uid
             rec = (snap.get("risk") or {}).get(f"{repo}#{num}".lower()) or {}
             mp = _merge_prefs()
             low = {"low_risk": sorted({f["class"] for f in rec.get("files") or []})} if (
