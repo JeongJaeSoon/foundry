@@ -18,7 +18,7 @@ Each act below is yours to run with the owner's exact words in `--quote`. Words 
 
 There is no `--text` flag; never run it with `--by owner`. A release unit's prod card (`<unit>:prod-deploy`) answered `go`, by the owner or by you with `foundry decide answer <d-id> go --by foreman --quote "<words>"`, is already the order. For a card answered otherwise ("A"), record the words with `unit order`.
 
-After recording, quote the words in the lead's inbox. The lead approves the deploy bot's tag-only PR (prefs `merge.deploy_pr_authors`), merges, verifies and records the deploy (foundry-release skill). A repo in prefs `merge.approval_waived_repos` needs no approving review; that list is the owner's alone.
+After recording, quote the words in the lead's inbox. The lead approves the deploy bot's tag-only PR (prefs `merge.deploy_pr_authors`), merges, verifies and records the deploy (foundry-release skill). When its session is stopped for the missing words, you make the merge yourself: the hook takes it from your main session only, for an order with `--pr` whose quote is word for word what the owner typed in this chat (a clicked option, an accepted suggestion or pasted text is not typed), and only with an approving review, even where the order has `--head`. A repo in prefs `merge.approval_waived_repos` needs no approving review; that list is the owner's alone.
 
 ## Releases
 

@@ -267,7 +267,7 @@ CI.
 
 Also denied: pushes to the default branch, commits outside a worktree, command substitution, `--admin` merges,
 merges a repo keeps for the owner, a second production merge into an Argo CD app another unit holds, and anything
-that pushes from a plan-mode unit. Per-repo policy (`merge`, `owner_only`, `argo_app`, `release`) lives in
+that pushes from a plan-mode unit. A merge kept for the owner passes for the lead of the unit that holds his order, and for the running foreman's main session when the order names the PR and its quote is found in what he typed in that session. Per-repo policy (`merge`, `owner_only`, `argo_app`, `release`) lives in
 `repos.json`.
 
 ## 13. Hardening
