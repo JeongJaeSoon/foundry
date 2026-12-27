@@ -446,7 +446,7 @@ def pre_tool_use(inp):
             # Check and pending-record in one lock: two concurrent sends cannot both pass.
             ov = sg.broadcast_override(ti, fresh["send_overrides"], t)
             why = (None if ov else sg.broadcast_decision(ti)) or sg.quiet_decision(
-                tool, ti, t, cfg, fresh["send_overrides"], warnings.append)
+                tool, ti, t, cfg, fresh["send_overrides"], warnings.append, fresh.get("outbox"))
             # A marker whose call another hook refused never gets a settling event: free it on the transcript's word.
             stale = [k for k in keys if (fresh["sends"].get(k) or {}).get("state") == "pending"
                      and sg.refused_unrun(fresh["sends"][k])]

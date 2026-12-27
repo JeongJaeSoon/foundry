@@ -205,7 +205,9 @@
   ]
  },
  "slack": {
-  "footer": "🤖 Generated with Claude Code"
+  "footer": "🤖 Generated with Claude Code",
+  "night_bots": [],
+  "night_channels": []
  },
  "report": {
   "user": "",
