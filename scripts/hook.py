@@ -416,6 +416,15 @@ def pre_tool_use(inp):
                      reason=why or "draft")
         return deny(why) if why else signed(ti, draft=True)
 
+    if sg.is_slack_edit(tool):
+        warnings = []
+        why = sg.edit_decision(tool, ti, cl.now(), cl.load_config(), snap["send_overrides"], warnings.append)
+        target = str(ti.get("channel_id") or "")[:40]
+        for w in warnings:
+            log_decision(**base, target=target, decision="warn", reason=w)
+        log_decision(**base, target=target, decision="deny" if why else "allow", reason=why or "edit")
+        return deny(why) if why else update_input(sg.signed_edit(ti))
+
     if sg.is_slack_send(tool):
         t = cl.now()
         cfg = cl.load_config()
@@ -478,7 +487,10 @@ def signed_command(cmd, cwd):
 def signed(ti, draft=False):
     """Append prefs slack.footer to a Slack message that lacks it, through updatedInput (no permission decision,
     so the normal permission flow still applies): no prompt or agent has to remember it."""
-    updated = sg.with_footer(ti, draft=draft)
+    update_input(sg.with_footer(ti, draft=draft))
+
+
+def update_input(updated):
     if updated:
         out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
 
@@ -938,13 +950,13 @@ def main():
 
 
 def fail_closed(inp):
-    """Without state: a foundry session, or a Slack send, is denied when its guard crashed; others fail open.
+    """Without state: a foundry session, or a Slack send, draft or edit, is denied when its guard crashed; others fail open.
     A session known only from the journal is looked up in snapshot.json read raw (load() may be what crashed)."""
     if inp.get("tool_name") == "Write":
         return False  # the Write hook only warns about size: it never denies, not even when it crashes
     if (os.environ.get("FOUNDRY_ROLE") or os.environ.get("FOUNDRY_SESSION") == "1"
             or str(inp.get("agent_type") or "").startswith("foundry:")
-            or sg.is_slack_send(str(inp.get("tool_name") or "")) or sg.is_slack_draft(str(inp.get("tool_name") or ""))):
+            or any(f(str(inp.get("tool_name") or "")) for f in (sg.is_slack_send, sg.is_slack_draft, sg.is_slack_edit))):
         return True
     try:
         with open(cl.path("snapshot.json")) as f:

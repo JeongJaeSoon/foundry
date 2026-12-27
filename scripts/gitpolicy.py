@@ -1601,7 +1601,7 @@ def pre_tool_use(inp, snap, ctx):
     else:
         import slackguard as sg
         u = _unit(snap, ctx)
-        if sg.is_slack_send(tool) and u and u.get("mode") == "plan":
+        if (sg.is_slack_send(tool) or sg.is_slack_edit(tool)) and u and u.get("mode") == "plan":
             why = PLAN_MSG
     if why:
         _record_denial(ctx, why)
