@@ -80,5 +80,7 @@
  "why_head_moved": "head 가 바뀜 ({pinned} → {head})",
  "why_merge_state": "머지 상태 {state}",
  "why_review": "리뷰 {review}",
- "worktree": "워크트리"
+ "worktree": "워크트리",
+ "on_dev": "dev만 배포됨",
+ "pr_other": "그 외"
 }

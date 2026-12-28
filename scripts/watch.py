@@ -118,7 +118,7 @@ BATCH_SIZE = 25
 RATE_FLOOR = 50
 RATE = {"until": None}
 ZERO_TIME = "0001-01-01T00:00:00Z"  # what gh prints for a check run not started or not finished
-PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt isDraft mergeStateStatus author { login }
+PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt mergedAt isDraft mergeStateStatus author { login }
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename
   ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
 latestReviews(first: 100) { nodes { author { __typename login } state submittedAt } }
@@ -198,7 +198,7 @@ def _view(pr, viewer=None):
             if n.get("requestedReviewer")]
     return {"state": pr.get("state"), "reviewDecision": pr.get("reviewDecision") or "",
             "headRefOid": pr.get("headRefOid"), "headRefName": pr.get("headRefName"), "title": pr.get("title"),
-            "createdAt": pr.get("createdAt"), "isDraft": pr.get("isDraft"),
+            "createdAt": pr.get("createdAt"), "mergedAt": pr.get("mergedAt"), "isDraft": pr.get("isDraft"),
             "mergeStateStatus": pr.get("mergeStateStatus"), "reviewRequests": reqs,
             "latestReviews": [{**r, "author": r.get("author") or {"login": ""}}  # a deleted account reviews as null
                               for r in (pr.get("latestReviews") or {}).get("nodes") or []],
@@ -278,7 +278,7 @@ def gh_pr(ref):
     repo, num = ref.split("#", 1)
     gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
     r = subprocess.run([*gh, "pr", "view", num, "-R", repo, "--json",
-                        "state,reviewDecision,headRefOid,headRefName,statusCheckRollup,latestReviews,title,createdAt,"
+                        "state,reviewDecision,headRefOid,headRefName,statusCheckRollup,latestReviews,title,createdAt,mergedAt,"
                         "isDraft,reviewRequests,mergeStateStatus,author"],
                        capture_output=True, text=True, timeout=60)
     if r.returncode != 0:

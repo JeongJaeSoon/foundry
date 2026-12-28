@@ -1,5 +1,9 @@
 export type ColumnKey = 'in_progress' | 'waiting_owner' | 'waiting_others' | 'queue' | 'release_wait' | 'released' | 'done' | 'cancelled'
 
+/** board.py LANES: a heading of the status view. `section`: the status (or closed group) the heading already says;
+ *  `when`: the text a unit's row leads with (its date, or a finished unit's PR still open). */
+export type Lane = { key: string; label: string; section: string; count: number; units: string[]; when: Record<string, string> }
+
 export type Approval = {
   rid: string
   unit: string | null
@@ -259,6 +263,8 @@ export type BoardModel = {
   generated: string
   sections: { key: ColumnKey; label: string; count: number; rows: BoardRow[]; items?: OwnerItem[] }[]
   counts: Record<ColumnKey, number>
+  /** what the status view draws: every row of `sections` in one lane; absent from an older board.py */
+  lanes?: Lane[]
   approvals: Approval[]
   escalations: Escalation[]
   /** Everything new worth a toast (decisions, tier-3 approvals, reports, escalations); escalations is the section. */
@@ -280,7 +286,7 @@ export type BoardModel = {
   /** options: from `decision ask --option` or the question's `- A: …` bullets; a button records `answer` as the owner's answer */
   asks?: { key: string; unit: string | null; question: string; asked: string | null; headline?: string | null; ask_text?: string | null; outline?: OutlineLine[]; brief?: CardBrief
     options?: (CardOption & { answer: string })[] }[]
-  summary?: { counts: Record<ColumnKey, number>; decisions: number; approvals: number; attention: boolean; owner_wait?: number }
+  summary?: { counts: Record<ColumnKey, number>; lanes?: Record<string, number>; decisions: number; approvals: number; attention: boolean; owner_wait?: number }
   inventory?: { repos: Record<string, InventoryItem[]>; reviewers: ReviewerLoad[]; warn_at?: number | null }
   monitor?: Monitor | null
   halts?: { scope: string | null; reason: string | null; by: string | null; ts: string | null }[]

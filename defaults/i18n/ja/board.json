@@ -183,5 +183,8 @@
  "ps_wait_for": "{kind}待ち · {what}",
  "ps_pr_open": "完了 · {pr} がオープン",
  "ps_thread": "スレッド",
- "unowned_prs": "ユニットのないオープン PR {n} 件 · foundry board --tab pr"
+ "unowned_prs": "ユニットのないオープン PR {n} 件 · foundry board --tab pr",
+ "lane_due_today": "今日やること",
+ "lane_waiting_people": "レビュー・他チーム待ち",
+ "lane_dated": "後日の予定"
 }

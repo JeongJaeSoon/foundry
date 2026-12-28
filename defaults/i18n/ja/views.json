@@ -80,5 +80,7 @@
  "why_head_moved": "head が変わった ({pinned} → {head})",
  "why_merge_state": "マージ状態 {state}",
  "why_review": "レビュー {review}",
- "worktree": "ワークツリー"
+ "worktree": "ワークツリー",
+ "on_dev": "dev のみデプロイ済み",
+ "pr_other": "その他"
 }

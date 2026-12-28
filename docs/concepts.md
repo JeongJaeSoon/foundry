@@ -60,7 +60,7 @@ Also in [한국어](img/unit-lifecycle.ko.svg) · [日本語](img/unit-lifecycle
 | `cancelled` | the owner, or the foreman on the owner's words, from any open status | reopening it with `unit set` |
 
 On the board a closed unit sits in the group its PRs give it (`board.unit_state`): Team wait while a PR is still
-open, Merged · release wait while a merged PR in a repo with a release step is in no tag yet, Released for a done
+open (the status view draws it under Done and names that PR), Merged · release wait while a merged PR in a repo with a release step is in no tag yet, Released for a done
 release unit or a released PR, else Done; a cancelled unit is Cancelled. Released, Done and Cancelled units move to
 the archive view (`foundry board --archived`) on `foundry board archive` or after prefs `board.archive_days`; nothing
 is deleted.
@@ -189,7 +189,13 @@ The board is a side pane (`/foundry-board`) that reads `board.py json` every 30 
 and `board.html`. It opens on the project view: a block per project, each open item on one line under exactly one
 heading (yours to decide, waiting on you, in progress, handling review feedback, waiting for review, deploying, other
 waits), with a count per heading. In the pane and `board.html` a project is a bar and the heading a badge on the item's
-line. It also shows units by state or by repo, approval requests with buttons, the next
+line. The view by state (`board.lanes`) splits the waiting units by what they wait for: In progress (also a waiting unit
+whose lead is running a turn, by the session state the stream records, and only while the stream collects), Due today
+(a time or deploy-window wait due today or overdue, by time), Scheduled (only later dates, by date), and Review · other
+teams for the rest: a person, CI, a wait with no date, no wait at all. A unit is in the first that fits, except that a
+review with a later re-check date stays under review. Parked units have their own heading, On hold; a unit whose launch
+was held for a slot stays in the queue. It is display only: `sections`, `counts` and the statuses are as before.
+It also shows units by state or by repo, approval requests with buttons, the next
 units to start, escalations, stall and sync markers, the PR inventory, PC load, the morning handover, and a unit's
 detail (facts, decisions, hands, dependency chain). Every button runs a `foundry … --by owner` command; the pane
 writes nothing itself. A band above the prompt shows counts as pills (ANDON first, zeros hidden). See

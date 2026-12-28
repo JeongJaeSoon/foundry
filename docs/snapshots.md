@@ -110,13 +110,22 @@ Projects By status By repo PR (2) | all api app docs
   │ deps │ to-do │ Renew the registry token · Bump test dependencies                            │
   └──────┴───────┴──────────────────────────────────────────────────────────────────────────────┘
 
-▌  Team wait (1)
+▌  Due today (0)
+   -
+
+▌  Review · other teams (1)
    Unit         Title                                          PR       Status                Age
    login-fix    Fix the login redirect loop                    #41      awaiting review #41   0m
+
+▌  Scheduled (0)
+   -
 
 ▌  Queue (1)
    Unit         Title                                          PR       Status                Age
    deps         Bump test dependencies                         —        Queue                 0m
+
+▌  On hold (0)
+   -
 
 ▌  Merged · release wait (1)
    Unit         Title                                          PR       Status                Age
@@ -216,7 +225,7 @@ Recommended: A — Matches the current peak with room to spare
 
 ```text
 foundry board  (2026-11-20T10:00:00+00:00)  view project / repo all
-Owner attention needed | In progress 1  Team wait 1  Queue 1  Merged · release wait 1  Released 0  Done 0  Cancelled 0 | Waiting on owner 1 | Decisions 1 | Approvals 1 | pressure ok | foreman down
+Owner attention needed | In progress 1  Due today 0  Review · other teams 1  Scheduled 0  Queue 1  On hold 0  Merged · release wait 1  Released 0  Done 0  Cancelled 0 | Waiting on owner 1 | Decisions 1 | Approvals 1 | pressure ok | foreman down
 
 ◆ decide 1  ● you 1  ▶ active 1  ◇ review 1  ↑ deploy 1  · waiting 1
 

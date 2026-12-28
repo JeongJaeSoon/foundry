@@ -183,5 +183,8 @@
  "ps_wait_for": "waiting on {kind}: {what}",
  "ps_pr_open": "done, {pr} still open",
  "ps_thread": "thread",
- "unowned_prs": "{n} open PRs with no unit: foundry board --tab pr"
+ "unowned_prs": "{n} open PRs with no unit: foundry board --tab pr",
+ "lane_due_today": "Due today",
+ "lane_waiting_people": "Review · other teams",
+ "lane_dated": "Scheduled"
 }

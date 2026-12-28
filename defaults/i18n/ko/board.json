@@ -183,5 +183,8 @@
  "ps_wait_for": "{kind} 대기 · {what}",
  "ps_pr_open": "완료 · {pr} 열려 있음",
  "ps_thread": "스레드",
- "unowned_prs": "유닛 없는 열린 PR {n}건 · foundry board --tab pr"
+ "unowned_prs": "유닛 없는 열린 PR {n}건 · foundry board --tab pr",
+ "lane_due_today": "오늘 할 일",
+ "lane_waiting_people": "리뷰·다른 팀 대기",
+ "lane_dated": "날짜 예약"
 }

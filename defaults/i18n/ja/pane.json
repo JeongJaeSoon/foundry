@@ -199,5 +199,7 @@
  "pill_archived": "アーカイブ {n}",
  "pill_stale_foremen": "古い foreman {n} 件",
  "pill_agent_rm_failed": "claude rm 失敗 {n} 件",
- "pill_stale_foremen_failed": "古い foreman {n} 件（停止失敗）"
+ "pill_stale_foremen_failed": "古い foreman {n} 件（停止失敗）",
+ "prtab_on_dev": "dev のみデプロイ済み",
+ "prtab_other": "その他"
 }
