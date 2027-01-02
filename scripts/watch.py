@@ -111,6 +111,7 @@ def unwatched(snap, u, apps=None):
 # endpoint security agents inspect each process start, and each `gh pr view` also spends a rate-limit point.
 # PR_CACHE holds that cycle's answers (cycle_github clears it); RATE holds a pause after GitHub said to slow down.
 PR_CACHE = {}
+PARTIAL = {}  # views of PRs with too many checks for the batch: everything but the checks (gh_pr reads those)
 PR_CACHE_TTL = 90
 BATCH_SIZE = 25
 # GraphQL points left below which the stream stops reading until the reset (leads share the token). Above it and
@@ -122,6 +123,9 @@ PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt merge
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename
   ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
 latestReviews(first: 100) { nodes { author { __typename login } state submittedAt } }
+timelineItems(last: 50, itemTypes: [READY_FOR_REVIEW_EVENT, REVIEW_REQUESTED_EVENT]) { nodes { __typename
+  ... on ReadyForReviewEvent { createdAt }
+  ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } } } } }
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
   pageInfo { hasNextPage }
   nodes { __typename
@@ -188,11 +192,27 @@ def _threads(pr):
     return out
 
 
-def _view(pr, viewer=None):
+def _clock(pr):
+    """{ready, asked}: when the PR last came out of draft, and when each person (no team, no bot) was last asked for a
+    review. None when the timeline was not read."""
+    if "timelineItems" not in pr:
+        return None
+    ready, asked = None, {}
+    for e in (pr.get("timelineItems") or {}).get("nodes") or []:  # oldest first
+        who = (e or {}).get("requestedReviewer") or {}
+        if (e or {}).get("__typename") == "ReadyForReviewEvent":
+            ready = e.get("createdAt")
+        elif who.get("__typename") == "User" and who.get("login"):
+            asked[who["login"]] = e.get("createdAt")
+    return {"ready": ready, "asked": asked}
+
+
+def _view(pr, viewer=None, partial=False):
     """A GraphQL pullRequest in the shape `gh pr view --json` prints, or None to read it the slow way. `viewer` (the
-    token's login) and `reviewThreads` are extra: the slow way has neither."""
+    token's login), `reviewThreads` and `clock` are extra: the slow way has none of them.
+    partial: a view without the checks instead of None."""
     rollup = _rollup(pr)
-    if rollup is None:
+    if rollup is None and not partial:
         return None
     reqs = [n["requestedReviewer"] for n in (pr.get("reviewRequests") or {}).get("nodes") or []
             if n.get("requestedReviewer")]
@@ -203,7 +223,7 @@ def _view(pr, viewer=None):
             "latestReviews": [{**r, "author": r.get("author") or {"login": ""}}  # a deleted account reviews as null
                               for r in (pr.get("latestReviews") or {}).get("nodes") or []],
             "statusCheckRollup": rollup, "author": pr.get("author") or {"login": ""}, "viewer": viewer,
-            "reviewThreads": _threads(pr)}
+            "reviewThreads": _threads(pr), "clock": _clock(pr)}
 
 
 def threads_wanted():
@@ -223,6 +243,8 @@ def gh_prs(refs, threads=None):
     refs = [r for r in dict.fromkeys(refs) if r not in PR_CACHE and PR_REF_RE.match(r)]
     if not refs:
         return
+    for ref in refs:
+        PARTIAL.pop(ref, None)
     fields = PR_FIELDS + (" " + THREAD_FIELDS if (threads_wanted() if threads is None else threads) else "")
     gh = shlex.split(os.environ.get("FOUNDRY_GH", "gh"))
     for i in range(0, len(refs), BATCH_SIZE):
@@ -262,10 +284,17 @@ def gh_prs(refs, threads=None):
             if view:
                 PR_CACHE[ref] = (now, view)
                 PR_STATE[ref] = view.get("state")
+            elif pr:
+                PARTIAL[ref] = _view(pr, viewer, partial=True)
         rl = data.get("rateLimit") or {}
         if isinstance(rl.get("remaining"), int) and rl["remaining"] < RATE_FLOOR:
             _pause(cl.parse_ts(rl.get("resetAt")))
             return
+
+
+def batch_view(ref):
+    """What the last gh_prs read of a PR, its checks possibly missing, or None."""
+    return PR_CACHE[ref][1] if ref in PR_CACHE else PARTIAL.get(ref)
 
 
 def gh_pr(ref):
@@ -286,6 +315,8 @@ def gh_pr(ref):
             _pause()
         raise RuntimeError(r.stderr.strip()[:300])
     out = json.loads(r.stdout)
+    if (PARTIAL.get(ref) or {}).get("clock") is not None:
+        out["clock"] = PARTIAL[ref]["clock"]
     PR_STATE[ref] = out.get("state")
     PR_CACHE[ref] = (time.monotonic(), out)  # poll_waits reads the same PR in this cycle: one process, not two
     return out

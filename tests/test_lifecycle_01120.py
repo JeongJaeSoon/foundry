@@ -72,6 +72,9 @@ class Reminders(Base):
     def test_an_owner_pr_with_no_unit_ages_like_a_units(self):
         snap = self.snap(["U1"], unit=None, owner_prs={"example-org/app#9": {"repo": "example-org/app", "number": 9}})
         self.assertEqual(self.acts(snap, self.inv("review", unit=None, since_days=10)),
+                         {"example-org/app#9": "remind"})  # 0.1.206: asked 3 days ago, however old the PR
+        snap["outbox"]["ob-1"]["closed"] = (NOW - dt.timedelta(days=10)).isoformat()
+        self.assertEqual(self.acts(snap, self.inv("review", unit=None, since_days=10)),
                          {"example-org/app#9": "owner-decision"})
         self.assertEqual(self.acts(self.snap(["U1"], unit=None), self.inv("review", unit=None)),
                          {"example-org/app#9": "adopt-or-drop"})  # not the owner's: the orphan card as before

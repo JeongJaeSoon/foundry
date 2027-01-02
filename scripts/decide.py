@@ -55,6 +55,8 @@ def _op_answer(s, r, ts):
         c["answer_quote"] = r["quote"]
     if r.get("moot"):
         c["moot"] = r["moot"]
+    if r.get("reopen"):  # closed because it was not true then: the same question may be asked again once it is
+        c["reopen"] = True
     label = next((o.get("label") for o in c["options"] if o["key"] == r["key"]), r["key"])
     s["events"].append({"eid": f"ev-{r['id']}-answered", "unit": c.get("unit"), "wid": None,
                         "kind": "decision.answered", "ref": f"decision:{r['id']}",
@@ -365,19 +367,27 @@ def uncarded_question(text, snap, unit=None):
 
 def withdraw(key, by, reason, quote=None):
     """Withdraw an open lead question that no longer needs an answer (the asker, the foreman or the owner), or
-    close a stale card: the owner, or the foreman relaying the owner's words (`--quote`)."""
+    close a stale card: the owner, or the foreman relaying the owner's words (`--quote`). A card foundry itself opened
+    about a waiting PR (KEY_PR_PREFIXES) the foreman may close without a quote, only when the records show it is no
+    longer true (aging.card_over)."""
     def decide(snap):
         c = (snap.get("cards") or {}).get(key)
         if c:
             relay = cl.relay_quote(by, quote)
-            if by != "owner" and not relay:
+            import aging
+            fact = aging.card_over(snap, c) if by == "foreman" and not relay else None
+            if by != "owner" and not relay and not fact:
                 return (2, {"error": f"{key} is a card: answer it, let its deadline default apply, or close it on "
-                                     "the owner's word with --by foreman --quote \"<the owner's exact words>\""}), []
+                                     "the owner's word with --by foreman --quote \"<the owner's exact words>\""
+                            + ("; without a quote only once the records show it is no longer true, and they do not"
+                               if by == "foreman" and aging.pr_card(c) else "")}), []
             if c["answer"] is not None:
                 return (0, {"withdrawn": key, "already": c["answer"]}), []
             rec = {"id": key, "key": "withdrawn", "by": by, "note": f"withdrawn: {reason}"
-                   + (f" ({RELAY_NOTE})" if relay else "")} | ({"quote": relay} if relay else {})
-            return (0, {"withdrawn": key, "by": by, "reason": reason} | ({"quote": relay} if relay else {})), [
+                   + (f" ({RELAY_NOTE})" if relay else f" ({fact})" if fact else "")} | (
+                       {"quote": relay} if relay else {"reopen": True} if fact else {})
+            return (0, {"withdrawn": key, "by": by, "reason": reason} | (
+                {"quote": relay} if relay else {"fact": fact} if fact else {})), [
                 ("decide.answer", rec)]
         d = (snap.get("decisions") or {}).get(key)
         if not d:
@@ -652,7 +662,8 @@ def add_cli(sp):
     wd.add_argument("key", metavar="DECISION")
     wd.add_argument("--by", choices=("lead", "foreman", "owner"))
     wd.add_argument("--reason", required=True)
-    wd.add_argument("--quote", help="closing a card as the foreman: the owner's exact words from chat")
+    wd.add_argument("--quote", help="closing a card as the foreman: the owner's exact words from chat (not "
+                    "needed for a pr-aging or pr-orphan card foundry opened that its records show is no longer true)")
     for p in s.choices.values():
         p.set_defaults(func=cmd_decide)
 
