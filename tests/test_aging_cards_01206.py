@@ -153,6 +153,16 @@ class TheClock(_Waiting):
         self.at(LATE)
         self.assertNotEqual(self.acts(), "owner-decision")
 
+    def test_an_old_approved_or_changes_requested_pr_gets_no_reminder(self):
+        cases = ({"review": "APPROVED", "ci": "pending"}, {"review": "", "approvers": ["alice"]},
+                 {"review": "", "feedback": ["alice:CHANGES_REQUESTED:t"]}, {"review": "REVIEW_REQUIRED"})
+        for n, kw in enumerate(cases, 1):
+            self.at("2026-11-20T09:00:00+09:00")
+            self.pr(n, clock=clock(CREATED, alice=CREATED), **kw)
+            self.ask(oid=f"ob-{n}", ref=f"o/r#{n}")
+        self.at(LATE)
+        self.assertEqual(self.foundry("pr", "age", "--dry-run")[1]["actions"], {"o/r#4": "remind"})
+
     def test_a_repo_without_required_reviews_reads_the_reviews(self):
         turn = lambda **kw: aging.review_turn({}, REF, {"clock": clock(CREATED, alice=CREATED), **kw},  # noqa: E731
                                               cl.parse_ts(LATE), self.p)
@@ -291,6 +301,28 @@ class Reading(_Waiting):
         self.assertEqual(view["clock"], {"ready": "t2", "asked": {"alice": "t5"}})
         self.assertIsNone(watch._view(gql_pr())["clock"])  # not read: never "nobody was asked"
 
+    def test_a_pr_with_too_many_checks_for_the_batch_keeps_its_times(self):
+        import json
+        import subprocess
+        pr = {**gql_pr(more=True), "timelineItems": {"nodes": self.NODES}}
+
+        def run(args, **kw):
+            out = {"data": {"p0": {"pullRequest": pr}}} if "graphql" in args else {"state": "OPEN"}
+            return subprocess.CompletedProcess(args, 0, json.dumps(out), "")
+        self.addCleanup(watch.PARTIAL.clear)
+        with mock.patch.object(watch.subprocess, "run", run):
+            watch.gh_prs([REF])
+            self.assertNotIn(REF, watch.PR_CACHE)
+            self.assertEqual(aging.review_facts(watch.batch_view(REF))["clock"]["ready"], "t2")
+            self.assertEqual(watch.gh_pr(REF)["clock"], {"ready": "t2", "asked": {"alice": "t5"}})
+
+    def test_no_card_while_github_reads_are_paused(self):
+        self.pr(clock=clock(READY, alice=READY))
+        self.at(LATE)
+        with mock.patch.object(watch, "rate_paused", return_value=cl.parse_ts(LATE)):
+            aging.pr_cycle()
+        self.assertEqual(self.aging_cards(), [])
+
     def view(self, **kw):
         return {**watch._view({**gql_pr(), "timelineItems": {"nodes": []}}), "latestReviews": [], "reviewRequests": [],
                 "statusCheckRollup": [], **kw}
@@ -344,6 +376,17 @@ class Reading(_Waiting):
             del asked[:]
             aging.pr_cycle()
         self.assertEqual(asked, [])  # it has its card: not read again
+
+    def test_an_owner_pr_found_approved_is_searched_again_at_once(self):
+        self.record("pr.owner_open", prs=[{"repo": "o/r", "number": 9, "title": "t", "createdAt": CREATED,
+                                           "facts": {"state": "OPEN", "clock": clock(READY, alice=READY)}}])
+        self.at(LATE)
+        aging._LAST_SEARCH[0] = watch.time.monotonic()
+        self.addCleanup(aging._LAST_SEARCH.__setitem__, 0, float("-inf"))
+        _, patch = self.read({"o/r#9": self.view(reviewDecision="APPROVED")})
+        with patch:
+            aging.pr_cycle()
+        self.assertEqual((self.aging_cards(), aging._LAST_SEARCH[0]), ([], float("-inf")))
 
     def test_the_owner_search_reads_untracked_prs_once_and_keeps_what_it_knew(self):
         import factory

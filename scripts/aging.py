@@ -467,10 +467,14 @@ def confirm_due(snap, t, p):
         if review_turn(snap, ref, _with_facts(pr), t, p) == "overdue":
             due.append((ref, pr))
     watch.gh_prs([ref for ref, _ in due])
-    out = {ref: review_facts(watch.PR_CACHE[ref][1]) for ref, _ in due if ref in watch.PR_CACHE}
-    for ref, pr in due:
-        if ref in out and pr.get("unit") and review_turn(snap, ref, _with_facts(pr, out[ref]), t, p) != "overdue":
-            pollplan.force(ref)  # the record is behind: the next cycle reads and records it
+    out = {ref: review_facts(v) for ref, _ in due for v in [watch.batch_view(ref)] if v}
+    for ref, pr in due:  # a record that is behind is read and recorded in the next cycle
+        if ref not in out or review_turn(snap, ref, _with_facts(pr, out[ref]), t, p) == "overdue":
+            continue
+        if pr.get("unit"):
+            pollplan.force(ref)
+        else:
+            _LAST_SEARCH[0] = float("-inf")
     return out
 
 
@@ -485,7 +489,7 @@ def owner_pr_facts(snap, owned):
     watch.gh_prs(free)
     for ref in free:
         facts = {**(((snap.get("owner_prs") or {}).get(ref) or {}).get("facts") or {}),
-                 **(review_facts(watch.PR_CACHE[ref][1]) if ref in watch.PR_CACHE else {})}
+                 **(review_facts(watch.batch_view(ref)) if watch.batch_view(ref) else {})}
         if facts:
             refs[ref] = {**refs[ref], "facts": facts}
     return list(refs.values())
@@ -518,8 +522,11 @@ def actions(snap, t=None, p=None, inv=None, fresh=None):
                 continue
             bd = factory.business_hours(cl.parse_ts(r.get("since")), t, zone, off) / 24
             pr = _with_facts(prs.get(r["ref"]), (fresh or {}).get(r["ref"]))
-            if review_turn(snap, r["ref"], pr, t, p) == "overdue":
+            turn = review_turn(snap, r["ref"], pr, t, p)
+            if turn == "overdue":
                 out[r["ref"]] = "owner-decision"
+            elif turn in ("approved", "changes", "draft", "closed") and bd >= rv.get("escalate_business_days", 5):
+                continue  # no reviewer owes it anything: neither a card nor, as before at this age, a reminder
             elif ask_pending(snap, r["ref"]):
                 out[r["ref"]] = "ask-pending"  # scheduled or queued, not out yet: no reminder on it
             elif _reminded(snap, r["ref"]):
@@ -616,6 +623,8 @@ def pr_cycle(p=None, now=None, dedupe=False):
                                      f"{o.get('post_at')}: find its message ts and run `foundry outbox posted "
                                      f"{o['oid']} --ts <ts>`")
             elif act == "owner-decision" and not _asked_card(snap, f"pr-aging:{ref}"):
+                if paused:  # not confirmed against GitHub: it opens once the reads resume
+                    continue
                 pr = _with_facts(prs.get(ref), fresh.get(ref))
                 rec = _card_rec(snap.get("cards") or {}, opened, key=f"pr-aging:{ref}", unit=None, repo=r.get("repo"),
                                 options=[{"key": "close", "label": "PR 닫기"},
