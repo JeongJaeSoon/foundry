@@ -1,6 +1,6 @@
-"""0.1.204: in Slack quiet hours a post that calls no person, is no review ask or reminder, and either mentions a bot of
-prefs slack.night_bots in a channel or goes to one of slack.night_channels goes out. Everything else, and whatever the
-guard cannot read for certain, waits as before; scheduling, edits, dedup and the broadcast rule are unchanged."""
+"""0.1.204, widened in 0.1.207: in Slack quiet hours only a review ask or reminder, a post that calls anyone but the owner
+and the bots of prefs slack.night_bots, a DM or group DM, and what the guard cannot read for certain wait. Every other post
+goes out, in any channel or thread; scheduling, uploads, edits, dedup and the broadcast rule are unchanged."""
 
 import json
 import os
@@ -18,7 +18,9 @@ SEND, UPLOAD, EDIT, SCHEDULE = (SERVER + x for x in (
 NIGHT = "2026-11-18T22:30:00+09:00"
 DAY = "2026-11-18T12:00:00+09:00"
 BOT, OWNER, PERSON, OWN = "U0BOT0001", "U0OWNER01", "U0PERSON1", "C0OWN0001"
-PREFS = {"slack": {"footer": ":test-footer:", "night_bots": [BOT], "night_channels": [OWN]}}
+GROUP_DM = "C0GROUPDM"  # Slack gives a group DM the same kind of id as a channel
+PREFS = {"slack": {"footer": ":test-footer:", "night_bots": [BOT], "night_channels": [OWN],
+                   "night_hold_channels": [GROUP_DM]}}
 
 
 class NightBots(tf.Base):
@@ -49,6 +51,21 @@ class NightBots(tf.Base):
         self.assertIn(says, why, message)
 
     # what goes out
+    def test_a_post_that_calls_nobody_goes_out_anywhere(self):
+        for i, text in enumerate((
+                "お知らせ: 更新しました", "アラート調査の結果: エラーが再度発生し、原因は設定でした", "배포 결과 공유합니다",
+                "the review comments are fixed", "レビュー指摘を反映しました", "리뷰 반영해서 올렸습니다",
+                f"<@{OWNER}> done", "see <https://example.com/a?b=1&c=2|the log> and <#C0TEAM002>", "`code` ok")):
+            self.passes(text)
+            self.passes(text, thread_ts=f"179544060{i}.000100")
+        self.passes("done", channel="C0TEAM002", thread_ts="1795440600.000100", reply_broadcast=True)
+        self.waits("再度ご確認お願いします", "reply_broadcast", thread_ts="1795440600.000100", reply_broadcast=True)
+
+    def test_work_on_review_comments_with_a_bot_goes_out(self):
+        self.passes(f"<@{BOT}> please fix the review comments")
+        self.passes(f"<@{BOT}> レビュー指摘を直してください")
+        self.passes(f"<@{BOT}> 리뷰 코멘트 반영해 주세요")
+
     def test_a_message_to_a_listed_bot_goes_out(self):
         self.passes(f"<@{BOT}> CI の失敗を直してください")
         self.passes(f"<@{BOT}|Bot> thread answer", thread_ts="1795440600.000100")
@@ -76,9 +93,9 @@ class NightBots(tf.Base):
     def test_a_hidden_mention_waits(self):
         for text in (f"[<@{PERSON}>](https://example.com)", "[@here](https://example.com)", f"<https://example.com|<@{PERSON}>>",
                      "<https://example.com|@here>", f"`<@{PERSON}>`", f"```\n<@{PERSON}>\n```", "`@here`",
-                     f"<\u200b@{PERSON}>", "a\u200b@here", f"&lt;@{PERSON}&gt;", "&#64;here", f"<\\@{PERSON}>", "\\@here",
+                     f"<\u200b@{PERSON}>", "a\u200b@here", f"&lt;@{PERSON}&gt;", "&#64;here", "&amp;#64;here", "&amp;lt;!here&amp;gt;", "＆lt;!here>", f"<\\@{PERSON}>", "\\@here",
                      f"<@{BOT}|<@{PERSON}>>", f"<@{BOT}|x @here>"):
-            self.waits(f"<@{BOT}> {text}", "mentions someone")
+            self.waits(text, "mentions someone")
 
     def test_without_a_known_owner_his_mention_waits_too(self):
         os.remove(os.path.join(self.dir, "config.json"))
@@ -86,9 +103,19 @@ class NightBots(tf.Base):
 
     # rule 2: no review ask or reminder
     def test_a_review_ask_or_reminder_waits(self):
-        for text in ("レビューお願いします", "please review", "REVIEW REQUEST", "리뷰 부탁드립니다", "リマインドです", "reminder"):
-            for channel in ("C0TEAM001", OWN):
-                self.waits(f"<@{BOT}> {text}", "review ask or reminder", channel=channel)
+        for text in ("レビューお願いします", "レビューをお願いします", "レビュー\nお願いします", "レビューしてください", "レビューいただけますか",
+                     "ﾚﾋﾞｭｰお願いします", "承認をお願いします", "approve お願いします", "再度ご確認お願いします", "リマインドです",
+                     "please review", "please\nreview this", "REVIEW REQUEST", "could you review it", "needs review", "PTAL",
+                     "review this PR", "waiting for your review", "please approve", "reminder", "gentle ping",
+                     "리뷰 부탁드립니다", "리뷰 해주세요", "리뷰 한번 봐 주실 수 있나요", "검토 부탁드려요", "승인 부탁드립니다", "리마인드입니다"):
+            for message, channel in ((text, "C0TEAM001"), (f"<@{BOT}> {text}", "C0TEAM001"), (text, OWN)):
+                self.waits(message, "review ask or reminder", channel=channel)
+
+    def test_a_hidden_review_ask_waits(self):
+        for text in ("レ\u200bビューお願いします", "レビ\ufe0fュー お願い", "レ**ビュー**お願いします", "リ\u00adマインド", "re\u200bminder",
+                     "please\u200breview", "리\u3164뷰 부탁", "리&#8203;뷰 부탁", "&#12524;ビューお願いします", "pl&amp;#101;ase review",
+                     "ｐｌｅａｓｅ ｒｅｖｉｅｗ", "`レビューお願いします`"):
+            self.waits(text, "review ask or reminder")
 
     def test_a_queued_review_ask_waits_in_any_channel(self):
         ask = "PR 12 をご確認ください"
@@ -105,19 +132,19 @@ class NightBots(tf.Base):
                      "PR 12 をご確認ください", "--pr", "example-org/webapp#12", "--to", PERSON)
         self.waits(f"<@{BOT}> PR 12 をご確認ください", "review ask or reminder")
 
-    # rule 3: a listed bot, or an owner-listed channel
-    def test_everything_else_waits(self):
-        self.waits("お知らせ: 更新しました", "no bot")
-        self.waits("回答です", "no bot", thread_ts="1795440600.000100")
-        for who in (PERSON, "D0PERSON1", "G0GROUP01", BOT):
-            self.waits(f"<@{BOT}> hello", "direct message", channel=who)
+    # rule 3: no direct message, and uploads only to a listed channel
+    def test_a_direct_message_waits(self):
+        for who in (PERSON, BOT, "D0PERSON1", "G0GROUP01", "#general", "general", "c0team001"):
+            self.waits("hello", "direct message", channel=who)
+        for text in ("hello", f"<@{BOT}> hello"):
+            self.waits(text, "night_hold_channels", channel=GROUP_DM)
+
+    def test_a_dm_to_the_owner_goes_out(self):
+        self.passes("hello", channel=OWNER)
+
+    def test_an_upload_elsewhere_waits(self):
         out = self.pre({"channel_id": "C0TEAM001", "file_id": "F1", "initial_comment": f"<@{BOT}> log"}, UPLOAD)
         self.assertIn("upload", out["hookSpecificOutput"]["permissionDecisionReason"])
-
-    def test_a_bot_mention_that_calls_no_bot_does_not_count(self):
-        for text in (f"`<@{BOT}>`", f"``<@{BOT}>``", f"```\n<@{BOT}>\n```", f"```\n<@{BOT}>", f"~~~\n<@{BOT}>\n~~~",
-                     f"    <@{BOT}>", f"\\<@{BOT}>", f"&lt;@{BOT}&gt;"):
-            self.waits(f"team notice\n\n{text}", "no bot")
 
     # fail closed
     def test_what_cannot_be_read_waits(self):
@@ -132,19 +159,19 @@ class NightBots(tf.Base):
     def test_the_hook_refuses_blocks(self):
         self.waits("test", "blocks", channel=OWN, blocks=[{"type": "section"}])
 
-    def test_without_the_prefs_everything_waits(self):
-        for slack in ({"footer": "f"}, {"footer": "f", "night_bots": [], "night_channels": []}):
+    def test_without_the_prefs_a_bot_is_like_anyone_else(self):
+        for i, slack in enumerate(({"footer": "f"}, {"footer": "f", "night_bots": [], "night_channels": []})):
             self.prefs({"slack": slack})
             self.waits(f"<@{BOT}> hi", "mentions someone")
-            self.waits("test", "no bot", channel=OWN)
+            self.passes(f"test {i}")
 
     def test_the_prefs_hold_ids_only(self):
         import prefs
         shipped = prefs.defaults()["slack"]
-        self.assertEqual((shipped["night_bots"], shipped["night_channels"]), ([], []))
+        self.assertEqual([shipped[k] for k in ("night_bots", "night_channels", "night_hold_channels")], [[], [], []])
         self.assertEqual(prefs.validate(PREFS), [])
         for bad in ({"night_bots": ["bot"]}, {"night_bots": BOT}, {"night_bots": [OWN]}, {"night_channels": ["#own"]},
-                    {"night_channels": [PERSON]}, {"night_channels": [["C1"]]}):
+                    {"night_channels": [PERSON]}, {"night_channels": [["C1"]]}, {"night_hold_channels": [PERSON]}):
             self.assertTrue(prefs.validate({"slack": bad}), bad)
 
     # unchanged
@@ -159,8 +186,8 @@ class NightBots(tf.Base):
         self.passes(f"<@{PERSON}> hello there", channel="C0TEAM002")
 
     def test_the_refusal_says_what_goes_out_and_not_to_reword(self):
-        why = self.why("お知らせ")
-        for words in ("slack_schedule_message", "listed bot", "do not reword", "Only the owner"):
+        why = self.why(f"<@{PERSON}> お知らせ")
+        for words in ("slack_schedule_message", "any other channel post", "Do not reword", "Only the owner"):
             self.assertIn(words, why)
 
     def state(self):

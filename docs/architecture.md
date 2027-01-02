@@ -56,7 +56,7 @@ scheduled review asks and sync lag per target.
   (docs, comments, dev values, production files that render the same) that needs no order; code judges the diff.
 - Releases: batch-release repos get a release unit once merged PRs have been quiet; dev deploys are the lead's,
   production waits for the owner's go.
-- Night window and Slack quiet hours: no pushes, no sends; cards wait for the morning handover.
+- Night window and Slack quiet hours: no pushes, no Slack post that calls a person; cards wait for the morning handover.
 - Cards are asked in batches at set times, urgent ones at once; the board shows all of them.
 - Low battery: no launches, leads park at a safe point, and go on with power.
 - Agent files hold what a role may decide; procedures are in skills, read when needed.
