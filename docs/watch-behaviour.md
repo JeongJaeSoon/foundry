@@ -51,6 +51,7 @@ side files and outside calls.
 | Files one review reminder in the ask thread; later one owner card | `test_lifecycle_0125.py::test_one_reminder_in_the_ask_thread_after_one_business_day`, `test_lifecycle_0125.py::test_after_five_business_days_one_owner_card` |
 | Printed: a scheduled ask with no message ts, once per session | `test_lifecycle_01172.py::test_a_late_scheduled_ask_is_said_once_per_foreman_session` |
 | Owner card for an open PR with no live unit; applies an answered drop | `test_lifecycle_0125.py::test_a_done_units_open_pr_asks_adopt_or_drop_and_drop_leaves_the_board` |
+| Reads a PR once more before its owner card; closes a waiting-PR or orphan card that is no longer true | `test_aging_cards_01206.py::test_a_pr_about_to_get_a_card_is_read_first`, `test_aging_cards_01206.py::test_it_closes_by_itself_once_not_true_and_says_so_in_the_log`, `test_aging_cards_01206.py::test_an_orphan_card_closes_when_a_live_unit_holds_the_pr_again` |
 | Withdraws merge requests and approvals that no longer apply, closes settled cards | `test_lifecycle_01172.py::test_wait_repairs_drops_withdrawals_and_closed_cards_are_info`, `test_lifecycle_0143.py::test_merge_of_a_merged_or_closed_pr_is_stale` |
 | Marks a merged PR released once a tag holds it; queues a release unit; says a passed release gate | `test_lifecycle_01167.py::test_released_in_a_tag_goes_to_the_log_in_all_mode`, `test_lifecycle_0117.py::test_queued_after_the_quiet_period_once_and_never_at_night`, `test_lifecycle_0134.py::test_gate_passed_tells_lead_and_foreman_once_and_either_closes_without_owner` |
 

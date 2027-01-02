@@ -8,8 +8,9 @@ expire after `nearmiss.expire_days`. A fixed pattern that recurs is open again.
 
 Waiting PRs: `pr_cycle` (the github stream) files one reminder in the PR's existing ask thread after
 `review.remind_business_days` without review (never on a day of prefs `days_off`), opens one owner card (close /
-reassign / keep waiting) after `review.escalate_business_days`, and asks the owner to adopt or drop an open PR no
-live unit owns. Dropped PRs leave the board with their reason; a drop key `owner/repo#*` or `owner/*#*` drops every PR it matches (`is_dropped`).
+reassign / keep waiting) after `review.escalate_business_days` of waiting for a review (`review_clock`), and asks the
+owner to adopt or drop an open PR no live unit owns. A card that is no longer true closes by itself (`card_over`).
+Dropped PRs leave the board with their reason; a drop key `owner/repo#*` or `owner/*#*` drops every PR it matches (`is_dropped`).
 """
 
 import fnmatch
@@ -331,8 +332,168 @@ def _reminded(snap, ref):
     return any(o.get("kind") == "review-remind" and o.get("state") == "pending" for o in _asks(snap, ref))
 
 
-def actions(snap, t=None, p=None, inv=None):
-    """{ref: action} for every PR row: remind | reminded | no-ask-thread | owner-decision | adopt-or-drop | None."""
+def review_clock(snap, ref, pr, p):
+    """(since, asked): the latest of out of draft, a review request to a person and a review ask out in Slack, and
+    whether anybody was asked. since is None when none of them is known."""
+    import outbox
+    import review
+    c = pr.get("clock") or {}
+    asked = [cl.parse_ts(at) for who, at in (c.get("asked") or {}).items() if not review.is_bot_author({"login": who}, p)]
+    asked = [x for x in asked + [outbox.posted_at(o) for o in _asks(snap, ref, ("review-ask",))] if x]
+    ready = cl.parse_ts(c.get("ready"))
+    return max(asked + ([ready] if ready else []), default=None), bool(asked)
+
+
+def review_facts(view):
+    """What review_turn reads, from a PR as watch.gh_prs read it, under the keys of a unit's PR record."""
+    import watchers
+    _, _, revs, apps = watchers._pr_facts(view)
+    got = {"state": view.get("state"), "isDraft": view.get("isDraft"), "review": view.get("reviewDecision"),
+           "reviewers": revs, "approvers": apps, "feedback": watchers.feedback_sig(view)[0], "clock": view.get("clock")}
+    return {k: v for k, v in got.items() if v is not None}
+
+
+def _with_facts(pr, fresh=None):
+    """A PR record with what was read beside it: `facts` of an owner PR no unit tracks, then this cycle's read."""
+    return {**(pr or {}), **((pr or {}).get("facts") or {}), **(fresh or {})}
+
+
+def review_turn(snap, ref, pr, t, p):
+    """Where a PR's review stands: closed | draft | approved | changes | unasked (nobody asked, never a draft) |
+    unknown (its times were never read) | fresh (under review.escalate_business_days) | overdue."""
+    import factory
+    import prefs
+    import review
+    if pr.get("merged") or str(pr.get("state") or "").upper() in ("MERGED", "CLOSED"):
+        return "closed"
+    if pr.get("isDraft"):
+        return "draft"
+    said = str(pr.get("review") or pr.get("reviewDecision") or "").upper()
+    if said in ("APPROVED", "CHANGES_REQUESTED"):
+        return "approved" if said == "APPROVED" else "changes"
+    if not said:  # a repo that requires no review has no decision: its reviews say it, unless asked again since
+        again = {x if isinstance(x, str) else x.get("login") for x in pr.get("reviewers") or []}
+        mine = lambda who: who not in again and not review.is_bot_author({"login": who}, p)  # noqa: E731
+        if any(x.split(":")[1] == "CHANGES_REQUESTED" and mine(x.split(":")[0]) for x in pr.get("feedback") or []):
+            return "changes"
+        if any(mine(who) for who in pr.get("approvers") or []):
+            return "approved"
+    since, _ = review_clock(snap, ref, pr, p)
+    if not since:
+        return "unknown" if pr.get("clock") is None else "unasked"
+    days = factory.business_hours(since, t, factory._zone(p), prefs.days_off(p)) / 24
+    return "overdue" if days >= (p.get("review") or {}).get("escalate_business_days", 5) else "fresh"
+
+
+def pr_card(c):
+    """(prefix, ref) of a card foundry opened about one waiting PR, else None."""
+    import decide
+    key = str(c.get("key") or "")
+    pre = next((x for x in decide.KEY_PR_PREFIXES if key.startswith(x)), None)
+    return (pre, key[len(pre):]) if pre and c.get("asked_by") == "foundry" else None
+
+
+def _asked_card(snap, key):
+    """The card that already asked this, but not one closed because it was not true then."""
+    return next((c for c in (snap.get("cards") or {}).values() if c.get("key") == key and not c.get("reopen")), None)
+
+
+def card_over(snap, c, t=None, p=None, prs=None):
+    """Why an open pr-aging or pr-orphan card foundry opened is no longer true (Korean, for the record and 인계), or
+    None: also when the records cannot tell. A merged, closed or dropped PR is decide.moot_reason's."""
+    import factory
+    import graph
+    hit = pr_card(c)
+    if not hit or c.get("answer") is not None:
+        return None
+    pre, ref = hit
+    if pre == "pr-orphan:":
+        uid = next((u["id"] for u in snap["units"].values()
+                    if u.get("kind") != "foreman" and u.get("status") not in graph.CLOSED
+                    and (ref in ((u.get("keys") or {}).get("pr") or [])
+                         or any(factory._ref_of(x) == ref for x in u.get("prs") or []))), None)
+        return f"{ref} 를 진행 중인 unit {uid} 가 맡고 있음" if uid else None
+    p = p or _p()
+    pr = (factory.collect_prs(snap) if prs is None else prs).get(ref)
+    days = (p.get("review") or {}).get("escalate_business_days", 5)
+    why = {"approved": "승인됨", "draft": "초안으로 돌아감", "changes": "수정 요청을 받음",
+           "unasked": "사람에게 리뷰를 요청한 기록이 없음", "fresh": f"리뷰를 기다린 지 영업일 {days}일이 안 됨"
+           }.get(review_turn(snap, ref, _with_facts(pr), t or cl.now(), p)) if pr else None
+    return f"{ref} {why}" if why else None
+
+
+def over_records(snap, t, p, skip=()):
+    """Records closing every card card_over finds, as foundry; `skip`: ids another record of this pass closes."""
+    import decide
+    import factory
+    prs = factory.collect_prs(snap)
+    return [("decide.answer", {"id": cid, "key": decide.MOOT, "by": "foundry", "moot": why, "reopen": True,
+                               "note": f"자동 종료: {why}"})
+            for cid, c in sorted((snap.get("cards") or {}).items()) if cid not in skip
+            for why in [card_over(snap, c, t, p, prs)] if why]
+
+
+def aging_text(snap, ref, pr, row, p):
+    """The question, recommended option and reason of a pr-aging card, each from what is recorded."""
+    import outbox
+    days = p["review"].get("escalate_business_days", 5)
+    since, asked = review_clock(snap, ref, pr, p)
+    who = f"{ref} ({row.get('unit')})"
+    if not asked:
+        return {"question": f"{who} 가 초안에서 나온 지 영업일 {days}일이 넘었지만 사람에게 리뷰를 요청한 기록이 없습니다. "
+                            "PR 을 닫을까요, 리뷰어를 정할까요, 계속 기다릴까요?",
+                "recommended": "reassign", "reason": "아직 아무에게도 리뷰를 요청하지 않았다"}
+    sent = [outbox.posted_at(o) for o in _asks(snap, ref, ("review-remind",))]
+    reminded = any(at and at >= since for at in sent)
+    return {"question": f"{who} 가 영업일 {days}일 넘게 리뷰를 기다리고 있습니다 ({row.get('waits_on')}). PR 을 닫을까요, "
+                        "리뷰어를 바꿀까요, 계속 기다릴까요?",
+            "recommended": "reassign" if reminded else "wait",
+            "reason": "리마인드를 이미 보냈는데 리뷰가 없다" if reminded else "리뷰를 요청한 뒤 리마인드를 보낸 기록이 없다"}
+
+
+def confirm_due(snap, t, p):
+    """{ref: review_facts} read now for each PR about to get a pr-aging card: its record may be a slow poll old. Only
+    a PR with no card yet is read, so it is asked once, not every cycle."""
+    import factory
+    import gitpolicy
+    import pollplan
+    import watch
+    due = []
+    for ref, pr in factory.collect_prs(snap).items():
+        u = snap["units"].get(pr.get("unit")) or {}
+        if (u.get("status") == "done" or gitpolicy.is_review_unit(u) or is_dropped(snap, ref)
+                or _asked_card(snap, f"pr-aging:{ref}")):
+            continue
+        if review_turn(snap, ref, _with_facts(pr), t, p) == "overdue":
+            due.append((ref, pr))
+    watch.gh_prs([ref for ref, _ in due])
+    out = {ref: review_facts(watch.PR_CACHE[ref][1]) for ref, _ in due if ref in watch.PR_CACHE}
+    for ref, pr in due:
+        if ref in out and pr.get("unit") and review_turn(snap, ref, _with_facts(pr, out[ref]), t, p) != "overdue":
+            pollplan.force(ref)  # the record is behind: the next cycle reads and records it
+    return out
+
+
+def owner_pr_facts(snap, owned):
+    """The pr.owner_open rows with `facts` (review_facts) on each PR no unit tracks: the search has neither its review
+    nor its times. One batched read per owner search; a PR it could not read keeps the facts it had."""
+    import factory
+    import watch
+    tracked = {ref for ref, pr in factory.collect_prs(snap).items() if pr.get("unit")}
+    refs = {f"{x['repo']}#{x['number']}": x for x in owned}
+    free = [ref for ref in refs if ref not in tracked and not is_dropped(snap, ref)]
+    watch.gh_prs(free)
+    for ref in free:
+        facts = {**(((snap.get("owner_prs") or {}).get(ref) or {}).get("facts") or {}),
+                 **(review_facts(watch.PR_CACHE[ref][1]) if ref in watch.PR_CACHE else {})}
+        if facts:
+            refs[ref] = {**refs[ref], "facts": facts}
+    return list(refs.values())
+
+
+def actions(snap, t=None, p=None, inv=None, fresh=None):
+    """{ref: action} for every PR row: remind | reminded | no-ask-thread | owner-decision | adopt-or-drop | None.
+    fresh: {ref: review_facts} newer than the records (confirm_due)."""
     import factory
     p = p or _p()
     t = t or cl.now()
@@ -340,6 +501,7 @@ def actions(snap, t=None, p=None, inv=None):
     import prefs
     zone, off = factory._zone(p), prefs.days_off(p)
     inv = inv or factory.inventory(snap, t, p)
+    prs = factory.collect_prs(snap)
     out = {}
     for rows in inv["repos"].values():
         for r in rows:
@@ -355,7 +517,8 @@ def actions(snap, t=None, p=None, inv=None):
             if not factory.in_review(r["stage"]) or r.get("gh_review") == "changes":  # changes requested: the author's turn
                 continue
             bd = factory.business_hours(cl.parse_ts(r.get("since")), t, zone, off) / 24
-            if bd >= rv.get("escalate_business_days", 5):
+            pr = _with_facts(prs.get(r["ref"]), (fresh or {}).get(r["ref"]))
+            if review_turn(snap, r["ref"], pr, t, p) == "overdue":
                 out[r["ref"]] = "owner-decision"
             elif ask_pending(snap, r["ref"]):
                 out[r["ref"]] = "ask-pending"  # scheduled or queued, not out yet: no reminder on it
@@ -395,6 +558,7 @@ def pr_cycle(p=None, now=None, dedupe=False):
     if not paused and time.monotonic() - _LAST_SEARCH[0] >= OWNER_SEARCH_EVERY:
         _LAST_SEARCH[0] = time.monotonic()
         owned = factory.owner_open_prs()  # read-only, outside the lock; None (gh down) keeps the last list
+        owned = owned and owner_pr_facts(cl.load(), owned)
     if owned is not None and owned != [{k: v for k, v in x.items() if k != "seen"}
                                        for x in (cl.load().get("owner_prs") or {}).values()]:
         cl.append("pr.owner_open", prs=owned)
@@ -413,6 +577,8 @@ def pr_cycle(p=None, now=None, dedupe=False):
         if isinstance(v, dict) and v.get("state"):
             live[ref] = str(v["state"]).upper()
 
+    fresh = {} if paused else confirm_due(cl.load(), now or cl.now(), p)
+
     import checkup
     hold = checkup.reminders_wait(p, now or cl.now(), claimed=dedupe)
 
@@ -420,11 +586,12 @@ def pr_cycle(p=None, now=None, dedupe=False):
         t, zone = now or cl.now(), factory._zone(p)
         inv = factory.inventory(snap, t, p)
         rows = {r["ref"]: r for rs in inv["repos"].values() for r in rs if r["kind"] == "pr"}
+        prs = factory.collect_prs(snap)
         recs, lines, opened = [], [], []
         key = (snap.get("foreman_current") or {}).get("session")
         said = set(said_side.get("oids") or []) if dedupe and said_side.get("session") == key else set()
         told.update(session=key, oids=[])
-        for ref, act in sorted(actions(snap, t, p, inv).items()):
+        for ref, act in sorted(actions(snap, t, p, inv, fresh).items()):
             r = rows[ref]
             uid = r.get("unit")
             if act == "remind" and (hold or prefs.is_off(t.astimezone(zone).date(), prefs.days_off(p))):
@@ -448,20 +615,18 @@ def pr_cycle(p=None, now=None, dedupe=False):
                         lines.append(f"pr {ref} ({uid}): scheduled ask {o['oid']} should be out since "
                                      f"{o.get('post_at')}: find its message ts and run `foundry outbox posted "
                                      f"{o['oid']} --ts <ts>`")
-            elif act == "owner-decision" and not _card(snap, f"pr-aging:{ref}"):
+            elif act == "owner-decision" and not _asked_card(snap, f"pr-aging:{ref}"):
+                pr = _with_facts(prs.get(ref), fresh.get(ref))
                 rec = _card_rec(snap.get("cards") or {}, opened, key=f"pr-aging:{ref}", unit=None, repo=r.get("repo"),
-                                question=(f"{ref} ({uid}) 가 영업일 {p['review'].get('escalate_business_days', 5)}일 "
-                                          f"넘게 리뷰를 기다리고 있습니다 ({r.get('waits_on')}). PR 을 닫을까요, "
-                                          "리뷰어를 바꿀까요, 계속 기다릴까요?"),
                                 options=[{"key": "close", "label": "PR 닫기"},
                                          {"key": "reassign", "label": "리뷰어 교체"},
                                          {"key": "wait", "label": "계속 대기"},
                                          {"key": "drop", "label": "보드에서 제외 (내 담당 아님)"}],
-                                recommended="reassign", reason="리마인드를 이미 보냈는데 리뷰가 없다")
+                                **aging_text(snap, ref, pr, r, p))
                 recs.append(("decide.open", rec))
                 lines.append(f"pr {ref} ({uid}): owner card {rec['id']} (close / reassign / keep waiting)")
             elif act == "adopt-or-drop":
-                card = _card(snap, f"pr-orphan:{ref}")
+                card = _asked_card(snap, f"pr-orphan:{ref}")
                 if not card and r.get("known_open"):
                     rec = _card_rec(snap.get("cards") or {}, opened, key=f"pr-orphan:{ref}", unit=None,
                                     repo=r.get("repo"),
@@ -483,7 +648,8 @@ def pr_cycle(p=None, now=None, dedupe=False):
         for op_, r in approve.stale_records(snap, p, t):
             recs.append((op_, r))
             lines.append(f"approval {r['rid']}: stale ({r['reason']}): off the board")
-        for op_, r in decide.moot_records(snap, live):  # settled cards close as foundry, never the owner's chore
+        moot = decide.moot_records(snap, live)  # settled cards close as foundry, never the owner's chore
+        for op_, r in moot + over_records(snap, t, p, {r.get("id") for _, r in moot}):
             recs.append((op_, r))
             lines.append(Info(f"card {r.get('id') or r.get('key')}: 자동 종료 ({r['moot']})"))
         return lines, recs

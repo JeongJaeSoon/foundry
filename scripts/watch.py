@@ -122,6 +122,9 @@ PR_FIELDS = """state reviewDecision headRefOid headRefName title createdAt merge
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename
   ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name slug: combinedSlug } } } }
 latestReviews(first: 100) { nodes { author { __typename login } state submittedAt } }
+timelineItems(last: 50, itemTypes: [READY_FOR_REVIEW_EVENT, REVIEW_REQUESTED_EVENT]) { nodes { __typename
+  ... on ReadyForReviewEvent { createdAt }
+  ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } } } } }
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
   pageInfo { hasNextPage }
   nodes { __typename
@@ -188,9 +191,24 @@ def _threads(pr):
     return out
 
 
+def _clock(pr):
+    """{ready, asked}: when the PR last came out of draft, and when each person (no team, no bot) was last asked for a
+    review. None when the timeline was not read."""
+    if "timelineItems" not in pr:
+        return None
+    ready, asked = None, {}
+    for e in (pr.get("timelineItems") or {}).get("nodes") or []:  # oldest first
+        who = (e or {}).get("requestedReviewer") or {}
+        if (e or {}).get("__typename") == "ReadyForReviewEvent":
+            ready = e.get("createdAt")
+        elif who.get("__typename") == "User" and who.get("login"):
+            asked[who["login"]] = e.get("createdAt")
+    return {"ready": ready, "asked": asked}
+
+
 def _view(pr, viewer=None):
     """A GraphQL pullRequest in the shape `gh pr view --json` prints, or None to read it the slow way. `viewer` (the
-    token's login) and `reviewThreads` are extra: the slow way has neither."""
+    token's login), `reviewThreads` and `clock` are extra: the slow way has none of them."""
     rollup = _rollup(pr)
     if rollup is None:
         return None
@@ -203,7 +221,7 @@ def _view(pr, viewer=None):
             "latestReviews": [{**r, "author": r.get("author") or {"login": ""}}  # a deleted account reviews as null
                               for r in (pr.get("latestReviews") or {}).get("nodes") or []],
             "statusCheckRollup": rollup, "author": pr.get("author") or {"login": ""}, "viewer": viewer,
-            "reviewThreads": _threads(pr)}
+            "reviewThreads": _threads(pr), "clock": _clock(pr)}
 
 
 def threads_wanted():

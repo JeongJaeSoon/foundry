@@ -1061,7 +1061,7 @@ def pr_state_record(uid, ref, pr):
              "draft": pr.get("isDraft"), "review": pr.get("reviewDecision"), "ci": ci, "head": pr.get("headRefOid"),
              "branch": pr.get("headRefName"), "title": pr.get("title"), "created": pr.get("createdAt"),
              "merge_state": pr.get("mergeStateStatus"), "reviewers": revs, "approvers": apps,
-             "auto_reviewers": auto, "feedback": reviews, "threads": threads,
+             "auto_reviewers": auto, "feedback": reviews, "threads": threads, "clock": pr.get("clock"),
              **({"merged_at": pr["mergedAt"]} if pr.get("mergedAt") else {})}
 
 
@@ -1188,7 +1188,8 @@ def cycle_github(now, p, quiet=False, claimed=False):
         bare = bool(pr.get("title")) and not (rec or {}).get("title")
         fp = _pr_facts(pr)[0]
         pollplan.after_read(tiers, ref, seen.get(ref), fp, now, plan.get(ref), marks)
-        if seen.get(ref) == fp and not bare:
+        retimed = pr.get("clock") is not None and pr["clock"] != (rec or {}).get("clock")
+        if seen.get(ref) == fp and not bare and not retimed:
             continue
         new = pr_state_record(uid, ref, pr)
         recs.append(("pr.state", new))
