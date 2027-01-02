@@ -234,25 +234,52 @@ NIGHT_KEYS = {"channel_id", "channel", "message", "text", "thread_ts", "reply_br
 NIGHT_TEXTS = ("message", "text", "initial_comment", "title")
 USER_MENTION_RE = re.compile(r"<@([UW][A-Z0-9]+)(?:\|@?[^<>@|]*)?>")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")  # also a package pin: tool@1.2.3
-# Code and escapes, where a mention calls nobody. An unclosed fence runs to the end.
-CODE_RE = re.compile(r"(`+|~{3,}).*?(?:\1|\Z)|(?m:^(?: {4}|\t)[^\n]*$)|\\.", re.S)
 REVIEW_KINDS = ("review-ask", "review-remind")
+CHANNEL_ID_RE = re.compile(r"C[A-Z0-9]{2,}")
+# A review ask or reminder by its words, for quiet hours only (kind_of keys the ledger and keeps its own, looser words).
+# The word and the request stand next to each other, so work on review comments does not read as an ask for a review.
+NIGHT_ASK_RE = re.compile(
+    r"(?:レビュー|承認|アプルーブ|approve|review)(?:を|も|の|、|,|\s|して|し|ご)*"
+    r"(?:お願い|おねがい|御願い|依頼|ください|下さい|頂け|頂き|いただけ|いただき|もらえ|もらい|ほしい|欲しい|くれ)"
+    r"|(?:리뷰|검토|승인|어프루브)(?:를|을|은|도|만|좀|꼭|한\s*번|\s)*"
+    r"(?:부탁|요청|바랍|바라|가능|(?:해|봐|남겨)\s*(?:주|줘|줄|달라))"
+    r"|\b(?:please|pls|plz|kindly|(?:can|could|would|will)\s+(?:you|someone|somebody|anyone)|needs?|want)\b[^.!?\n]{0,40}"
+    r"\b(?:review|approve)\b(?!\s+(?:comment|finding|feedback|thread|point|note))"
+    r"|\b(?:review|approve|approval)\s+(?:please|pls|plz|request|needed|wanted|this|my|our|it)\b"
+    r"|\b(?:for|need|await(?:ing)?)\s+your\s+(?:review|approval)\b|\bptal\b"
+    r"|remind|リマインド|리마인드|催促|\b(?:gentle|friendly)\s+(?:ping|nudge)\b"
+    r"|再度[^。!?\n]{0,20}(?:お願い|依頼|ください|下さい|頂け|いただけ|ご連絡|ご確認|失礼)", re.I)
+INVISIBLE = "\u115f\u1160\u2800"  # blank letters and the blank braille cell: no format characters, yet nothing shows
+
+
+def _decoded(text):
+    """Entities (also nested ones) and full-width forms decoded, backslash escapes dropped."""
+    for _ in range(5):
+        text, was = unicodedata.normalize("NFKC", html.unescape(text)).replace("\\", ""), text
+        if text == was:
+            break
+    return text
 
 
 def _plain(text):
-    """The text as Slack could end up reading it: entities and full-width forms decoded, backslash escapes dropped,
-    and an invisible character turned into a space, so none of them hides a mention."""
-    text = unicodedata.normalize("NFKC", html.unescape(text)).replace("\\", "")
-    return "".join(" " if unicodedata.category(c) == "Cf" else c for c in text)
+    """The text as Slack could end up reading it, an invisible character turned into a space, so none hides a mention."""
+    return "".join(" " if unicodedata.category(c) == "Cf" else c for c in _decoded(text))
+
+
+def _asks_review(text):
+    """Whether a text reads as a review ask or reminder, also with invisible characters or emphasis inside a word."""
+    joined = "".join(c for c in _decoded(text) if c not in "*_~`" + INVISIBLE
+                     and unicodedata.category(c) not in ("Cf", "Mn", "Me"))
+    return any(kind_of(x) == "review-ask" or NIGHT_ASK_RE.search(x) for x in (_plain(text), joined))
 
 
 def night_hold(tool_name, tool_input, cfg, outbox):
-    """None when a post may go out in quiet hours (owner 2026-12-28), else why it waits. It passes when it calls nobody
-    but the owner and listed bots, is no review ask or reminder, and either mentions a bot of prefs slack.night_bots in
-    a channel or goes to one of slack.night_channels. Whatever cannot be read for certain waits."""
+    """None when a post may go out in quiet hours, else why it waits. Only these wait (owner 2027-01-02): a review ask or
+    reminder, a post that calls anyone but the owner and the bots of prefs slack.night_bots, a DM or group DM, and
+    whatever cannot be read for certain. An upload goes only to a channel of slack.night_channels."""
     import prefs
     sk = prefs.load().get("slack") or {}
-    bots, channels = set(sk.get("night_bots") or []), set(sk.get("night_channels") or [])
+    bots, channels, held = (set(sk.get(k) or []) for k in ("night_bots", "night_channels", "night_hold_channels"))
     if not is_slack_send(tool_name) or tool_name.lower().endswith("schedule_message"):
         return "only a new post or thread reply can go out at night"
     unread = sorted(k for k, v in tool_input.items() if k not in NIGHT_KEYS and v not in (None, "", [], {}))
@@ -266,7 +293,8 @@ def night_hold(tool_name, tool_input, cfg, outbox):
     upload = tool_name.lower().endswith("complete_file_upload")
     if not all(isinstance(x, str) for x in raw) or not (upload or any(x.strip() for x in raw)):
         return "its text cannot be read"
-    text = _plain("\n".join(raw))
+    body = "\n".join(raw)
+    text = _plain(body)
     rest = USER_MENTION_RE.sub(
         lambda m: " " if m.group(1) in bots or m.group(1) == cfg.get("owner_slack_user_id") else m.group(0), text)
     if "<!" in rest or "@" in EMAIL_RE.sub(" ", rest):
@@ -276,19 +304,17 @@ def night_hold(tool_name, tool_input, cfg, outbox):
     words = " ".join(strip_footer(text).split())
     asks = [" ".join(_plain(strip_footer(o.get("text") or "")).split())
             for o in outbox.values() if o.get("kind") in REVIEW_KINDS]
-    if (kind_of(text) in REVIEW_KINDS or (outbox_item(tool_input, outbox) or {}).get("kind") in REVIEW_KINDS
+    if (_asks_review(body) or (outbox_item(tool_input, outbox) or {}).get("kind") in REVIEW_KINDS
             or any(a and a in words for a in asks)):
         return "it reads as a review ask or reminder"
+    if channel in held:  # a group DM can have a C id like a channel: only the owner's list tells them apart
+        return "its channel is in slack.night_hold_channels"
     if channel in channels:
         return None
     if upload:
         return "an upload goes out at night only to a channel of slack.night_channels"
-    if not channel.startswith("C"):
-        return "it is a direct message"
-    # read as written, not decoded: an escaped mention or one inside code calls no bot
-    body = "\n".join(tool_input.get(k) or "" for k in ("message", "text"))
-    if not any(m.group(1) in bots for m in USER_MENTION_RE.finditer(CODE_RE.sub(" ", body))):
-        return "it mentions no bot of slack.night_bots and its channel is not in slack.night_channels"
+    if not CHANNEL_ID_RE.fullmatch(channel):
+        return "it is a direct message, a group DM, or goes to something that is no channel id"
     return None
 
 
@@ -325,8 +351,9 @@ def quiet_decision(tool_name, tool_input, t, cfg, overrides, warn=lambda msg: No
         return None
     w, end = quiet_text()
     return (f"It is {w} quiet hours and this post waits: {held}. Schedule this with slack_schedule_message for {end}. "
-            "At night only a post that calls no person, is no review ask or reminder, and talks to a listed bot or goes to "
-            "a channel on the owner's list goes out; do not reword, split or move a message for people to fit that. "
+            "At night only review asks and reminders, posts that mention a person or a group, direct messages and what the "
+            "guard cannot read wait; any other channel post or thread reply goes out at once. Do not reword, split or move "
+            "a message for people to fit that. "
             "Only the owner can lift quiet hours for one channel (`foundry send allow-now` from a separate terminal "
             "tab, or an explicit send-now order in chat that they then approve at the permission prompt); do not try "
             "to lift it yourself.")

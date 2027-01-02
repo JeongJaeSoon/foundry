@@ -102,9 +102,11 @@ defaults carry no people, organization or service values; set yours:
   outward comments per tracker.
 - Reviewers and Slack: `review.people` (GitHub login, Slack id, alias), `review.channel`, `review.repos` (reviewer
   pools per repo glob), `slack.footer`.
-- Slack at night: `slack.night_bots` (bot user ids) and `slack.night_channels` (your own channels) let a post out in
-  quiet hours when it calls nobody but you and those bots, is no review ask or reminder, and mentions a listed bot or
-  goes to a listed channel. Both are empty by default: every post waits.
+- Slack at night: in quiet hours only a review ask or reminder, a post that calls a person or a group, a DM or group DM
+  and what the hook cannot read for certain wait; any other post goes out at once. `slack.night_bots` (bot user ids) are
+  the bots a post may mention, `slack.night_channels` the channels a file upload may go to, and
+  `slack.night_hold_channels` the channels where every post waits: list your group DMs there, because Slack can give a
+  group DM the same kind of id as a channel. All three are empty by default.
 - Signatures: the hook ends every Jira and Confluence comment, and every text posted to GitHub with `gh` (a PR or issue
   body, a comment, a review, a review reply through `gh api`), with `sync.comment_footer`, in every session. `sync.github.footer` replaces it on
   GitHub (one line of markdown, so an image works), `sync.jira.footer` in markdown Jira and Confluence comments, and
